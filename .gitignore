@@ -221,3 +221,19 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Balagh local settings, credentials and tool artifacts
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+node_modules/
+*.tsbuildinfo
+supabase/.temp/
+supabase/.branches/
+.DS_Store
+
+# Privately supplied specification (public distribution is pending)
+/docs/reference/Balagh_SRS_v3.5.pdf
