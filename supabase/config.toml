@@ -1,0 +1,15 @@
+# Local development identifier. This directory is unlinked.
+project_id = "balagh-local"
+
+[db]
+port = 54322
+major_version = 17
+
+[db.migrations]
+enabled = false
+
+[db.seed]
+enabled = false
+
+[auth]
+enabled = false
