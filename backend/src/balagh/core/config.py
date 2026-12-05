@@ -34,3 +34,4 @@ class Settings(BaseSettings):
     staff_review_enabled: bool = False
     session_secret: SecretStr | None = None
     allowed_origins: str = ""
+    report_analysis_enabled: bool = False

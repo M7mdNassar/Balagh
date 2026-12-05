@@ -4,7 +4,6 @@ from collections.abc import Awaitable
 from dataclasses import dataclass
 from enum import StrEnum
 from time import monotonic
-from typing import TypeVar
 from uuid import UUID, uuid4
 
 from psycopg import AsyncConnection
@@ -26,7 +25,6 @@ logger = logging.getLogger(__name__)
 LEASE_SECONDS = 60
 HEARTBEAT_SECONDS = 15
 IMAGE_LIMIT = 5 * 1024 * 1024
-T = TypeVar("T")
 
 
 class Queue(StrEnum):
@@ -127,11 +125,13 @@ class Jobs:
                 FROM expired WHERE j.id = expired.id
                 """)
 
-    async def claim(self, queue: Queue) -> Claim | None:
+    async def claim(self, queue: Queue, *, job_type: str = "VLM") -> Claim | None:
         token = uuid4()
         is_image = queue == Queue.IMAGE
         due = "run_after" if is_image else "next_attempt_at"
         eligible = "('PENDING','RETRY_PENDING')" if is_image else "('PENDING','FAILED')"
+        kind = "AND job_type = %s" if is_image else ""
+        params = (job_type, token, LEASE_SECONDS) if is_image else (token, LEASE_SECONDS)
         start = ", status = 'RUNNING', started_at = COALESCE(started_at, now())" if is_image else ""
         async with self.database.transaction() as connection:
             row = await (
@@ -139,7 +139,7 @@ class Jobs:
                     f"""
                     WITH candidate AS (
                         SELECT id FROM {queue}
-                        WHERE status IN {eligible} AND {due} <= now()
+                        WHERE status IN {eligible} AND {due} <= now() {kind}
                             AND lease_owner IS NULL AND attempt_count < max_attempts
                         ORDER BY {due}, id LIMIT 1 FOR UPDATE SKIP LOCKED
                     )
@@ -149,7 +149,7 @@ class Jobs:
                     FROM candidate WHERE j.id = candidate.id
                     RETURNING j.id, j.municipality_id, j.attempt_count
                     """,
-                    (token, LEASE_SECONDS),
+                    params,
                 )
             ).fetchone()
             if row is None:
@@ -354,27 +354,6 @@ class Consumer:
         result = await self.vision.describe(Media(content, row["mime_type"]))
         return ImageAnalysis.model_validate(result.model_dump())
 
-    async def _while_leased(self, claim: Claim, action: Awaitable[T]) -> T:
-        async def maintain_lease() -> None:
-            while True:
-                await asyncio.sleep(HEARTBEAT_SECONDS)
-                if not await self.jobs.renew(claim):
-                    return
-
-        work = asyncio.ensure_future(action)
-        heartbeat = asyncio.create_task(maintain_lease())
-        try:
-            async with asyncio.timeout(45):
-                await asyncio.wait((work, heartbeat), return_when=asyncio.FIRST_COMPLETED)
-                if heartbeat.done():
-                    heartbeat.result()
-                    raise AdapterError("lease_lost")
-                return work.result()
-        finally:
-            work.cancel()
-            heartbeat.cancel()
-            await asyncio.gather(work, heartbeat, return_exceptions=True)
-
     async def process_one(self, queue: Queue) -> bool:
         claim = await self.jobs.claim(queue)
         if claim is None:
@@ -383,7 +362,7 @@ class Consumer:
         result: int | ImageAnalysis | None = None
         error: AdapterError | None = None
         try:
-            result = await self._while_leased(claim, self._execute(claim))
+            result = await while_leased(self.jobs, claim, self._execute(claim))
         except AdapterError as failure:
             error = failure
         except TimeoutError:
@@ -400,3 +379,25 @@ class Consumer:
         if not stored:
             logger.warning("job_lease_lost queue=%s job_id=%s", queue, claim.job_id)
         return True
+
+
+async def while_leased[T](jobs: Jobs, claim: Claim, action: Awaitable[T]) -> T:
+    async def maintain_lease() -> None:
+        while True:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+            if not await jobs.renew(claim):
+                return
+
+    work = asyncio.ensure_future(action)
+    heartbeat = asyncio.create_task(maintain_lease())
+    try:
+        async with asyncio.timeout(45):
+            await asyncio.wait((work, heartbeat), return_when=asyncio.FIRST_COMPLETED)
+            if heartbeat.done():
+                heartbeat.result()
+                raise AdapterError("lease_lost")
+            return work.result()
+    finally:
+        work.cancel()
+        heartbeat.cancel()
+        await asyncio.gather(work, heartbeat, return_exceptions=True)
