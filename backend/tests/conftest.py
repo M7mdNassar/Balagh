@@ -19,8 +19,17 @@ def disable_workstation_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
 def postgres(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
     binaries = os.environ.get("BALAGH_PG17_BIN")
     if not binaries:
-        pytest.skip("Set BALAGH_PG17_BIN to run the disposable PostgreSQL 17 tests")
+        message = "Set BALAGH_PG17_BIN to run the disposable PostgreSQL 17 tests"
+        if os.environ.get("CI", "").lower() == "true":
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
     bin_path = Path(binaries).resolve()
+    for binary in ("postgres", "initdb", "pg_ctl"):
+        executable = bin_path / binary
+        if not executable.is_file() or not os.access(executable, os.X_OK):
+            pytest.fail(
+                f"PostgreSQL binary is missing or not executable: {executable}", pytrace=False
+            )
     assert subprocess.check_output([bin_path / "postgres", "--version"], text=True).startswith(
         "postgres (PostgreSQL) 17."
     )

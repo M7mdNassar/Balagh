@@ -7,7 +7,9 @@ permissions:
 
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      BALAGH_PG17_BIN: /usr/lib/postgresql/17/bin
     defaults:
       run:
         working-directory: backend
@@ -19,6 +21,17 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: '0.13.7'
+      - name: Install PostgreSQL 17 binaries
+        run: |
+          sudo curl --fail --silent --show-error --location \
+            --output /usr/share/keyrings/balagh-pgdg.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          printf '%s\n' 'deb [signed-by=/usr/share/keyrings/balagh-pgdg.asc] https://apt.postgresql.org/pub/repos/apt/ noble-pgdg main' |
+            sudo tee /etc/apt/sources.list.d/balagh-pgdg.list >/dev/null
+          # The test fixture starts its own clusters.
+          sudo pg_conftool /etc/postgresql-common/createcluster.conf set create_main_cluster false
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-17
       - run: uv sync --locked --group migrations
       - run: uv run --no-sync ruff format --check . ../supabase/migrations
       - run: uv run --no-sync ruff check . ../supabase/migrations

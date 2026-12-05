@@ -10,7 +10,7 @@ pending publication and review. The D1–D2 database baseline is integrated thro
 | --- | --- |
 | Database | Alembic `0002` is the single head. It adds Telegram update claims, notification jobs and attempts, image jobs and results, private upload tracking, and migration audit attribution. |
 | Runtime | Secret-validated Telegram intake persists drafts and confirms reports atomically with reference notifications. The worker recovers leases and reconciles missing post-commit image jobs. Local ASR and VLM fixtures exercise the same provider contracts as the future hosted adapters. |
-| Verification | Ruff formatting and lint, mypy, and all 15 tests passed after final review with disposable PostgreSQL 17.12. Added coverage for concurrent photos, onboarding, invalid input, uncertain locations, report-owner notification integrity and downgrade attribution. The default CI command skips the PostgreSQL cases unless PG17 binaries are provisioned. |
+| Verification | Ruff formatting and lint, mypy, and all 15 tests passed after final review with disposable PostgreSQL 17.12. Added coverage for concurrent photos, onboarding, invalid input, uncertain locations, report-owner notification integrity and downgrade attribution. The [CI follow-up](https://github.com/M7mdNassar/Balagh/issues/7) provisions PG17 and makes those integration tests mandatory in GitHub Actions. |
 | Staging gate | Live Telegram and Storage, approved hosted providers, and staging migration and deployment require separate approval. M1 staging submission and the remaining staff-side work are still pending. |
 
 See the [backend guide](../backend/README.md) for test commands, the retry
