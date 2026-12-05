@@ -3,9 +3,7 @@
 import os
 import subprocess
 import sys
-from collections.abc import Iterator
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any, cast
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -15,61 +13,6 @@ import pytest
 psycopg = pytest.importorskip("psycopg")
 
 ALEMBIC_CONFIG = Path(__file__).resolve().parents[2] / "supabase" / "alembic.ini"
-
-
-@pytest.fixture
-def postgres(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
-    binaries = os.environ.get("BALAGH_PG17_BIN")
-    if not binaries:
-        pytest.skip("Set BALAGH_PG17_BIN to run the disposable PostgreSQL 17 tests")
-    bin_path = Path(binaries).resolve()
-    assert subprocess.check_output([bin_path / "postgres", "--version"], text=True).startswith(
-        "postgres (PostgreSQL) 17."
-    )
-    root = tmp_path_factory.mktemp("baseline")
-    data = root / "data"
-    with TemporaryDirectory(prefix="balagh-pg-", dir="/tmp") as socket_dir:
-        with pytest.MonkeyPatch.context() as env:
-            for key in tuple(os.environ):
-                if key.startswith("PG"):
-                    env.delenv(key)
-            start_cluster(bin_path, data, root, socket_dir)
-            try:
-                yield {"host": socket_dir, "dbname": "postgres", "user": "balagh_test"}
-            finally:
-                subprocess.run(
-                    [bin_path / "pg_ctl", "-D", data, "-w", "-m", "fast", "stop"],
-                    check=True,
-                    capture_output=True,
-                )
-
-
-def start_cluster(bin_path: Path, data: Path, root: Path, socket_dir: str) -> None:
-    result = subprocess.run(
-        [
-            bin_path / "initdb",
-            "-D",
-            data,
-            "-A",
-            "trust",
-            "-U",
-            "balagh_test",
-            "--no-locale",
-            "--encoding=UTF8",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
-    with (data / "postgresql.conf").open("a") as config:
-        config.write(f"\nlisten_addresses = ''\nunix_socket_directories = '{socket_dir}'\n")
-    log = root / "postgres.log"
-    result = subprocess.run(
-        [bin_path / "pg_ctl", "-D", data, "-l", log, "-w", "start"],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, log.read_text() if log.exists() else result.stderr
 
 
 def migrate(
@@ -100,17 +43,17 @@ def test_migration_lifecycle(postgres: dict[str, str]) -> None:
             "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated"
         )
 
-    missing_actor = migrate(postgres, "upgrade", "head", deployer="")
+    missing_actor = migrate(postgres, "upgrade", "0001", deployer="")
     assert missing_actor.returncode != 0 and "Pass -x deployer=" in missing_actor.stderr
     with psycopg.connect(**postgres) as connection:
         assert connection.execute("SELECT to_regclass('public.reports')").fetchone() == (None,)
 
-    sql = run_migration(postgres, "upgrade", "head", "--sql")
+    sql = run_migration(postgres, "upgrade", "0001", "--sql")
     assert "INSERT INTO public.audit_logs" in sql
     assert "Operator O''Neil" in sql
     assert "CREATE EXTENSION" not in sql
 
-    run_migration(postgres, "upgrade", "head")
+    run_migration(postgres, "upgrade", "0001")
     with psycopg.connect(**postgres, autocommit=True) as connection:
         assert connection.execute("SELECT version_num FROM public.alembic_version").fetchall() == [
             ("0001",)
@@ -134,7 +77,7 @@ def test_migration_lifecycle(postgres: dict[str, str]) -> None:
         assert connection.execute(
             "SELECT to_regprocedure('public.balagh_reject_history_mutation()')"
         ).fetchone() == (None,)
-    run_migration(postgres, "upgrade", "head")
+    run_migration(postgres, "upgrade", "0001")
     with psycopg.connect(**postgres) as connection:
         assert connection.execute("SELECT count(*) FROM public.audit_logs").fetchone() == (1,)
         assert connection.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
@@ -147,7 +90,7 @@ def new_id(connection: Any, sql: str, args: tuple[Any, ...]) -> UUID:
 
 
 def test_baseline_integrity_and_downgrade_guard(postgres: dict[str, str]) -> None:
-    run_migration(postgres, "upgrade", "head")
+    run_migration(postgres, "upgrade", "0001")
     with psycopg.connect(**postgres, autocommit=True) as connection:
         municipal_sql = "INSERT INTO municipalities (name, code) VALUES ('Test', %s) RETURNING id"
         first = new_id(connection, municipal_sql, ("first",))

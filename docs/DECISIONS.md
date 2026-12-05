@@ -28,10 +28,17 @@ SRS §7.7, Table 7.2 is authoritative for ADR-01 through ADR-19. Keep these iden
 
 The owner approved a fresh baseline after a read-only PostgreSQL 17.12 inventory found no Balagh objects or migration history. Revision `0001` uses municipality-scoped foreign keys and the existing `public` schema with RLS enabled and browser-role grants revoked. The migration records operator attribution before commit. See the [migration guide](../supabase/README.md) for the rollback boundary and local verification commands.
 
+## D3–D4 decisions
+
+- Use a bounded reconciliation scan for SRS §12.3's post-commit enqueue gap. The webhook's post-commit insert and the worker converge on one stable job per submitted image. PostgreSQL deduplicates both paths.
+- Use deterministic draft clarification in this slice, with at most two non-location rounds and one location clarification. SRS §8.2 reserves pre-submission AI calls for Arabic ASR. Treat unsupported or unresolved written location as unverified, without assigning coordinates.
+- Start with deterministic ASR/VLM adapters and use the same job and intake paths in tests. Hosted providers require approved models, credentials, data terms and usage caps. Source audio retention is disabled pending municipal policy.
+- Use an event-instance key for each transactional notification. Persist attempts and provider message IDs when available. The job stores a municipality-scoped citizen reference. Report alerts require the citizen to own that report, and the worker reads the reference from the report. The accepted-send/unknown-result window remains at-least-once.
+- Keep private upload intent records until a photo links to its draft or overdue cleanup succeeds. Committed attachments leave the draft retention path. Retention uses the Storage API for object deletion and records PostgreSQL state separately.
+
 ## Pending decisions
 
-| Question | Impact, proposed approach and decision point |
+| Question | Impact and decision point |
 | --- | --- |
-| Should the draft assistant call an AI provider? | §§6.8 and 8.4.9 describe assisted prompts; §8.2 reserves pre-submission AI for Arabic ASR. Use deterministic prompts for the initial intake proposal. Ask the owner before implementing the ambiguous behavior. Preserve two non-location rounds and one separate deterministic location prompt. |
-| How should a missing post-commit AI enqueue be recovered? | §12.3 creates jobs after commit. A crash between commit and enqueue can strand a report. During D3–D4 review a PostgreSQL reconciliation step using the expected job's idempotency key, then test an interruption in that gap. |
+| Which hosted ASR and vision providers can process pilot media? | Approve providers, data handling and usage caps before implementing production adapters and running the live staging gate. |
 | Can the PDF be published? | Keep the exact privately supplied local copy ignored until the owner authorizes distribution. |

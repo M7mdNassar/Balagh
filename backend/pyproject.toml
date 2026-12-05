@@ -9,13 +9,16 @@ description = "Municipal reporting API and worker"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi~=0.165.1",
+    "httpx2",
+    "pillow>=12.3,<14",
+    "psycopg[binary]>=3.2,<4",
     "pydantic-settings>=2.7,<3",
     "uvicorn>=0.34,<1",
 ]
 
 [dependency-groups]
-dev = ["httpx2", "mypy>=1.15,<2", "pytest>=8.3,<10", "ruff>=0.11,<1"]
-migrations = ["alembic>=1.15,<2", "psycopg[binary]>=3.2,<4"]
+dev = ["mypy>=1.15,<2", "pytest>=8.3,<10", "ruff>=0.11,<1"]
+migrations = ["alembic>=1.15,<2"]
 
 [tool.uv]
 # FastAPI 0.165 passes positional scope arguments to the pre-1.46 logger API.
