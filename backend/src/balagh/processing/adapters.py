@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 import httpx2 as http
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 
 class AdapterError(Exception):
@@ -24,6 +24,13 @@ class MediaResult(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     provider: str = Field(min_length=1, max_length=80)
     model: str = Field(min_length=1, max_length=80)
+
+    @field_validator("text", "provider", "model")
+    @classmethod
+    def disallow_null_bytes(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("Provider output contains a null byte")
+        return value
 
 
 @dataclass(frozen=True)

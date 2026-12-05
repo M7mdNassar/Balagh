@@ -1,6 +1,8 @@
+import re
 from dataclasses import dataclass
 
 import httpx2 as http
+from pydantic import HttpUrl
 
 from balagh.core.config import Settings
 from balagh.processing.adapters import (
@@ -22,6 +24,15 @@ from balagh.processing.jobs import Consumer, Jobs
 class Runtime:
     intake: Intake
     consumer: Consumer
+
+
+def service_url(url: HttpUrl) -> str:
+    local = url.host in {"localhost", "127.0.0.1", "[::1]"}
+    if (url.scheme != "https" and not local) or any(
+        value is not None for value in (url.username, url.password, url.query, url.fragment)
+    ):
+        raise ValueError("Service URLs must use HTTPS or loopback and contain no credentials.")
+    return str(url)
 
 
 def build_runtime(settings: Settings, client: http.AsyncClient) -> Runtime:
@@ -48,11 +59,16 @@ def build_runtime(settings: Settings, client: http.AsyncClient) -> Runtime:
     assert database_url and bot_token and storage_url and storage_key and bucket and municipality
     database = Database(database_url.get_secret_value())
     jobs = Jobs(database)
-    telegram = TelegramAPI(client, bot_token.get_secret_value())
-    storage = SupabaseStorage(client, str(storage_url), storage_key.get_secret_value(), bucket)
+    token = bot_token.get_secret_value()
+    if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
+        raise ValueError("Invalid Telegram bot token format.")
+    storage = SupabaseStorage(
+        client, service_url(storage_url), storage_key.get_secret_value(), bucket
+    )
+    telegram = TelegramAPI(client, token)
     asr: ASR = FixtureASR() if settings.use_fixture_adapters else DisabledASR()
     vision: Vision = FixtureVision() if settings.use_fixture_adapters else DisabledVision()
-    app_url = str(settings.app_base_url) if settings.app_base_url else None
+    app_url = service_url(settings.app_base_url) if settings.app_base_url else None
     return Runtime(
         Intake(database, jobs, telegram, storage, asr, municipality),
         Consumer(jobs, telegram, storage, vision, app_url),

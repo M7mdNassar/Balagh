@@ -33,7 +33,7 @@ The owner approved a fresh baseline after a read-only PostgreSQL 17.12 inventory
 - Use a bounded reconciliation scan for SRS §12.3's post-commit enqueue gap. The webhook's post-commit insert and the worker converge on one stable job per submitted image. PostgreSQL deduplicates both paths.
 - Use deterministic draft clarification in this slice, with at most two non-location rounds and one location clarification. SRS §8.2 reserves pre-submission AI calls for Arabic ASR. Treat unsupported or unresolved written location as unverified, without assigning coordinates.
 - Start with deterministic ASR/VLM adapters and use the same job and intake paths in tests. Hosted providers require approved models, credentials, data terms and usage caps. Source audio retention is disabled pending municipal policy.
-- Use an event-instance key for each transactional notification. Persist attempts and provider message IDs when available. The accepted-send/unknown-result window remains at-least-once.
+- Use an event-instance key for each transactional notification. Persist attempts and provider message IDs when available. The job stores a municipality-scoped citizen reference. Report alerts require the citizen to own that report, and the worker reads the reference from the report. The accepted-send/unknown-result window remains at-least-once.
 - Keep private upload intent records until a photo links to its draft or overdue cleanup succeeds. Committed attachments leave the draft retention path. Retention uses the Storage API for object deletion and records PostgreSQL state separately.
 
 ## Pending decisions

@@ -93,10 +93,10 @@ CREATE TABLE public.notification_jobs (
     created_at timestamptz NOT NULL DEFAULT now(),
     municipality_id uuid NOT NULL REFERENCES public.municipalities,
     report_id uuid,
-    recipient_telegram_id bigint NOT NULL,
+    recipient_citizen_id uuid NOT NULL,
     notification_type text NOT NULL CHECK (notification_type IN ('SUBMITTED','DRAFT_EXPIRED')),
     idempotency_key text NOT NULL UNIQUE,
-    payload jsonb NOT NULL,
+    payload jsonb NOT NULL DEFAULT '{}',
     status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','SENT','FAILED','DEAD')),
     attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
     max_attempts integer NOT NULL DEFAULT 3 CHECK (max_attempts > 0),
@@ -110,7 +110,10 @@ CREATE TABLE public.notification_jobs (
     CHECK (lease_owner IS NULL OR status IN ('PENDING','FAILED')),
     CHECK ((status = 'SENT') = (sent_at IS NOT NULL)),
     CHECK ((notification_type = 'SUBMITTED') = (report_id IS NOT NULL)),
-    FOREIGN KEY (municipality_id,report_id) REFERENCES public.reports(municipality_id,id)
+    FOREIGN KEY (municipality_id,recipient_citizen_id)
+        REFERENCES public.citizen_accounts(municipality_id,id),
+    FOREIGN KEY (municipality_id,recipient_citizen_id,report_id)
+        REFERENCES public.reports(municipality_id,citizen_id,id)
 );
 CREATE INDEX notification_jobs_due_idx ON public.notification_jobs (next_attempt_at,id)
     WHERE status IN ('PENDING','FAILED') AND lease_owner IS NULL;
@@ -135,10 +138,15 @@ CREATE TABLE public.notification_logs (
 """
 
 
-def upgrade() -> None:
+def _deployer() -> str:
     deployer = context.get_x_argument(as_dictionary=True).get("deployer", "").strip()
     if not deployer or len(deployer) > 128:
         raise ValueError("Pass -x deployer=<operator identifier> (1–128 characters).")
+    return deployer
+
+
+def upgrade() -> None:
+    deployer = _deployer()
     op.execute(SCHEMA)
     for table in TABLES:
         op.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
@@ -155,6 +163,10 @@ def upgrade() -> None:
             END
             $$
         """)
+    _record_migration(deployer, direction="upgrade")
+
+
+def _record_migration(deployer: str, *, direction: str) -> None:
     audit = sa.table(
         "audit_logs",
         sa.column("actor_type"),
@@ -173,6 +185,8 @@ def upgrade() -> None:
                 op.inline_literal(revision),
                 op.inline_literal("deployer"),
                 op.inline_literal(deployer),
+                op.inline_literal("direction"),
+                op.inline_literal(direction),
                 op.inline_literal("database_role"),
                 sa.literal_column("current_user"),
             ),
@@ -181,6 +195,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    deployer = _deployer()
     tables = ", ".join(f"public.{table}" for table in TABLES)
     op.execute(
         f"LOCK TABLE {tables}, public.report_drafts, public.reports, "
@@ -193,8 +208,10 @@ def downgrade() -> None:
             IF {populated}
                 OR EXISTS (SELECT FROM public.telegram_updates WHERE claim_token IS NOT NULL)
                 OR EXISTS (SELECT FROM public.report_drafts
-                           WHERE asr_outcome IS NOT NULL OR voice_file_id IS NOT NULL)
-                OR EXISTS (SELECT FROM public.reports WHERE asr_provider IS NOT NULL)
+                           WHERE num_nonnulls(asr_provider, asr_model, asr_duration_ms,
+                                              asr_outcome, voice_file_id) > 0)
+                OR EXISTS (SELECT FROM public.reports
+                           WHERE num_nonnulls(asr_provider, asr_model, asr_duration_ms) > 0)
             THEN
                 RAISE EXCEPTION 'Refusing to remove populated durable processing state';
             END IF;
@@ -215,3 +232,4 @@ def downgrade() -> None:
         ALTER TABLE public.telegram_updates DROP CONSTRAINT telegram_update_lease_pair,
             DROP COLUMN claim_token, DROP COLUMN lease_expires_at;
     """)
+    _record_migration(deployer, direction="downgrade")

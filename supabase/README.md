@@ -13,7 +13,7 @@ uv run --no-sync alembic -c ../supabase/alembic.ini heads
 uv run --no-sync alembic -c ../supabase/alembic.ini -x deployer=local-review upgrade head --sql
 ```
 
-Expect one head, `0001`. Offline rendering makes no connection. For manual online commands, point the process environment's `DATABASE_URL` explicitly to a disposable local database using the SQLAlchemy `postgresql+psycopg` driver. With that target, use `-x deployer=<operator-id> upgrade head`, `downgrade base`, then the upgrade command again. Verify the target before each online command. When the process environment leaves `DATABASE_URL` unset, the Alembic environment reads the root `.env`, which may contain a remote connection.
+Expect one head, `0002`. Offline rendering makes no connection. For manual online commands, point the process environment's `DATABASE_URL` explicitly to a disposable local database using the SQLAlchemy `postgresql+psycopg` driver. With that target, use `-x deployer=<operator-id> upgrade head`, `-x deployer=<operator-id> downgrade base`, then the upgrade command again. Verify the target before each online command. When the process environment leaves `DATABASE_URL` unset, the Alembic environment reads the root `.env`, which may contain a remote connection.
 
 ## Schema and audit decisions
 
@@ -35,7 +35,7 @@ notifications, delivery attempts, leased image jobs, per-image analyses,
 intake claim leases, and private upload tracking. Preview from the baseline with
 `-x deployer=local-review upgrade 0001:head --sql`. On a fresh disposable
 database the full `upgrade head` applies both revisions. For the D3–D4 round
-trip, downgrade to `0001`, then reapply the head. The downgrade refuses to
-discard live processing records. Both applications remain in the audit history
-after a successful round trip. See the [backend guide](../backend/README.md) for
+trip, use `-x deployer=<operator-id> downgrade 0001`, then reapply the head.
+The downgrade refuses to discard live processing records. Revision `0002`
+records the operator, database role and direction on both upgrade and downgrade. See the [backend guide](../backend/README.md) for
 the PostgreSQL 17 integration tests and operational queries.

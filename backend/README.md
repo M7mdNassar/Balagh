@@ -68,8 +68,14 @@ skip while the health, worker lifecycle, and adapter contract tests still run.
 
 ### Delivery and operations
 
+A citizen must send `/start` before opening their first draft. Photos uploading
+concurrently can join the same media step up to the three-photo cap. A written
+location needs a named area or landmark. The clarification prompt gives the
+citizen an explicit example. Uncertain text remains `NEEDS_INFORMATION`.
+
 Report confirmation commits the report, history, attachments, draft state, and
-reference notification atomically. FastAPI attempts to create image jobs after
+reference notification atomically. Notification recipients are constrained to
+the report owner, and the worker loads the reference from the report itself. FastAPI attempts to create image jobs after
 sending the webhook response. The worker reconciles committed attachments
 missing jobs with the same stable key. Chat prompts use Telegram's webhook
 response mechanism, with a separate callback acknowledgement. A lost prompt can

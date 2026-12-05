@@ -25,13 +25,23 @@ MAX_DESCRIPTION = 3000
 MAX_LOCATION = 300
 ARABIC_FOLD = str.maketrans("أإآٱىة", "اااايه")
 ARABIC_DIACRITICS = re.compile(r"[\u0640\u064b-\u065f\u0670]")
-LANDMARK = re.compile(r"[,،]|(?:^|\s)(?:حي|قرب|مقابل|بجانب|near|opposite)(?:\s|$)", re.I)
-UNKNOWN = {"لا اعرف", "غير معروف", "ما بعرف", "لا ادري", "unknown", "i don't know"}
+LANDMARK = re.compile(r"(?:^|\s)(?:الحي|حي|قرب|بالقرب من|مقابل|بجانب|near|opposite)\s+(.+)")
+UNCERTAIN_LOCATION = re.compile(
+    r"لا اعرف|لا ادري|ما بعرف|غير معروف|مش متاكد|غير متاكد|لست متاكدا|"
+    r"\b(?:unknown|not sure|don.t know)\b"
+)
 
 
 def normalize_arabic(text: str) -> str:
     normalized = ARABIC_DIACRITICS.sub("", unicodedata.normalize("NFKC", text))
     return " ".join(normalized.translate(ARABIC_FOLD).split())
+
+
+def has_written_landmark(cleaned: str) -> bool:
+    if UNCERTAIN_LOCATION.search(cleaned):
+        return False
+    match = LANDMARK.search(cleaned)
+    return bool(match and any(char.isalpha() for char in match[1]))
 
 
 class UpdateBusy(Exception):
@@ -44,6 +54,7 @@ class MediaWork:
     state: str
     revision: object
     kind: str
+    nonce: UUID
     file_id: str
     storage_path: str | None = None
 
@@ -114,24 +125,38 @@ class Intake:
     async def _conversation(
         self, connection: AsyncConnection[DictRow], event: Input
     ) -> DictRow | None:
-        row = await (
-            await connection.execute(
-                """
-                INSERT INTO citizen_accounts
-                    (municipality_id,telegram_user_id,display_name,language_code)
-                SELECT id,%s,%s,%s FROM municipalities WHERE id = %s AND is_active
-                ON CONFLICT (telegram_user_id) DO UPDATE SET last_seen_at = now()
-                WHERE citizen_accounts.municipality_id = EXCLUDED.municipality_id
-                RETURNING id,is_blocked
-                """,
-                (
-                    event.sender.id,
-                    event.sender.first_name,
-                    event.sender.language_code,
-                    self.municipality_id,
-                ),
-            )
-        ).fetchone()
+        if event.text and event.text.strip() == "/start":
+            row = await (
+                await connection.execute(
+                    """
+                    INSERT INTO citizen_accounts
+                        (municipality_id,telegram_user_id,display_name,language_code)
+                    SELECT id,%s,%s,%s FROM municipalities WHERE id = %s AND is_active
+                    ON CONFLICT (telegram_user_id) DO UPDATE SET last_seen_at = now()
+                    WHERE citizen_accounts.municipality_id = EXCLUDED.municipality_id
+                    RETURNING id,is_blocked
+                    """,
+                    (
+                        event.sender.id,
+                        event.sender.first_name,
+                        event.sender.language_code,
+                        self.municipality_id,
+                    ),
+                )
+            ).fetchone()
+        else:
+            row = await (
+                await connection.execute(
+                    """
+                    UPDATE citizen_accounts c SET last_seen_at = now()
+                    FROM municipalities m
+                    WHERE c.municipality_id = m.id AND m.is_active
+                        AND c.municipality_id = %s AND c.telegram_user_id = %s
+                    RETURNING c.id,c.is_blocked
+                    """,
+                    (self.municipality_id, event.sender.id),
+                )
+            ).fetchone()
         if row is None or row["is_blocked"]:
             return None
         await connection.execute(
@@ -146,18 +171,33 @@ class Intake:
     async def _read_conversation(
         self, connection: AsyncConnection[DictRow], citizen_id: UUID
     ) -> DictRow | None:
-        return await (
+        conversation = await (
             await connection.execute(
                 """
-                SELECT d.*,c.citizen_id,c.state,c.active_draft_id,c.updated_at,
-                    d.expires_at <= clock_timestamp() AS expired
-                FROM telegram_conversations c
-                LEFT JOIN report_drafts d ON d.id = c.active_draft_id
-                WHERE c.citizen_id = %s AND c.municipality_id = %s FOR UPDATE OF c
+                SELECT citizen_id,state,active_draft_id,updated_at
+                FROM telegram_conversations WHERE citizen_id = %s AND municipality_id = %s
+                FOR UPDATE
                 """,
                 (citizen_id, self.municipality_id),
             )
         ).fetchone()
+        if conversation is None:
+            return None
+        if conversation["active_draft_id"] is None:
+            return {"id": None, "client_nonce": None, "expired": False, **conversation}
+        # Read the draft in a fresh snapshot after acquiring its conversation lock.
+        # A joined SELECT FOR UPDATE OF c can return pre-lock draft fields after waiting.
+        draft = await (
+            await connection.execute(
+                """
+                SELECT *,expires_at <= clock_timestamp() AS expired
+                FROM report_drafts WHERE id = %s AND municipality_id = %s
+                """,
+                (conversation["active_draft_id"], self.municipality_id),
+            )
+        ).fetchone()
+        assert draft is not None
+        return {**draft, **conversation}
 
     async def _set_state(
         self,
@@ -183,7 +223,6 @@ class Intake:
         self,
         connection: AsyncConnection[DictRow],
         draft: DictRow,
-        recipient: int,
         *,
         expired: bool = False,
     ) -> None:
@@ -196,7 +235,7 @@ class Intake:
         await self._set_state(connection, draft["citizen_id"], "IDLE", None)
         if expired:
             await enqueue_notification(
-                connection, self.municipality_id, recipient, "DRAFT_EXPIRED", draft["id"]
+                connection, self.municipality_id, draft["citizen_id"], "DRAFT_EXPIRED", draft["id"]
             )
 
     async def _begin(self, connection: AsyncConnection[DictRow], citizen_id: UUID) -> DictRow:
@@ -261,7 +300,7 @@ class Intake:
                 button("تخطّي", "skip")
             case "AWAITING_LOCATION":
                 text = (
-                    "في أي منطقة أو قرب أي معلم؟ يمكنك إرسال موقع على الخريطة أيضاً."
+                    "اكتب اسم الحي أو معلم قريب، مثل قرب المدرسة، أو أرسل موقعاً على الخريطة."
                     if draft["location_clarified"]
                     else "أرسل موقع المشكلة على الخريطة أو اسم المنطقة ومعْلماً قريباً."
                 )
@@ -309,7 +348,7 @@ class Intake:
                 return None, None
             citizen_id = draft["citizen_id"]
             if draft["expired"]:
-                await self._end(connection, draft, event.sender.id, expired=True)
+                await self._end(connection, draft, expired=True)
                 inactive = await self._read_conversation(connection, citizen_id)
                 assert inactive is not None
                 draft = inactive
@@ -362,7 +401,9 @@ class Intake:
             if self._action(event, draft) == "retry":
                 file_id = draft["voice_file_id"]
             if file_id:
-                return MediaWork(draft["id"], state, draft["updated_at"], "voice", file_id)
+                return MediaWork(
+                    draft["id"], state, draft["updated_at"], "voice", draft["client_nonce"], file_id
+                )
         if state == "AWAITING_MEDIA" and event.photo and draft["media_count"] < 3:
             if event.photo.file_size and event.photo.file_size > IMAGE_LIMIT:
                 return None
@@ -374,7 +415,13 @@ class Intake:
                 (path, self.municipality_id),
             )
             return MediaWork(
-                draft["id"], state, draft["updated_at"], "image", event.photo.file_id, path
+                draft["id"],
+                state,
+                draft["updated_at"],
+                "image",
+                draft["client_nonce"],
+                event.photo.file_id,
+                path,
             )
         return None
 
@@ -407,13 +454,32 @@ class Intake:
             failure = AdapterError("media_processing_failed")
         duration_ms = int((monotonic() - started) * 1000)
         async with self.database.transaction() as connection:
+            # Match the claim-to-conversation lock order used by webhook retries.
+            claim = await (
+                await connection.execute(
+                    """
+                    SELECT update_id FROM telegram_updates
+                    WHERE update_id = %s AND claim_token = %s
+                        AND lease_expires_at > clock_timestamp()
+                    FOR UPDATE
+                    """,
+                    (event.update_id, token),
+                )
+            ).fetchone()
+            if claim is None:
+                raise UpdateBusy
             draft = await self._read_conversation(connection, citizen_id)
             assert draft is not None
             unchanged = (
                 draft["id"] == work.draft_id
                 and draft["state"] == work.state
-                and draft["updated_at"] == work.revision
+                and draft["client_nonce"] == work.nonce
                 and not draft["expired"]
+                and (
+                    draft["media_count"] < 3
+                    if work.kind == "image"
+                    else draft["updated_at"] == work.revision
+                )
             )
             notice = "تغيرت المسودة. تابع من الخطوة الحالية."
             if unchanged:
@@ -527,13 +593,13 @@ class Intake:
                 ),
             ), None
         elif state != "IDLE" and action == "discard":
-            await self._end(connection, draft, recipient)
+            await self._end(connection, draft)
         elif event.photo and (state != "AWAITING_MEDIA" or draft["media_count"] >= 3):
             return await self._prompt(
                 connection, recipient, draft, "لم تُضف الصورة. الحد ثلاث صور."
             ), None
         elif state == "AWAITING_CONFIRM" and action == "submit":
-            report_id = await self._submit(connection, draft, recipient)
+            report_id = await self._submit(connection, draft)
             if report_id:
                 return Prompt(
                     chat_id=recipient, text="تم حفظ البلاغ. سيصلك الرقم المرجعي."
@@ -652,16 +718,13 @@ class Intake:
             return ""
         cleaned = normalize_arabic(raw).casefold()
         attempted_clarification = draft["location_clarified"]
-        useful = any(char.isalnum() for char in cleaned) and cleaned not in UNKNOWN
+        area = raw if has_written_landmark(cleaned) else None
+        combined = raw
         if attempted_clarification:
-            initial = normalize_arabic(draft["location_text"] or "").casefold()
-            area = raw if useful and cleaned != initial else None
-            combined = f"{draft['location_text']}، {raw}" if area else draft["location_text"]
-        else:
-            area = (
-                raw if useful and len(cleaned.split()) >= 2 and LANDMARK.search(cleaned) else None
-            )
-            combined = raw
+            initial_text = draft["location_text"] or ""
+            if cleaned == normalize_arabic(initial_text).casefold():
+                area = None
+            combined = f"{initial_text}، {raw}" if initial_text else raw
         await connection.execute(
             """
             UPDATE report_drafts SET latitude = NULL, longitude = NULL,
@@ -671,9 +734,7 @@ class Intake:
         )
         return "AWAITING_CONFIRM" if area or attempted_clarification else "AWAITING_LOCATION"
 
-    async def _submit(
-        self, connection: AsyncConnection[DictRow], draft: DictRow, recipient: int
-    ) -> UUID | None:
+    async def _submit(self, connection: AsyncConnection[DictRow], draft: DictRow) -> UUID | None:
         if not draft["description"] or not draft["input_method"]:
             return None
         report_id = uuid4()
@@ -745,10 +806,9 @@ class Intake:
         await enqueue_notification(
             connection,
             self.municipality_id,
-            recipient,
+            draft["citizen_id"],
             "SUBMITTED",
             report_id,
             report_id,
-            reference,
         )
         return report_id

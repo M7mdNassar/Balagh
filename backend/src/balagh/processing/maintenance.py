@@ -13,10 +13,9 @@ async def expire_drafts(database: Database) -> int:
     async with database.transaction() as connection:
         rows = await (
             await connection.execute("""
-                SELECT d.id,d.municipality_id,c.citizen_id,ca.telegram_user_id
+                SELECT d.id,d.municipality_id,c.citizen_id
                 FROM telegram_conversations c
                 JOIN report_drafts d ON d.id = c.active_draft_id
-                JOIN citizen_accounts ca ON ca.id = c.citizen_id
                 WHERE d.ended_at IS NULL AND d.expires_at <= now()
                 ORDER BY d.expires_at LIMIT 50
                 FOR UPDATE OF c SKIP LOCKED
@@ -43,7 +42,7 @@ async def expire_drafts(database: Database) -> int:
             await enqueue_notification(
                 connection,
                 row["municipality_id"],
-                row["telegram_user_id"],
+                row["citizen_id"],
                 "DRAFT_EXPIRED",
                 row["id"],
             )

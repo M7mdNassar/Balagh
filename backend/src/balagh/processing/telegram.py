@@ -1,23 +1,25 @@
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+DatabaseText = Annotated[str, StringConstraints(pattern=r"^[^\x00]*$")]
 
 
 class User(BaseModel):
-    id: int = Field(gt=0, lt=2**63)
+    id: int = Field(gt=0, lt=2**63, strict=True)
     is_bot: bool = False
-    first_name: str = Field(default="", max_length=256)
-    language_code: str | None = Field(default=None, max_length=32)
+    first_name: DatabaseText = Field(default="", max_length=256)
+    language_code: DatabaseText | None = Field(default=None, max_length=32)
 
 
 class Chat(BaseModel):
-    id: int
+    id: int = Field(strict=True)
     type: str
 
 
 class TelegramFile(BaseModel):
-    file_id: str = Field(min_length=1, max_length=512)
+    file_id: DatabaseText = Field(min_length=1, max_length=512)
     file_size: int | None = Field(default=None, gt=0)
 
 
@@ -33,7 +35,7 @@ class Location(BaseModel):
 class Message(BaseModel):
     sender: User | None = Field(default=None, alias="from")
     chat: Chat
-    text: str | None = Field(default=None, max_length=4096)
+    text: DatabaseText | None = Field(default=None, max_length=4096)
     voice: Voice | None = None
     photo: list[TelegramFile] = Field(default_factory=list, max_length=12)
     location: Location | None = None
@@ -43,11 +45,11 @@ class Callback(BaseModel):
     id: str | None = Field(default=None, max_length=128)
     sender: User = Field(alias="from")
     message: Message | None = None
-    data: str | None = Field(default=None, max_length=64)
+    data: DatabaseText | None = Field(default=None, max_length=64)
 
 
 class Update(BaseModel):
-    update_id: int = Field(ge=0, lt=2**63)
+    update_id: int = Field(ge=0, lt=2**63, strict=True)
     message: Message | None = None
     callback_query: Callback | None = None
 

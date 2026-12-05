@@ -2,7 +2,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import BytesIO
-from threading import Event
+from threading import Barrier, Event
 from typing import Any
 from uuid import UUID
 
@@ -207,6 +207,11 @@ def test_durable_revision_round_trip(postgres: dict[str, str]) -> None:
         run_migration(postgres, "downgrade", "0001")
         with psycopg.connect(make_conninfo(**postgres)) as connection:
             assert connection.execute("SELECT to_regclass('ai_jobs')").fetchone() == (None,)
+            assert connection.execute("""
+                SELECT metadata->>'direction', metadata->>'deployer'
+                FROM audit_logs WHERE metadata->>'revision' = '0002'
+                ORDER BY created_at DESC LIMIT 1
+            """).fetchone() == ("downgrade", "Operator O'Neil")
             assert connection.execute(
                 "SELECT code FROM municipalities WHERE id = %s", (tenant,)
             ).fetchone() == ("fixture",)
@@ -317,7 +322,7 @@ def test_text_fallback_expiry_and_restart(
         post(client, 7, button=action(media_step, "skip:"))
         clarification = post(client, 8, text="شارع")
         assert "معلم" in clarification["text"]
-        summary = post(client, 9, text="لا أعرف")
+        summary = post(client, 9, text="لا أعرف المنطقة بالضبط")
         post(client, 10, button=action(summary, "submit:"))
         open_draft(client, offset=10, sender=43)
         cancelled = post(client, 14, sender=43, text="/cancel")
@@ -487,3 +492,67 @@ def test_inflight_voice_replay_cannot_replace_a_newer_draft_step(
         assert connection.execute(
             "SELECT description,input_method,asr_outcome FROM report_drafts"
         ).fetchone() == ("مشكلة مياه قرب المدرسة", "TEXT", None)
+
+
+def test_onboarding_and_concurrent_photos(
+    postgres: dict[str, str],
+    services: tuple[Runtime, LocalAdapters],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, adapters = services
+    barrier = Barrier(2)
+    download = adapters.download
+
+    async def simultaneous_download(file_id: str, limit: int) -> bytes:
+        await asyncio.to_thread(barrier.wait, 5)
+        return await download(file_id, limit)
+
+    with TestClient(app) as client:
+        assert post(client, 91, sender=99, button="new") == {"ok": True}
+        malformed = client.post(
+            WEBHOOK, headers=HEADERS, json=telegram_update(92, sender=99, text="a\x00b")
+        )
+        assert malformed.status_code == 400
+        with psycopg.connect(make_conninfo(**postgres)) as connection:
+            assert connection.execute("SELECT count(*) FROM citizen_accounts").fetchone() == (0,)
+        open_draft(client)
+        post(client, 4, text="مشكلة مياه قرب المدرسة")
+        monkeypatch.setattr(adapters, "download", simultaneous_download)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda n: post(client, n, photo=[{"file_id": "image"}]), (5, 6)))
+    with psycopg.connect(make_conninfo(**postgres)) as connection:
+        assert connection.execute("SELECT media_count FROM report_drafts").fetchone() == (2,)
+        assert connection.execute(
+            "SELECT display_order FROM draft_attachments ORDER BY display_order"
+        ).fetchall() == [(1,), (2,)]
+
+
+def test_notification_cannot_send_another_citizens_reference(
+    postgres: dict[str, str], services: tuple[Runtime, LocalAdapters]
+) -> None:
+    runtime, adapters = services
+    with TestClient(app) as client:
+        open_draft(client)
+        post(client, 4, text="مشكلة مياه قرب المدرسة")
+        post(client, 5, sender=43, text="/start")
+        media = post(client, 6, text="/start")
+        post(client, 7, button=action(media, "skip:"))
+        location = post(client, 8, text="شارع")
+        assert "معلم" in location["text"]
+        summary = post(client, 9, text="قرب مدرسة البلدية")
+        post(client, 10, button=action(summary, "submit:"))
+    with psycopg.connect(make_conninfo(**postgres), autocommit=True) as connection:
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            connection.execute("""
+                UPDATE notification_jobs SET recipient_citizen_id =
+                    (SELECT id FROM citizen_accounts WHERE telegram_user_id = 43)
+            """)
+        connection.execute(
+            """UPDATE notification_jobs SET payload = '{"reference": "LOCAL-UNTRUSTED"}'"""
+        )
+        report = connection.execute("SELECT reference,status FROM reports").fetchone()
+        assert report is not None and report[1] == "SUBMITTED"
+    assert asyncio.run(runtime.consumer.process_one(Queue.NOTIFICATION))
+    assert len(adapters.deliveries) == 1
+    recipient, message = adapters.deliveries[0]
+    assert recipient == 42 and report[0] in message and "LOCAL-UNTRUSTED" not in message

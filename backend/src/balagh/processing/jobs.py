@@ -49,18 +49,16 @@ class ImageAnalysis(MediaResult):
 async def enqueue_notification(
     connection: AsyncConnection[DictRow],
     tenant: UUID,
-    recipient: int,
+    recipient: UUID,
     event_type: str,
     event_id: UUID,
     report_id: UUID | None = None,
-    reference: str | None = None,
 ) -> None:
     await connection.execute(
         """
         INSERT INTO notification_jobs
-            (municipality_id,recipient_telegram_id,notification_type,
-             idempotency_key,report_id,payload)
-        VALUES (%s,%s,%s,%s,%s,%s)
+            (municipality_id,recipient_citizen_id,notification_type,idempotency_key,report_id)
+        VALUES (%s,%s,%s,%s,%s)
         ON CONFLICT (idempotency_key) DO NOTHING
         """,
         (
@@ -69,7 +67,6 @@ async def enqueue_notification(
             event_type,
             f"{event_type}:{event_id}",
             report_id,
-            Jsonb({"reference": reference} if reference else {}),
         ),
     )
 
@@ -318,8 +315,14 @@ class Consumer:
     async def _load_payload(self, claim: Claim) -> DictRow:
         if claim.queue == Queue.NOTIFICATION:
             query = """
-                SELECT recipient_telegram_id,notification_type,payload FROM notification_jobs
-                WHERE id = %s AND lease_owner = %s AND lease_expires_at > now()
+                SELECT c.telegram_user_id, c.is_blocked, j.notification_type, r.reference
+                FROM notification_jobs j
+                JOIN citizen_accounts c
+                    ON (c.municipality_id,c.id) = (j.municipality_id,j.recipient_citizen_id)
+                LEFT JOIN reports r
+                    ON (r.municipality_id,r.citizen_id,r.id) =
+                       (j.municipality_id,j.recipient_citizen_id,j.report_id)
+                WHERE j.id = %s AND j.lease_owner = %s AND j.lease_expires_at > now()
             """
         else:
             query = """
@@ -336,13 +339,17 @@ class Consumer:
     async def _execute(self, claim: Claim) -> int | ImageAnalysis:
         row = await self._load_payload(claim)
         if claim.queue == Queue.NOTIFICATION:
+            if row["is_blocked"]:
+                raise AdapterError("recipient_blocked", transient=False)
             if row["notification_type"] == "SUBMITTED":
-                text = f"تم تسجيل البلاغ. الرقم المرجعي: {row['payload']['reference']}"
+                if not row["reference"]:
+                    raise AdapterError("report_owner_mismatch", transient=False)
+                text = f"تم تسجيل البلاغ. الرقم المرجعي: {row['reference']}"
                 if self.app_url:
                     text += f"\n{self.app_url}"
             else:
                 text = "انتهت صلاحية مسودة البلاغ. يمكنك بدء بلاغ جديد."
-            return await self.telegram.send(row["recipient_telegram_id"], text)
+            return await self.telegram.send(row["telegram_user_id"], text)
         content = await self.storage.get(row["storage_path"], IMAGE_LIMIT)
         result = await self.vision.describe(Media(content, row["mime_type"]))
         return ImageAnalysis.model_validate(result.model_dump())
