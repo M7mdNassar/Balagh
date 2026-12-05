@@ -7,6 +7,7 @@ from uuid import UUID
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 from psycopg import AsyncConnection
+from psycopg import Error as DatabaseError
 from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
@@ -415,7 +416,7 @@ class Analysis:
             ).fetchone()
             assert retry is not None
             if (
-                (retry["retry"] or reason == "provider_timeout")
+                (retry["retry"] or reason in {"provider_timeout", "analysis_execution_error"})
                 and reason != "analysis_disabled"
                 and job["attempt_count"] < job["max_attempts"]
             ):
@@ -463,6 +464,15 @@ class Analysis:
                 reason = await while_leased(self.jobs, claim, self._execute(claim))
             except TimeoutError:
                 reason = "provider_timeout"
+            except (AdapterError, DatabaseError, LeaseLost):
+                raise
+            except Exception as error:
+                logger.warning(
+                    "analysis_execution_error job_id=%s error=%s",
+                    claim.job_id,
+                    type(error).__name__,
+                )
+                reason = "analysis_execution_error"
             await self._finish(claim, reason)
         except LeaseLost:
             logger.info("analysis_lease_lost job_id=%s", claim.job_id)

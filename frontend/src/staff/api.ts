@@ -1,0 +1,116 @@
+export type Staff = {
+  id: string
+  full_name: string
+  role: 'EMPLOYEE' | 'HEAD' | 'ADMIN'
+}
+
+export type Identity = { staff: Staff; csrf_token: string }
+
+export type QueueReport = {
+  id: string
+  reference: string
+  category: string
+  status: string
+  priority: string | null
+  received_at: string
+  overdue: boolean
+}
+
+export type Attachment = {
+  id: string
+  media_type: string
+  mime_type: string
+  image_description: string | null
+}
+
+export type Report = Pick<QueueReport, 'reference' | 'status' | 'priority'> & {
+  description: string
+  category: string
+  input_method: 'TEXT' | 'VOICE'
+  area: string | null
+  location_text: string | null
+  latitude: number | null
+  longitude: number | null
+  attachments: Attachment[]
+  history: { new_status: string; created_at: string; reason: string | null }[]
+  notes: { body: string; created_at: string }[]
+}
+
+export type Analysis = {
+  analysis_version: number
+  status: string
+  job_status: string
+  summary_text: string | null
+  agents: { name: string; status: string; attempts: number; error: string | null }[]
+}
+
+export type AnalysisList = { enabled: boolean; analyses: Analysis[] }
+
+export type Suggestion = {
+  id: string
+  analysis_version: number
+  suggestion_type: string
+  value: string
+  value_label: string
+  reason: string
+  uncertainty: string
+  evidence: string[]
+  provider: string
+  model: string
+  status: string
+  can_apply: boolean
+  can_dismiss: boolean
+  decided_by: string | null
+  decided_at: string | null
+  decision_reason: string | null
+}
+
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    const messages: Record<number, string> = {
+      401: 'تحقق من بيانات تسجيل الدخول أو سجّل الدخول مجدداً.',
+      403: 'ليست لديك صلاحية لتنفيذ هذا الإجراء.',
+      404: 'هذا البلاغ أو المورد غير متاح.',
+      409: 'تغيّرت حالة التحليل أو التوصية. حدّث الصفحة وحاول مجدداً.',
+      422: 'راجع الحقول المطلوبة.',
+      429: 'تكررت المحاولات. حاول مجدداً بعد قليل.',
+      503: 'الخدمة غير متاحة حالياً.',
+    }
+    super(messages[status] ?? 'تعذّر تنفيذ الطلب.')
+    this.status = status
+  }
+}
+
+const apiRoot = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const url = new URL(apiRoot + path, location.origin)
+  if (url.origin !== location.origin) throw new ApiError(503)
+  const response = await fetch(url, {
+    ...options,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { Accept: 'application/json', ...options.headers },
+  })
+  if (!response.ok) throw new ApiError(response.status)
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
+
+export function message(error: unknown): string {
+  return error instanceof ApiError ? error.message : 'تعذّر الاتصال بالخدمة.'
+}
+
+export function write(identity: Identity, body: object = {}, headers?: Record<string, string>) {
+  return {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': identity.csrf_token,
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  }
+}

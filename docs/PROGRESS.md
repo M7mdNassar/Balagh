@@ -1,19 +1,22 @@
 # Progress
 
-**D3–D4 · Durable processing and multimodal intake** — Local implementation and
-verification and final review are complete on `feature/5-durable-processing`. [Issue #5](https://github.com/M7mdNassar/Balagh/issues/5)
-is **In Progress** on the [Balagh Project](https://github.com/users/M7mdNassar/projects/2)
-pending publication and review. The D1–D2 database baseline is integrated through
-[PR #4](https://github.com/M7mdNassar/Balagh/pull/4).
+**D5–D6 · Agent workflow and staff review** — The local-first work is tracked on
+the [Balagh Project](https://github.com/users/M7mdNassar/projects/2) in
+[#9 staff authorization](https://github.com/M7mdNassar/Balagh/issues/9),
+[#10 durable analysis](https://github.com/M7mdNassar/Balagh/issues/10),
+[#11 suggestion decisions](https://github.com/M7mdNassar/Balagh/issues/11), and
+[#12 staff UI](https://github.com/M7mdNassar/Balagh/issues/12). The D3–D4
+implementation and PostgreSQL CI are integrated through
+[PR #6](https://github.com/M7mdNassar/Balagh/pull/6) and
+[PR #8](https://github.com/M7mdNassar/Balagh/pull/8).
 
 | Area | Status |
 | --- | --- |
-| Database | Alembic `0002` is the single head. It adds Telegram update claims, notification jobs and attempts, image jobs and results, private upload tracking, and migration audit attribution. |
-| Runtime | Secret-validated Telegram intake persists drafts and confirms reports atomically with reference notifications. The worker recovers leases and reconciles missing post-commit image jobs. Local ASR and VLM fixtures exercise the same provider contracts as the future hosted adapters. |
-| Verification | Ruff formatting and lint, mypy, and all 15 tests passed after final review with disposable PostgreSQL 17.12. Added coverage for concurrent photos, onboarding, invalid input, uncertain locations, report-owner notification integrity and downgrade attribution. The [CI follow-up](https://github.com/M7mdNassar/Balagh/issues/7) provisions PG17 and makes those integration tests mandatory in GitHub Actions. |
-| Staging gate | Live Telegram and Storage, approved hosted providers, and staging migration and deployment require separate approval. M1 staging submission and the remaining staff-side work are still pending. |
+| Database | Alembic `0003` extends the durable queue with versioned report analysis, per-agent results, suggestions and append-only decisions. |
+| Runtime | Staff sessions and scoped report reads are available. The local fixture worker builds versioned triage, priority and location results. Staff decisions go through permission checks and an audited transaction. |
+| Web | Arabic RTL staff login, queue, report review, analysis history and suggestion actions are available. Private media URLs are signed after report and attachment authorization. |
+| Verification | The local Chrome rehearsal covered keyboard navigation, login, scoped queue, apply and dismiss, partial analysis, direct URL denial and logout. All 21 backend tests passed in CI mode on disposable PostgreSQL 17.12. Ruff, mypy, frontend lint, type checking, and build passed. |
+| Staging gate | Hosted providers, real media, and staging migration and deployment still require separate authorization. M1's Telegram staging demonstration remains pending. |
 
 See the [backend guide](../backend/README.md) for test commands, the retry
-operator command, and staging checks. The [decision record](DECISIONS.md)
-documents reconciliation, delivery guarantees and provider gates. D5–D6 remains
-a separate milestone.
+operator command, and staging checks. The [decision record](DECISIONS.md) covers authorization, durability and provider gates. D7–D8 starts only after its own approval.
