@@ -20,6 +20,7 @@ from balagh.staff.auth import build_staff
 from balagh.staff.auth import router as staff_auth_router
 from balagh.staff.reports import media_router
 from balagh.staff.reports import router as staff_reports_router
+from balagh.staff.review import router as staff_review_router
 
 
 @asynccontextmanager
@@ -47,6 +48,7 @@ app.include_router(telegram_router)
 app.include_router(staff_auth_router, prefix="/api/v1")
 app.include_router(staff_reports_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
+app.include_router(staff_review_router, prefix="/api/v1")
 
 
 STAFF_PATHS = ("/api/v1/auth/", "/api/v1/staff/", "/api/v1/reports/")

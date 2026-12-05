@@ -92,6 +92,7 @@ class StaffService:
         token = request.cookies.get(COOKIE, "")
         if not TOKEN_PATTERN.fullmatch(token):
             raise HTTPException(401, "Staff sign-in required")
+        lock = " FOR UPDATE OF s FOR SHARE OF a" if write else " FOR SHARE OF a"
         row = await (
             await connection.execute(
                 """
@@ -100,8 +101,9 @@ class StaffService:
                   ON (s.municipality_id,s.staff_id) = (a.municipality_id,a.id)
                 JOIN municipalities m ON m.id = a.municipality_id
                 WHERE s.session_hash=%s AND s.revoked_at IS NULL AND s.expires_at>now()
-                  AND a.is_active AND m.is_active FOR SHARE OF a
-                """,
+                  AND a.is_active AND m.is_active
+                """
+                + lock,
                 (session_hash(token),),
             )
         ).fetchone()
