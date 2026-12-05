@@ -63,8 +63,8 @@ BALAGH_PG17_BIN=/path/to/postgresql-17/bin uv run --no-sync pytest -q
 
 The fixture starts disposable PostgreSQL clusters over private Unix sockets and
 runs the webhook through FastAPI. It supplies its own local DSN and stubs all
-outbound services. Without PG17 binaries configured, these integration cases
-skip while the health, worker lifecycle, and adapter contract tests still run.
+outbound services. With `BALAGH_PG17_BIN` unset, local runs skip the integration
+cases. GitHub Actions installs PostgreSQL 17 and requires the fixture binaries.
 
 ### Delivery and operations
 
