@@ -13,6 +13,7 @@ import pytest
 def disable_workstation_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
     # Tests must never start processing against settings in a developer's .env.
     monkeypatch.setenv("DURABLE_PROCESSING_ENABLED", "false")
+    monkeypatch.setenv("STAFF_REVIEW_ENABLED", "false")
 
 
 @pytest.fixture

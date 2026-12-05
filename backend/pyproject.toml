@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Municipal reporting API and worker"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "argon2-cffi>=25,<26",
     "fastapi~=0.165.1",
     "httpx2",
     "pillow>=12.3,<14",
