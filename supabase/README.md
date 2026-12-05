@@ -1,17 +1,29 @@
-# Local Supabase and Alembic
+# PostgreSQL 17 and Alembic
 
-Supabase provides PostgreSQL, pgvector and private Storage for the pilot. The local configuration selects PostgreSQL 17 as a development default. Check the existing project's major version during the approved database baseline phase. The CLI's SQL migration and seed runners are disabled. FastAPI owns application authentication.
+Alembic owns the Balagh application schema. The Supabase CLI SQL migration and seed runners are disabled. A read-only inventory found PostgreSQL 17.12, Supabase-managed objects, and no Balagh schema or revision ledger. Revision `0001` follows the owner-approved fresh baseline. PostgreSQL 17 is also the local target.
 
-Alembic owns the entire application migration history under `migrations/versions/`. A fresh clone can inspect the history without the Supabase CLI, Docker, credentials, or a database. From `backend/` run:
+## Verify on a disposable database
+
+Run from `backend/` using Python 3.12, uv and native PostgreSQL 17 binaries. The test fixture initializes a UTF-8 cluster on a private Unix socket, uses a disposable connection and shuts it down after each test. It overrides `DATABASE_URL` and never needs the root `.env`.
 
 ```sh
 uv sync --locked --group migrations
-uv run --locked --group migrations alembic -c ../supabase/alembic.ini heads
-uv run --locked --group migrations alembic -c ../supabase/alembic.ini history
+BALAGH_PG17_BIN=/path/to/postgresql-17/bin uv run --no-sync pytest -q
+uv run --no-sync alembic -c ../supabase/alembic.ini heads
+uv run --no-sync alembic -c ../supabase/alembic.ini -x deployer=local-review upgrade head --sql
 ```
 
-An empty result is expected for the scaffold. The following workflow is for the database phase. First obtain owner approval for inspecting the existing project, determine fresh versus v2.1 baseline, and compare its version to local configuration. For a disposable local Supabase stack use the Supabase CLI and a running container runtime, then run `supabase start` from the repository root in a private terminal. Keep its generated credentials private. Set `DATABASE_URL` in the ignored root `.env` to the intended **local** PostgreSQL connection using the SQLAlchemy `postgresql+psycopg` driver. The Supabase HTTPS URL and service-role key serve different purposes.
+Expect one head, `0001`. Offline rendering makes no connection. For manual online commands, point the process environment's `DATABASE_URL` explicitly to a disposable local database using the SQLAlchemy `postgresql+psycopg` driver. With that target, use `-x deployer=<operator-id> upgrade head`, `downgrade base`, then the upgrade command again. Verify the target before each online command. When the process environment leaves `DATABASE_URL` unset, the Alembic environment reads the root `.env`, which may contain a remote connection.
 
-From `backend/`, create a revision with `uv run --group migrations alembic -c ../supabase/alembic.ini revision -m "describe change"`. Write upgrade and downgrade operations, inspect indexes and data retention, and have the migration reviewed. Preview SQL offline with `upgrade head --sql` on that same Alembic command. On a disposable local database verify `upgrade head`, `downgrade -1` and re-upgrade. Review rollback implications for data before any downgrade.
+## Schema and audit decisions
 
-SRS §9.5 calls for ordered, reversible expand/contract migrations. Add structures first, backfill separately, and enforce constraints after verification. Plan the deployer audit trail when the baseline introduces auditing. Remote inspection, linking or application requires a separately authorized database phase.
+- Municipality-scoped composite foreign keys protect ownership, including the citizen of a conversation's active draft or awaited report. FastAPI continues to own role, department, assignment and lifecycle authorization.
+- Application tables and the Alembic ledger enable RLS. The baseline revokes table grants from browser roles when those roles exist. Backend connection roles and private Storage provisioning require deployment review.
+- The report nonce and Telegram update ID are separate deduplication keys. Drafts have one active row per citizen enforced by a partial unique index. The intake service will close expired or completed drafts and clear the conversation pointer transactionally. Draft attachment metadata supports restart recovery and stores private object paths.
+- Report status and assignment history and audit events reject updates, deletes and truncates. Migration `0001` records its revision, explicit operator identifier and authenticated database role in `audit_logs` in the same transaction. The initial downgrade locks the baseline tables and refuses populated databases. On an empty rehearsal database it removes the initial audit row with the table, so keep rehearsal evidence separately.
+- The database accepts `UNKNOWN` for unresolved location confidence. Each municipality can define its own non-secret `app_config` values. Draft expiry at 30 minutes, expired-draft support retention for seven days, and token cleanup after 24 hours are application defaults to implement with their services. Audit retention needs a controlled archival or purge procedure that preserves the append-only application contract. The schema seeds no environment-specific data.
+- Citizen website sessions store only session hashes. Time-based validity, one-time token exchange, Auth/Telegram handlers, report transactions and private media operations belong to their application work. Transactional notification enqueue comes with the D3–D4 job table. The Q&A pointer and pgvector belong to retrieval.
+
+## Subsequent revisions and rollout
+
+Run `uv run --group migrations alembic -c ../supabase/alembic.ini revision -m "describe change"` from `backend/`. Follow SRS §9.5: review both directions, expand before backfill, and enforce constraints after verification. Record the acting deployer and revision in the application audit history for every applied migration. Before a separately approved rollout, review database roles and default grants, private Storage policies, and a recovery path on an equivalent staging environment.

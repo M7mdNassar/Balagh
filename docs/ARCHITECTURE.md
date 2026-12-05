@@ -1,6 +1,6 @@
 # Architecture
 
-The running scaffold exposes `GET /api/v1/health`, an idle worker and a static React placeholder. The diagram describes the **target pilot** from SRS §§7–12. Arrows show trusted communication boundaries.
+The database baseline supplies the persistence schema. The running scaffold exposes `GET /api/v1/health`, an idle worker and a static React placeholder. The diagram describes the **target pilot** from SRS §§7–12. Arrows show trusted communication boundaries.
 
 ```mermaid
 flowchart LR

@@ -1,3 +1,3 @@
 # Revision history
 
-The foundation has zero revisions. Add the first reviewed Alembic revision here after establishing whether the pilot database needs a fresh baseline or a v2.1 upgrade. Keep one linear history. See the [migration guide](../../README.md).
+`0001` establishes the fresh D1–D2 application schema. Keep a single linear Alembic history and review the generated SQL, integrity rules and rollback implications for each new revision. See the [migration guide](../../README.md).
