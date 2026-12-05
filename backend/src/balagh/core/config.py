@@ -30,3 +30,7 @@ class Settings(BaseSettings):
     private_media_bucket: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]+$")
     intake_municipality_id: UUID | None = None
     use_fixture_adapters: bool = False
+
+    staff_review_enabled: bool = False
+    session_secret: SecretStr | None = None
+    allowed_origins: str = ""
