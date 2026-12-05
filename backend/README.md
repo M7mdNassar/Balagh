@@ -26,3 +26,86 @@ uv run --no-sync alembic -c ../supabase/alembic.ini heads
 ```
 
 Use the project's lockfile in CI and development. The OpenTelemetry upper bound preserves the logger interface used by the locked FastAPI release. Recheck the health test and live endpoint before changing it. The migration group isolates Alembic and the PostgreSQL driver from application startup. See the [migration guide](../supabase/README.md).
+
+## D3–D4 intake and worker
+
+`POST /telegram/webhook` is the secret-validated Telegram integration endpoint. The
+API and worker use the same application code and a shared PostgreSQL database.
+`DURABLE_PROCESSING_ENABLED` defaults to false, keeping health checks and the idle
+worker available without integration credentials. Use an explicit
+`PROCESSING_DATABASE_URL` (a native PostgreSQL DSN), an active
+`INTAKE_MUNICIPALITY_ID` with configured categories, and private Telegram and
+Storage settings from the root environment example. The migration DSN remains
+separate. Keep both credentials in server configuration.
+
+`ASR` and `Vision` expose typed media results. The local suite injects
+deterministic ASR/VLM and Telegram/Storage doubles. `USE_FIXTURE_ADAPTERS` is
+only for a controlled synthetic rehearsal. Without it, ASR offers text fallback
+and VLM jobs report that the provider is unconfigured. Hosted providers and live
+media use require a separate provider and data-handling decision.
+
+The accepted inputs are text, Telegram Ogg/Opus voice up to 60 seconds and 5 MiB,
+and up to three single-frame JPEG/PNG/WebP photos of at most 5 MiB and 16
+megapixels apiece. Pillow performs bounded decoding instead of trusting MIME or
+magic bytes alone. Media downloads are bounded and use fixed upstream hosts.
+Source audio is processed in memory. A failed ASR attempt may hold a Telegram
+file reference transiently for retry. No audio retention policy is enabled.
+Storage contains private originals, and image descriptions are advisory and
+separate from citizen text. Review metadata stripping and provider retention
+before transmitting real citizen media to a hosted provider.
+[Pillow decoding and limits](https://pillow.readthedocs.io/en/stable/reference/Image.html)
+
+Run integration tests from this directory with:
+```sh
+uv sync --locked --group migrations
+BALAGH_PG17_BIN=/path/to/postgresql-17/bin uv run --no-sync pytest -q
+```
+
+The fixture starts disposable PostgreSQL clusters over private Unix sockets and
+runs the webhook through FastAPI. It supplies its own local DSN and stubs all
+outbound services. Without PG17 binaries configured, these integration cases
+skip while the health, worker lifecycle, and adapter contract tests still run.
+
+### Delivery and operations
+
+Report confirmation commits the report, history, attachments, draft state, and
+reference notification atomically. FastAPI attempts to create image jobs after
+sending the webhook response. The worker reconciles committed attachments
+missing jobs with the same stable key. Chat prompts use Telegram's webhook
+response mechanism, with a separate callback acknowledgement. A lost prompt can
+be regenerated with `/start`. The submission reference and expiry notice go
+through the durable notification worker. [Telegram Bot API](https://core.telegram.org/bots/api)
+
+Workers claim due rows in short transactions and run network calls outside the
+transaction. Each lease token fences result writes. Notifications get an initial
+attempt and retry delays of five and ten minutes by default. A larger upstream
+rate-limit delay takes precedence. If Telegram accepts a send and the worker
+loses the response before recording it, the retry can send a duplicate.
+
+Use the following queries with authorized read-only database access to watch
+due queues, expired leases, dead letters, and completed image-job latency:
+
+```sql
+SELECT status, count(*), min(next_attempt_at) FILTER (WHERE next_attempt_at <= now())
+FROM public.notification_jobs GROUP BY status;
+SELECT count(*) FROM public.notification_jobs WHERE lease_expires_at <= now();
+SELECT status, count(*), min(run_after) FILTER (WHERE run_after <= now()),
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY last_duration_ms)
+FROM public.ai_jobs GROUP BY status;
+SELECT count(*) FROM public.ai_jobs WHERE lease_expires_at <= now();
+SELECT delivery_result, error_class, count(*) FROM public.notification_logs
+WHERE created_at >= now() - interval '24 hours' GROUP BY delivery_result, error_class;
+```
+
+For an authorized operator, requeue a dead notification from a trusted server
+shell using `uv run --locked python -m balagh.processing.ops <job-id> --operator <operator-id>`.
+Verify the runtime database target first. The command retains the job's
+deduplication key and prior attempts and writes an audit event. It is unavailable
+via public HTTP.
+
+Before a separately approved staging rehearsal, verify the private Storage
+bucket and the server role's grants, register a dedicated test bot and HTTPS
+webhook, and configure approved real providers if exercising live ASR/VLM.
+Exercise transcript edit, retry/fallback, three photos, ambiguous location,
+duplicate confirmation, worker restart, and delivery failure. Record the p95
+webhook acknowledgement for non-ASR input separately from provider latency.

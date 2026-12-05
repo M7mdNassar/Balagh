@@ -1,0 +1,70 @@
+"""Shared local PostgreSQL 17 test fixture."""
+
+import os
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def disable_workstation_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Tests must never start processing against settings in a developer's .env.
+    monkeypatch.setenv("DURABLE_PROCESSING_ENABLED", "false")
+
+
+@pytest.fixture
+def postgres(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
+    binaries = os.environ.get("BALAGH_PG17_BIN")
+    if not binaries:
+        pytest.skip("Set BALAGH_PG17_BIN to run the disposable PostgreSQL 17 tests")
+    bin_path = Path(binaries).resolve()
+    assert subprocess.check_output([bin_path / "postgres", "--version"], text=True).startswith(
+        "postgres (PostgreSQL) 17."
+    )
+    root = tmp_path_factory.mktemp("baseline")
+    data = root / "data"
+    with TemporaryDirectory(prefix="balagh-pg-", dir="/tmp") as socket_dir:
+        with pytest.MonkeyPatch.context() as env:
+            for key in tuple(os.environ):
+                if key.startswith("PG"):
+                    env.delenv(key)
+            start_cluster(bin_path, data, root, socket_dir)
+            try:
+                yield {"host": socket_dir, "dbname": "postgres", "user": "balagh_test"}
+            finally:
+                subprocess.run(
+                    [bin_path / "pg_ctl", "-D", data, "-w", "-m", "fast", "stop"],
+                    check=True,
+                    capture_output=True,
+                )
+
+
+def start_cluster(bin_path: Path, data: Path, root: Path, socket_dir: str) -> None:
+    result = subprocess.run(
+        [
+            bin_path / "initdb",
+            "-D",
+            data,
+            "-A",
+            "trust",
+            "-U",
+            "balagh_test",
+            "--no-locale",
+            "--encoding=UTF8",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    with (data / "postgresql.conf").open("a") as config:
+        config.write(f"\nlisten_addresses = ''\nunix_socket_directories = '{socket_dir}'\n")
+    log = root / "postgres.log"
+    result = subprocess.run(
+        [bin_path / "pg_ctl", "-D", data, "-l", log, "-w", "start"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, log.read_text() if log.exists() else result.stderr

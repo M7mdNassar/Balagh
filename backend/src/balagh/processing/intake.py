@@ -1,0 +1,754 @@
+import asyncio
+import base64
+import logging
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from time import monotonic
+from uuid import UUID, uuid4
+
+from psycopg import AsyncConnection
+from psycopg import Error as DatabaseError
+from psycopg.rows import DictRow
+from pydantic import ValidationError
+
+from balagh.processing.adapters import ASR, AdapterError, Media, MediaResult, Storage, Telegram
+from balagh.processing.adapters import image_media as validate_image
+from balagh.processing.database import Database
+from balagh.processing.jobs import IMAGE_LIMIT, Jobs, enqueue_notification
+from balagh.processing.telegram import Button, Input, Keyboard, Prompt
+
+logger = logging.getLogger(__name__)
+MAX_VOICE_BYTES = 5 * 1024 * 1024
+MAX_VOICE_SECONDS = 60
+MAX_DESCRIPTION = 3000
+MAX_LOCATION = 300
+ARABIC_FOLD = str.maketrans("أإآٱىة", "اااايه")
+ARABIC_DIACRITICS = re.compile(r"[\u0640\u064b-\u065f\u0670]")
+LANDMARK = re.compile(r"[,،]|(?:^|\s)(?:حي|قرب|مقابل|بجانب|near|opposite)(?:\s|$)", re.I)
+UNKNOWN = {"لا اعرف", "غير معروف", "ما بعرف", "لا ادري", "unknown", "i don't know"}
+
+
+def normalize_arabic(text: str) -> str:
+    normalized = ARABIC_DIACRITICS.sub("", unicodedata.normalize("NFKC", text))
+    return " ".join(normalized.translate(ARABIC_FOLD).split())
+
+
+class UpdateBusy(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class MediaWork:
+    draft_id: UUID
+    state: str
+    revision: object
+    kind: str
+    file_id: str
+    storage_path: str | None = None
+
+
+@dataclass
+class Intake:
+    database: Database
+    jobs: Jobs
+    telegram: Telegram
+    storage: Storage
+    asr: ASR
+    municipality_id: UUID
+    media_slots: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
+
+    async def _claim(
+        self, connection: AsyncConnection[DictRow], update_id: int, token: UUID
+    ) -> bool:
+        result = await connection.execute(
+            """
+            INSERT INTO telegram_updates (update_id,processing_status,claim_token,lease_expires_at)
+            VALUES (%s,'PROCESSING',%s,now() + interval '60 seconds')
+            ON CONFLICT (update_id) DO UPDATE SET processing_status = 'PROCESSING',
+                claim_token = EXCLUDED.claim_token, lease_expires_at = EXCLUDED.lease_expires_at
+            WHERE telegram_updates.processing_status = 'FAILED'
+                OR (telegram_updates.processing_status = 'PROCESSING'
+                    AND (telegram_updates.lease_expires_at IS NULL
+                         OR telegram_updates.lease_expires_at <= now()))
+            """,
+            (update_id, token),
+        )
+        if result.rowcount == 1:
+            return True
+        row = await (
+            await connection.execute(
+                "SELECT processing_status FROM telegram_updates WHERE update_id = %s", (update_id,)
+            )
+        ).fetchone()
+        if row and row["processing_status"] == "PROCESSED":
+            return False
+        # Returning a retryable response preserves delivery if the original request crashes.
+        raise UpdateBusy
+
+    async def _complete(
+        self, connection: AsyncConnection[DictRow], event: Input, token: UUID
+    ) -> None:
+        result = await connection.execute(
+            """
+            UPDATE telegram_updates SET processing_status = 'PROCESSED',
+                claim_token = NULL, lease_expires_at = NULL
+            WHERE update_id = %s AND claim_token = %s AND lease_expires_at > clock_timestamp()
+            """,
+            (event.update_id, token),
+        )
+        if result.rowcount != 1:
+            raise UpdateBusy
+
+    async def _relinquish(self, event: Input, token: UUID) -> None:
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                """
+                UPDATE telegram_updates SET processing_status = 'FAILED',
+                    claim_token = NULL, lease_expires_at = NULL
+                WHERE update_id = %s AND claim_token = %s
+                """,
+                (event.update_id, token),
+            )
+
+    async def _conversation(
+        self, connection: AsyncConnection[DictRow], event: Input
+    ) -> DictRow | None:
+        row = await (
+            await connection.execute(
+                """
+                INSERT INTO citizen_accounts
+                    (municipality_id,telegram_user_id,display_name,language_code)
+                SELECT id,%s,%s,%s FROM municipalities WHERE id = %s AND is_active
+                ON CONFLICT (telegram_user_id) DO UPDATE SET last_seen_at = now()
+                WHERE citizen_accounts.municipality_id = EXCLUDED.municipality_id
+                RETURNING id,is_blocked
+                """,
+                (
+                    event.sender.id,
+                    event.sender.first_name,
+                    event.sender.language_code,
+                    self.municipality_id,
+                ),
+            )
+        ).fetchone()
+        if row is None or row["is_blocked"]:
+            return None
+        await connection.execute(
+            """
+            INSERT INTO telegram_conversations (citizen_id,municipality_id)
+            VALUES (%s,%s) ON CONFLICT (citizen_id) DO NOTHING
+            """,
+            (row["id"], self.municipality_id),
+        )
+        return await self._read_conversation(connection, row["id"])
+
+    async def _read_conversation(
+        self, connection: AsyncConnection[DictRow], citizen_id: UUID
+    ) -> DictRow | None:
+        return await (
+            await connection.execute(
+                """
+                SELECT d.*,c.citizen_id,c.state,c.active_draft_id,c.updated_at,
+                    d.expires_at <= clock_timestamp() AS expired
+                FROM telegram_conversations c
+                LEFT JOIN report_drafts d ON d.id = c.active_draft_id
+                WHERE c.citizen_id = %s AND c.municipality_id = %s FOR UPDATE OF c
+                """,
+                (citizen_id, self.municipality_id),
+            )
+        ).fetchone()
+
+    async def _set_state(
+        self,
+        connection: AsyncConnection[DictRow],
+        citizen_id: UUID,
+        state: str,
+        draft_id: UUID | None,
+    ) -> None:
+        await connection.execute(
+            """
+            UPDATE telegram_conversations SET state = %s, active_draft_id = %s,
+                updated_at = clock_timestamp() WHERE citizen_id = %s
+            """,
+            (state, draft_id, citizen_id),
+        )
+        if draft_id:
+            await connection.execute(
+                "UPDATE report_drafts SET expires_at = now() + interval '30 minutes' WHERE id = %s",
+                (draft_id,),
+            )
+
+    async def _end(
+        self,
+        connection: AsyncConnection[DictRow],
+        draft: DictRow,
+        recipient: int,
+        *,
+        expired: bool = False,
+    ) -> None:
+        await connection.execute(
+            """
+            UPDATE report_drafts SET ended_at = now(), voice_file_id = NULL WHERE id = %s
+            """,
+            (draft["id"],),
+        )
+        await self._set_state(connection, draft["citizen_id"], "IDLE", None)
+        if expired:
+            await enqueue_notification(
+                connection, self.municipality_id, recipient, "DRAFT_EXPIRED", draft["id"]
+            )
+
+    async def _begin(self, connection: AsyncConnection[DictRow], citizen_id: UUID) -> DictRow:
+        row = await (
+            await connection.execute(
+                """
+                INSERT INTO report_drafts (municipality_id,citizen_id,expires_at)
+                VALUES (%s,%s,now() + interval '30 minutes') RETURNING id
+                """,
+                (self.municipality_id, citizen_id),
+            )
+        ).fetchone()
+        assert row is not None
+        await self._set_state(connection, citizen_id, "AWAITING_CATEGORY", row["id"])
+        draft = await self._read_conversation(connection, citizen_id)
+        assert draft is not None
+        return draft
+
+    async def _prompt(
+        self, connection: AsyncConnection[DictRow], recipient: int, draft: DictRow, notice: str = ""
+    ) -> Prompt:
+        nonce = draft["client_nonce"]
+        state = draft["state"]
+        buttons: list[Button] = []
+
+        def button(text: str, action: str) -> None:
+            buttons.append(Button(text=text, callback_data=f"{action}:{nonce.hex}"))
+
+        match state:
+            case "IDLE":
+                text = "أهلاً بك في بلاغ. اختر بدء بلاغ جديد."
+                buttons.append(Button(text="بلاغ جديد", callback_data="new"))
+            case "AWAITING_CATEGORY":
+                text = "اختر تصنيف البلاغ."
+                rows = await (
+                    await connection.execute(
+                        """
+                        SELECT id,name FROM issue_categories WHERE municipality_id = %s
+                        AND is_active ORDER BY slug
+                        """,
+                        (self.municipality_id,),
+                    )
+                ).fetchall()
+                for row in rows:
+                    encoded = base64.urlsafe_b64encode(row["id"].bytes).decode().rstrip("=")
+                    button(row["name"][:64], f"c{encoded}")
+                if not buttons:
+                    text = "لا توجد تصنيفات متاحة الآن."
+            case "AWAITING_DESCRIPTION":
+                text = "أرسل وصفاً نصياً أو تسجيلاً صوتياً بالعربية."
+                if draft["voice_file_id"]:
+                    button("إعادة المحاولة", "retry")
+            case "AWAITING_VOICE_CONFIRM":
+                text = f"النص المفرّغ:\n{draft['description']}\nأكّد النص أو أرسل نسخة معدّلة منه."
+                button("تأكيد النص", "voice")
+            case "AWAITING_CLARIFICATION":
+                text = "ما المشكلة التي لاحظتها؟ أضف تفصيلاً قصيراً يساعد على فهم البلاغ."
+                button("المتابعة بالنص الحالي", "skipdetail")
+            case "AWAITING_MEDIA":
+                text = f"أرسل حتى ثلاث صور ({draft['media_count']}/3)، أو انتقل إلى الموقع."
+                button("تم", "done")
+                button("تخطّي", "skip")
+            case "AWAITING_LOCATION":
+                text = (
+                    "في أي منطقة أو قرب أي معلم؟ يمكنك إرسال موقع على الخريطة أيضاً."
+                    if draft["location_clarified"]
+                    else "أرسل موقع المشكلة على الخريطة أو اسم المنطقة ومعْلماً قريباً."
+                )
+            case "AWAITING_CONFIRM":
+                category = await (
+                    await connection.execute(
+                        "SELECT name FROM issue_categories WHERE id = %s AND municipality_id = %s",
+                        (draft["category_id"], self.municipality_id),
+                    )
+                ).fetchone()
+                location = draft["location_text"] or "غير واضح"
+                if draft["latitude"] is not None:
+                    location = f"{draft['latitude']:.6f}, {draft['longitude']:.6f}"
+                name = category["name"][:80] if category else ""
+                text = (
+                    f"راجع البلاغ\nالتصنيف: {name}\nالوصف: {draft['description']}\n"
+                    f"الصور: {draft['media_count']}\nالموقع: {location}\n"
+                    "تُرسل البيانات إلى البلدية لمعالجة البلاغ. هل تؤكد الإرسال؟"
+                )
+                button("تأكيد الإرسال", "submit")
+                button("تعديل الوصف", "edittext")
+                button("تعديل الموقع", "editloc")
+            case _:
+                text = "استخدم /start لاستئناف البلاغ."
+        if state != "IDLE":
+            button("إلغاء البلاغ", "cancel")
+        return Prompt(
+            chat_id=recipient,
+            text=f"{notice}\n\n{text}" if notice else text,
+            reply_markup=Keyboard(inline_keyboard=[[item] for item in buttons])
+            if buttons
+            else None,
+        )
+
+    async def handle(self, event: Input) -> tuple[Prompt | None, UUID | None]:
+        token = uuid4()
+        work: MediaWork | None = None
+        citizen_id: UUID
+        async with self.database.transaction() as connection:
+            if not await self._claim(connection, event.update_id, token):
+                return None, None
+            draft = await self._conversation(connection, event)
+            if draft is None:
+                await self._complete(connection, event, token)
+                return None, None
+            citizen_id = draft["citizen_id"]
+            if draft["expired"]:
+                await self._end(connection, draft, event.sender.id, expired=True)
+                inactive = await self._read_conversation(connection, citizen_id)
+                assert inactive is not None
+                draft = inactive
+            work = await self._prepare_media(connection, event, draft, token)
+            if work is None:
+                prompt, report_id = await self._transition(connection, event, draft)
+                await self._complete(connection, event, token)
+        if work:
+            try:
+                return await self._handle_media(event, token, citizen_id, work), None
+            except (DatabaseError, UpdateBusy):
+                # A failed request can be retried. The token prevents clearing another claim.
+                await self._relinquish(event, token)
+                raise
+        return prompt, report_id
+
+    async def enqueue_report_images(self, report_id: UUID) -> None:
+        try:
+            await self.jobs.reconcile_images(report_id)
+        except DatabaseError:
+            logger.warning("post_commit_enqueue_deferred report_id=%s", report_id)
+
+    async def acknowledge_callback(self, callback_id: str) -> None:
+        try:
+            async with asyncio.timeout(2):
+                await self.telegram.acknowledge_callback(callback_id)
+        except (TimeoutError, AdapterError):
+            logger.info("telegram_callback_acknowledgement_failed")
+
+    @staticmethod
+    def _action(event: Input, draft: DictRow) -> str:
+        if event.callback and draft["client_nonce"]:
+            action, _, nonce = event.callback.partition(":")
+            if nonce == draft["client_nonce"].hex:
+                return action
+        return ""
+
+    async def _prepare_media(
+        self, connection: AsyncConnection[DictRow], event: Input, draft: DictRow, token: UUID
+    ) -> MediaWork | None:
+        state = draft["state"]
+        if state == "AWAITING_DESCRIPTION":
+            voice = event.voice
+            if voice and (
+                voice.duration > MAX_VOICE_SECONDS
+                or (voice.file_size is not None and voice.file_size > MAX_VOICE_BYTES)
+            ):
+                return None
+            file_id = voice.file_id if voice else None
+            if self._action(event, draft) == "retry":
+                file_id = draft["voice_file_id"]
+            if file_id:
+                return MediaWork(draft["id"], state, draft["updated_at"], "voice", file_id)
+        if state == "AWAITING_MEDIA" and event.photo and draft["media_count"] < 3:
+            if event.photo.file_size and event.photo.file_size > IMAGE_LIMIT:
+                return None
+            path = f"{self.municipality_id}/{draft['id']}/{token}"
+            await connection.execute(
+                """
+                INSERT INTO draft_upload_intents (storage_path,municipality_id) VALUES (%s,%s)
+                """,
+                (path, self.municipality_id),
+            )
+            return MediaWork(
+                draft["id"], state, draft["updated_at"], "image", event.photo.file_id, path
+            )
+        return None
+
+    async def _handle_media(
+        self, event: Input, token: UUID, citizen_id: UUID, work: MediaWork
+    ) -> Prompt:
+        result: MediaResult | None = None
+        media: Media | None = None
+        failure: AdapterError | None = None
+        started = monotonic()
+        try:
+            async with asyncio.timeout(25), self.media_slots:
+                if work.kind == "voice":
+                    audio = await self.telegram.download(work.file_id, MAX_VOICE_BYTES)
+                    if not audio.startswith(b"OggS") or b"OpusHead" not in audio[:128]:
+                        raise AdapterError("unsupported_audio", transient=False)
+                    result = MediaResult.model_validate(
+                        (await self.asr.transcribe(Media(audio, "audio/ogg"))).model_dump()
+                    )
+                    if len(result.text) > MAX_DESCRIPTION:
+                        raise AdapterError("invalid_asr_result")
+                else:
+                    assert work.storage_path is not None
+                    content = await self.telegram.download(work.file_id, IMAGE_LIMIT)
+                    media = await asyncio.to_thread(validate_image, content)
+                    await self.storage.put(work.storage_path, media)
+        except AdapterError as error:
+            failure = error
+        except (TimeoutError, ValidationError):
+            failure = AdapterError("media_processing_failed")
+        duration_ms = int((monotonic() - started) * 1000)
+        async with self.database.transaction() as connection:
+            draft = await self._read_conversation(connection, citizen_id)
+            assert draft is not None
+            unchanged = (
+                draft["id"] == work.draft_id
+                and draft["state"] == work.state
+                and draft["updated_at"] == work.revision
+                and not draft["expired"]
+            )
+            notice = "تغيرت المسودة. تابع من الخطوة الحالية."
+            if unchanged:
+                notice = await self._persist_media(
+                    connection, draft, work, media, result, failure, duration_ms
+                )
+            await self._complete(connection, event, token)
+            current = await self._read_conversation(connection, citizen_id)
+            assert current is not None
+            prompt = await self._prompt(connection, event.sender.id, current, notice)
+        logger.info(
+            "intake_media kind=%s outcome=%s duration_ms=%d",
+            work.kind,
+            failure.code if failure else "ok",
+            duration_ms,
+        )
+        return prompt
+
+    async def _persist_media(
+        self,
+        connection: AsyncConnection[DictRow],
+        draft: DictRow,
+        work: MediaWork,
+        media: Media | None,
+        result: MediaResult | None,
+        failure: AdapterError | None,
+        duration_ms: int,
+    ) -> str:
+        if work.kind == "voice":
+            await connection.execute(
+                """
+                UPDATE report_drafts SET description = COALESCE(%s,description),
+                    input_method = CASE WHEN %s::text IS NULL THEN input_method ELSE 'VOICE' END,
+                    asr_provider = %s, asr_model = %s, asr_outcome = %s, asr_duration_ms = %s,
+                    voice_file_id = %s WHERE id = %s
+                """,
+                (
+                    result.text if result and not failure else None,
+                    "VOICE" if result and not failure else None,
+                    result.provider if result else None,
+                    result.model if result else None,
+                    "FAILED" if failure else "SUCCEEDED",
+                    duration_ms,
+                    work.file_id if failure and failure.transient else None,
+                    draft["id"],
+                ),
+            )
+            state = "AWAITING_DESCRIPTION" if failure else "AWAITING_VOICE_CONFIRM"
+            await self._set_state(connection, draft["citizen_id"], state, draft["id"])
+            return "تعذّر تفريغ التسجيل. أعد المحاولة أو أرسل نصاً." if failure else ""
+        if failure:
+            return "تعذّر حفظ الصورة. أرسل صورة صالحة بحجم لا يتجاوز ٥ ميغابايت."
+        assert media is not None and work.storage_path is not None
+        position = draft["media_count"] + 1
+        await connection.execute(
+            """
+            INSERT INTO draft_attachments
+                (municipality_id,draft_id,storage_path,media_type,mime_type,file_size,display_order)
+            VALUES (%s,%s,%s,'IMAGE',%s,%s,%s)
+            """,
+            (
+                self.municipality_id,
+                draft["id"],
+                work.storage_path,
+                media.mime_type,
+                len(media.content),
+                position,
+            ),
+        )
+        await connection.execute(
+            "DELETE FROM draft_upload_intents WHERE storage_path = %s", (work.storage_path,)
+        )
+        await connection.execute(
+            "UPDATE report_drafts SET media_count = %s WHERE id = %s", (position, draft["id"])
+        )
+        state = "AWAITING_LOCATION" if position == 3 else "AWAITING_MEDIA"
+        await self._set_state(connection, draft["citizen_id"], state, draft["id"])
+        return ""
+
+    async def _transition(
+        self, connection: AsyncConnection[DictRow], event: Input, draft: DictRow
+    ) -> tuple[Prompt, UUID | None]:
+        recipient = event.sender.id
+        state = draft["state"]
+        action = self._action(event, draft)
+        raw = event.text or ""
+        text = raw.strip()
+        if text == "/start":
+            if draft["id"]:
+                await self._set_state(connection, draft["citizen_id"], state, draft["id"])
+            return await self._prompt(connection, recipient, draft), None
+        if state == "IDLE" and event.callback == "new":
+            draft = await self._begin(connection, draft["citizen_id"])
+        elif state != "IDLE" and (text == "/cancel" or action == "cancel"):
+            return Prompt(
+                chat_id=recipient,
+                text="هل تريد إلغاء هذا البلاغ؟",
+                reply_markup=Keyboard(
+                    inline_keyboard=[
+                        [
+                            Button(
+                                text="نعم، ألغِ البلاغ",
+                                callback_data=f"discard:{draft['client_nonce'].hex}",
+                            ),
+                            Button(
+                                text="متابعة البلاغ",
+                                callback_data=f"resume:{draft['client_nonce'].hex}",
+                            ),
+                        ]
+                    ]
+                ),
+            ), None
+        elif state != "IDLE" and action == "discard":
+            await self._end(connection, draft, recipient)
+        elif event.photo and (state != "AWAITING_MEDIA" or draft["media_count"] >= 3):
+            return await self._prompt(
+                connection, recipient, draft, "لم تُضف الصورة. الحد ثلاث صور."
+            ), None
+        elif state == "AWAITING_CONFIRM" and action == "submit":
+            report_id = await self._submit(connection, draft, recipient)
+            if report_id:
+                return Prompt(
+                    chat_id=recipient, text="تم حفظ البلاغ. سيصلك الرقم المرجعي."
+                ), report_id
+            return await self._prompt(connection, recipient, draft, "التصنيف لم يعد متاحاً."), None
+        else:
+            notice = await self._apply_input(connection, event, draft, action, raw)
+            current = await self._read_conversation(connection, draft["citizen_id"])
+            assert current is not None
+            return await self._prompt(connection, recipient, current, notice), None
+        current = await self._read_conversation(connection, draft["citizen_id"])
+        assert current is not None
+        return await self._prompt(connection, recipient, current), None
+
+    async def _apply_input(
+        self,
+        connection: AsyncConnection[DictRow],
+        event: Input,
+        draft: DictRow,
+        action: str,
+        raw: str,
+    ) -> str:
+        state = draft["state"]
+        next_state = ""
+        if event.callback and not action:
+            return "هذا الزر لا يخص المسودة الحالية."
+        if state == "AWAITING_CATEGORY" and action.startswith("c") and len(action) == 23:
+            try:
+                category = UUID(bytes=base64.urlsafe_b64decode(action[1:] + "=="))
+            except ValueError:
+                return "التصنيف غير متاح."
+            valid = await (
+                await connection.execute(
+                    """
+                    UPDATE report_drafts d SET category_id = c.id FROM issue_categories c
+                    WHERE d.id = %s AND c.id = %s AND c.municipality_id = %s AND c.is_active
+                    RETURNING d.id
+                    """,
+                    (draft["id"], category, self.municipality_id),
+                )
+            ).fetchone()
+            if valid is None:
+                return "التصنيف غير متاح."
+            next_state = "AWAITING_DESCRIPTION"
+        elif state in {"AWAITING_DESCRIPTION", "AWAITING_VOICE_CONFIRM", "AWAITING_CLARIFICATION"}:
+            next_state = await self._description(connection, draft, raw, action)
+            if not next_state and len(raw) > MAX_DESCRIPTION:
+                return "الوصف طويل جداً. أرسل وصفاً أقصر."
+            if event.voice:
+                return "أرسل تسجيلاً صوتياً لا يتجاوز دقيقة واحدة و٥ ميغابايت، أو أرسل نصاً."
+        elif state == "AWAITING_MEDIA" and action in {"done", "skip"}:
+            next_state = "AWAITING_LOCATION"
+        elif state == "AWAITING_MEDIA" and event.photo:
+            return "لم تُضف الصورة. الحد ٥ ميغابايت لكل صورة."
+        elif state == "AWAITING_LOCATION":
+            next_state = await self._location(connection, event, draft, raw)
+        elif state == "AWAITING_CONFIRM" and action in {"editloc", "edittext"}:
+            await connection.execute(
+                """
+                UPDATE report_drafts SET client_nonce = gen_random_uuid(),
+                    location_clarified = CASE WHEN %s = 'editloc' THEN false
+                                             ELSE location_clarified END
+                WHERE id = %s
+                """,
+                (action, draft["id"]),
+            )
+            next_state = "AWAITING_LOCATION" if action == "editloc" else "AWAITING_DESCRIPTION"
+        if next_state:
+            await self._set_state(connection, draft["citizen_id"], next_state, draft["id"])
+        return ""
+
+    async def _description(
+        self, connection: AsyncConnection[DictRow], draft: DictRow, raw: str, action: str
+    ) -> str:
+        state = draft["state"]
+        if (state == "AWAITING_VOICE_CONFIRM" and action == "voice") or (
+            state == "AWAITING_CLARIFICATION" and action == "skipdetail"
+        ):
+            return "AWAITING_MEDIA"
+        if not raw.strip() or raw.startswith("/") or len(raw) > MAX_DESCRIPTION:
+            return ""
+        if state == "AWAITING_VOICE_CONFIRM":
+            await connection.execute(
+                "UPDATE report_drafts SET description = %s WHERE id = %s", (raw, draft["id"])
+            )
+            return "AWAITING_MEDIA"
+        description = f"{draft['description']}\n{raw}" if state == "AWAITING_CLARIFICATION" else raw
+        if len(description) > MAX_DESCRIPTION:
+            return ""
+        clarify = (
+            len(normalize_arabic(description).split()) < 3 and draft["clarification_count"] < 2
+        )
+        await connection.execute(
+            """
+            UPDATE report_drafts SET description = %s, input_method = 'TEXT', voice_file_id = NULL,
+                asr_provider = NULL, asr_model = NULL, asr_duration_ms = NULL, asr_outcome = NULL,
+                clarification_count = clarification_count + %s WHERE id = %s
+            """,
+            (description, int(clarify), draft["id"]),
+        )
+        return "AWAITING_CLARIFICATION" if clarify else "AWAITING_MEDIA"
+
+    async def _location(
+        self, connection: AsyncConnection[DictRow], event: Input, draft: DictRow, raw: str
+    ) -> str:
+        if event.location:
+            await connection.execute(
+                """
+                UPDATE report_drafts SET latitude = %s, longitude = %s, location_text = NULL,
+                    area = NULL WHERE id = %s
+                """,
+                (event.location.latitude, event.location.longitude, draft["id"]),
+            )
+            return "AWAITING_CONFIRM"
+        if not raw.strip() or raw.startswith("/") or len(raw) > MAX_LOCATION:
+            return ""
+        cleaned = normalize_arabic(raw).casefold()
+        attempted_clarification = draft["location_clarified"]
+        useful = any(char.isalnum() for char in cleaned) and cleaned not in UNKNOWN
+        if attempted_clarification:
+            initial = normalize_arabic(draft["location_text"] or "").casefold()
+            area = raw if useful and cleaned != initial else None
+            combined = f"{draft['location_text']}، {raw}" if area else draft["location_text"]
+        else:
+            area = (
+                raw if useful and len(cleaned.split()) >= 2 and LANDMARK.search(cleaned) else None
+            )
+            combined = raw
+        await connection.execute(
+            """
+            UPDATE report_drafts SET latitude = NULL, longitude = NULL,
+                location_text = %s, area = %s, location_clarified = %s WHERE id = %s
+            """,
+            (combined, area, attempted_clarification or not area, draft["id"]),
+        )
+        return "AWAITING_CONFIRM" if area or attempted_clarification else "AWAITING_LOCATION"
+
+    async def _submit(
+        self, connection: AsyncConnection[DictRow], draft: DictRow, recipient: int
+    ) -> UUID | None:
+        if not draft["description"] or not draft["input_method"]:
+            return None
+        report_id = uuid4()
+        reference = f"BLG-{report_id.hex.upper()}"
+        exact = draft["latitude"] is not None
+        confidence = "EXACT" if exact else "APPROXIMATE" if draft["area"] else "UNKNOWN"
+        status = "NEEDS_INFORMATION" if confidence == "UNKNOWN" else "SUBMITTED"
+        row = await (
+            await connection.execute(
+                """
+                INSERT INTO reports (
+                    id,municipality_id,citizen_id,category_id,reference,description,
+                    normalized_description,input_method,status,latitude,longitude,location_text,area,
+                    location_confidence,client_nonce,review_due_at,
+                    asr_provider,asr_model,asr_duration_ms
+                )
+                SELECT %s,%s,%s,c.id,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                    now() + c.review_target_hours * interval '1 hour',%s,%s,%s
+                FROM issue_categories c WHERE c.id = %s AND c.municipality_id = %s AND c.is_active
+                ON CONFLICT (client_nonce) DO NOTHING RETURNING id
+                """,
+                (
+                    report_id,
+                    self.municipality_id,
+                    draft["citizen_id"],
+                    reference,
+                    draft["description"],
+                    normalize_arabic(draft["description"]),
+                    draft["input_method"],
+                    status,
+                    draft["latitude"],
+                    draft["longitude"],
+                    draft["location_text"],
+                    draft["area"],
+                    confidence,
+                    draft["client_nonce"],
+                    draft["asr_provider"],
+                    draft["asr_model"],
+                    draft["asr_duration_ms"],
+                    draft["category_id"],
+                    self.municipality_id,
+                ),
+            )
+        ).fetchone()
+        if row is None:
+            return None
+        await connection.execute(
+            """
+            INSERT INTO report_status_history
+                (municipality_id,report_id,new_status,actor_type,citizen_visible)
+            VALUES (%s,%s,%s,'SYSTEM',true)
+            """,
+            (self.municipality_id, report_id, status),
+        )
+        await connection.execute(
+            """
+            INSERT INTO report_attachments
+                (id,municipality_id,report_id,storage_path,media_type,mime_type,file_size,display_order)
+            SELECT id,municipality_id,%s,storage_path,media_type,mime_type,file_size,display_order
+            FROM draft_attachments WHERE draft_id = %s
+            """,
+            (report_id, draft["id"]),
+        )
+        await connection.execute(
+            "DELETE FROM draft_attachments WHERE draft_id = %s", (draft["id"],)
+        )
+        await self._set_state(connection, draft["citizen_id"], "IDLE", None)
+        await connection.execute("DELETE FROM report_drafts WHERE id = %s", (draft["id"],))
+        await enqueue_notification(
+            connection,
+            self.municipality_id,
+            recipient,
+            "SUBMITTED",
+            report_id,
+            report_id,
+            reference,
+        )
+        return report_id

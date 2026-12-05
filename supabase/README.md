@@ -27,3 +27,15 @@ Expect one head, `0001`. Offline rendering makes no connection. For manual onlin
 ## Subsequent revisions and rollout
 
 Run `uv run --group migrations alembic -c ../supabase/alembic.ini revision -m "describe change"` from `backend/`. Follow SRS §9.5: review both directions, expand before backfill, and enforce constraints after verification. Record the acting deployer and revision in the application audit history for every applied migration. Before a separately approved rollout, review database roles and default grants, private Storage policies, and a recovery path on an equivalent staging environment.
+
+## Durable processing revision
+
+`0002` is the new linear head. It adds transactionally queued Telegram
+notifications, delivery attempts, leased image jobs, per-image analyses,
+intake claim leases, and private upload tracking. Preview from the baseline with
+`-x deployer=local-review upgrade 0001:head --sql`. On a fresh disposable
+database the full `upgrade head` applies both revisions. For the D3–D4 round
+trip, downgrade to `0001`, then reapply the head. The downgrade refuses to
+discard live processing records. Both applications remain in the audit history
+after a successful round trip. See the [backend guide](../backend/README.md) for
+the PostgreSQL 17 integration tests and operational queries.

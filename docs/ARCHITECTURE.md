@@ -1,6 +1,6 @@
 # Architecture
 
-The database baseline supplies the persistence schema. The running scaffold exposes `GET /api/v1/health`, an idle worker and a static React placeholder. The diagram describes the **target pilot** from SRS §§7–12. Arrows show trusted communication boundaries.
+The running application exposes `GET /api/v1/health` and an optional secret-validated Telegram intake endpoint. A separate worker consumes durable jobs when processing is enabled. The diagram describes the **target pilot** from SRS §§7–12. Arrows show trusted communication boundaries.
 
 ```mermaid
 flowchart LR
@@ -20,7 +20,7 @@ flowchart LR
 
 **Domain boundaries.** Start with SRS Table 7.1 when adding a domain. Route handlers validate input and delegate to services. Services enforce rules and use repositories for persistence. Separate identity, reports/workflow/assignments, media, Telegram/notifications, knowledge, analytics and audit as implementation reaches each. Create modules when they own working behavior.
 
-**Processing.** Confirm or edit Arabic ASR in the draft, with text fallback. Commit the report before optional analysis. The worker will claim durable PostgreSQL AI jobs with leases, idempotency keys and bounded retries. The notification job is written in the same transaction as its triggering change. Failed delivery leaves the business change intact. SRS §12.3 leaves a post-commit enqueue crash window. The proposed reconciliation is recorded in [decisions](DECISIONS.md).
+**Processing.** The Telegram draft interaction transcribes Arabic voice with citizen confirmation or text fallback. Confirmation commits the report, initial history, attachment metadata, draft closure and citizen reference notification in one transaction. Optional image jobs are enqueued after commit and reconciled from committed image attachments if the first enqueue is interrupted. Both paths use the same database uniqueness rules. PostgreSQL holds jobs and attempt history. The worker claims short leases, fences result writes, and retries transient failures. Telegram delivery is at-least-once, with a possible duplicate if a send succeeds before its outcome is recorded.
 
 **AI and data access.** LangGraph orchestrates specialized agents using authorized read-only inputs and validated structured outputs. Replaceable ASR, vision, LLM and embedding adapters own provider I/O. Humans approve operational decisions and duplicate links. Embedding outages retain deterministic duplicate retrieval. In citizen Q&A, filter to the municipality's active approved PUBLIC sources before retrieval; cite the source or state that verified information is unavailable. Keep INTERNAL documents, report details and operational tools outside this path. Staff RAG and analytics use the caller's permissions. The citizen Q&A state is separate from the report draft.
 
