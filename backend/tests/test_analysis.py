@@ -106,6 +106,8 @@ class FailingPriority(FixtureModel):
                     )
                 ],
             )
+        if self.priority_calls == 2:
+            raise RuntimeError("fixture adapter exception")
         raise AdapterError("rate_limited")
 
 

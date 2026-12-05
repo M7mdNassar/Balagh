@@ -99,6 +99,14 @@ async def report_detail(report_id: UUID, request: Request, service: Staff) -> Di
             "current_employee_id",
         )
         result = {field: report[field] for field in fields}
+        category = await (
+            await connection.execute(
+                "SELECT name FROM issue_categories WHERE id=%s AND municipality_id=%s",
+                (report["category_id"], actor.municipality_id),
+            )
+        ).fetchone()
+        assert category is not None
+        result["category"] = category["name"]
         result["attachments"] = await (
             await connection.execute(
                 """

@@ -115,3 +115,55 @@ webhook, and configure approved real providers if exercising live ASR/VLM.
 Exercise transcript edit, retry/fallback, three photos, ambiguous location,
 duplicate confirmation, worker restart, and delivery failure. Record the p95
 webhook acknowledgement for non-ASR input separately from provider latency.
+
+## D5–D6 staff review and report analysis
+
+For the local review flow, apply revision `0003` to a disposable PostgreSQL 17
+database using the [migration guide](../supabase/README.md). Point
+`PROCESSING_DATABASE_URL` at that database and set `STAFF_REVIEW_ENABLED=true`,
+a server-only `SESSION_SECRET` of at least 32 characters, and
+`ALLOWED_ORIGINS=http://localhost:5173`. The Vite server proxies `/api/v1`
+to FastAPI on `127.0.0.1:8000`. Open `http://localhost:5173/staff`. Deploy
+the staff UI and API behind the same HTTPS origin and put that exact origin
+in the backend allowlist.
+
+Seed a synthetic municipality and reports locally. Create its first
+administrator from a trusted terminal. Confirm the target municipality in the
+prompt. The password is read interactively and the creation is audited.
+
+```sh
+uv run --locked python -m balagh.staff.bootstrap <municipality-uuid> <username> "<name>"
+```
+
+For fixture analysis, set `REPORT_ANALYSIS_ENABLED=true` and
+`USE_FIXTURE_ADAPTERS=true` on the API and worker. Set the municipality's
+`app_config` key `report_analysis_enabled` to JSON `true` in your **local
+fixture**. Run `uv run --locked python -m balagh.worker`. Existing reports with
+no analysis become eligible once their image jobs reach terminal states. The
+analysis worker can run with Telegram disabled when the database already has
+synthetic committed reports. The fixture adapter is for synthetic data.
+
+Staff read `/api/v1/staff/reports` and its detail, analysis and suggestions
+subresources. Send a UUID in `Idempotency-Key` when posting to the report's
+`reanalyze` endpoint. Staff writes require the session cookie, an allowed
+Origin and the `X-CSRF-Token` returned by login or `/api/v1/auth/me`.
+Application sessions expire after eight hours and are revoked on logout.
+The login throttle is process-local. Ingress rate limiting remains a staging
+configuration item.
+
+Employee review is limited to assigned reports. Employees can dismiss routine
+suggestions. A department head or municipal administrator can decide a
+critical suggestion within scope and apply an eligible category or priority
+change. Category corrections preserve the existing report assignment and
+deadline. Department and location outputs stay advisory. When any newer
+analysis exists, older suggestions remain readable with their decisions and
+cannot be applied or dismissed. The administrator queue includes unassigned
+reports. Suggestion decisions write an audit record and leave Telegram
+notifications to the workflows that create those events.
+
+Analysis is opt-in and supports deterministic fixtures in this phase. Select
+and approve hosted providers, permitted fields, retention, and budget before
+adding a hosted adapter. The worker reuses completed node results from
+PostgreSQL. It clears temporary input snapshots on terminal publication and
+keeps actionable results, evidence pointers, attempt counts and provenance.
+External LangGraph tracing is disabled.

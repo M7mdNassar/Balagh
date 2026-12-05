@@ -36,9 +36,16 @@ The owner approved a fresh baseline after a read-only PostgreSQL 17.12 inventory
 - Use an event-instance key for each transactional notification. Persist attempts and provider message IDs when available. The job stores a municipality-scoped citizen reference. Report alerts require the citizen to own that report, and the worker reads the reference from the report. The accepted-send/unknown-result window remains at-least-once.
 - Keep private upload intent records until a photo links to its draft or overdue cleanup succeeds. Committed attachments leave the draft retention path. Retention uses the Storage API for object deletion and records PostgreSQL state separately.
 
+## D5–D6 decisions
+
+- Keep focused staff review on the existing role and ownership rules. Assigned employees can dismiss routine suggestions. Heads and administrators decide critical suggestions and apply eligible category or priority changes. A human status transition, reassignment, or duplicate confirmation remains a separate workflow.
+- Use PostgreSQL analysis, job and agent-run records for durability. LangGraph coordinates independent branches. The application validates outputs and publishes atomically after the graph completes. Successful branches are reused, and no external tracing receives report inputs.
+- Staff cookies and CSRF tokens use the same-origin web interface. Local Vite proxies the API, and staging requires a single HTTPS staff origin. Staff media is authorized per request and signed for 60 seconds.
+- Use deterministic model fixtures until a hosted provider and data-handling policy are approved. Keep retrieval, geocoding and knowledge enrichment in their own slices.
+
 ## Pending decisions
 
 | Question | Impact and decision point |
 | --- | --- |
-| Which hosted ASR and vision providers can process pilot media? | Approve providers, data handling and usage caps before implementing production adapters and running the live staging gate. |
+| Which hosted ASR, vision and LLM providers can process pilot data? | Approve providers, data handling and usage caps before implementing production adapters and running the live staging gate. |
 | Can the PDF be published? | Keep the exact privately supplied local copy ignored until the owner authorizes distribution. |

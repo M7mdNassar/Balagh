@@ -1,16 +1,21 @@
 import asyncio
 from uuid import UUID
 
+import httpx2 as http
 import psycopg
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
+from pydantic import HttpUrl, SecretStr
 from test_database_baseline import new_id, run_migration
 
+from balagh.core.config import Settings
 from balagh.main import app
 from balagh.processing.database import Database
 from balagh.staff.auth import COOKIE, PASSWORDS
 from balagh.staff.bootstrap import Admin, create_admin
+from balagh.staff.reports import sign_attachment
 
 ORIGIN = "https://staff.example"
 PASSWORD = "synthetic password for tests"
@@ -158,3 +163,30 @@ def test_staff_scope_and_session_guards(
             connection.execute("UPDATE staff_accounts SET is_active=false WHERE id=%s", (employee,))
         assert client.get(QUEUE).status_code == 401
         assert client.cookies.get(COOKIE)
+
+
+def test_private_media_signing_rejects_unexpected_urls() -> None:
+    settings = Settings(
+        _env_file=None,
+        supabase_url=HttpUrl("https://storage.example"),
+        private_media_bucket="private",
+        supabase_service_role_key=SecretStr("fixture-only"),
+    )
+    path = "/object/sign/private/fixture/object"
+    responses = iter([path + "?token=test.signed.value", "https://elsewhere.example" + path])
+
+    def respond(request: http.Request) -> http.Response:
+        assert request.url.path == "/storage/v1" + path
+        assert request.headers["authorization"] == "Bearer fixture-only"
+        return http.Response(200, json={"signedURL": next(responses)})
+
+    async def check() -> None:
+        async with http.AsyncClient(transport=http.MockTransport(respond)) as client:
+            assert await sign_attachment(settings, client, "fixture/object") == (
+                "https://storage.example/storage/v1" + path + "?token=test.signed.value"
+            )
+            with pytest.raises(HTTPException) as error:
+                await sign_attachment(settings, client, "fixture/object")
+            assert error.value.status_code == 503
+
+    asyncio.run(check())

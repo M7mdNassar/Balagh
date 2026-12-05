@@ -7,6 +7,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), tailwindcss()],
     envPrefix: [],
+    server: { proxy: { '/api/v1': 'http://127.0.0.1:8000' } },
     define: { 'import.meta.env.VITE_API_BASE_URL': JSON.stringify(VITE_API_BASE_URL ?? '') },
   }
 })
