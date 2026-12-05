@@ -13,6 +13,30 @@ Use the SRS for product and technical requirements, the owner's instructions for
 5. **Document.** Update progress after each completed task and the affected architecture, workflow, roadmap, or ADR. Record the latest demonstrated milestone and remaining work.
 6. **Report.** Give the issue link, Project card state, branch, commits, checks and results, remaining decisions, and next task. Prepare PR text covering scope, SRS references, verification, and known limits. Pushes, PR publication, merges, deployments and remote database operations require explicit owner authorization.
 
+## GitHub and task tracking
+
+- Treat GitHub Issues and the existing Balagh Project board as the source of truth for task tracking.
+- Before starting a development task, check for an existing Issue and Project card. Reuse and update them instead of creating duplicates.
+- Every meaningful development task or milestone must have a GitHub Issue with clear scope, acceptance criteria, and verification steps. Add it to the existing Project board and keep its status up to date.
+- Use a dedicated branch for each task and prepare a PR when its implementation is complete. Follow the existing issue and branch workflow.
+- Never create another Project board unless the owner explicitly requests it.
+- If GitHub permissions or tooling prevent an action, report the exact blocker and continue only with work that does not depend on it.
+
+## Engineering judgment and autonomy
+
+- Work autonomously within the approved SRS, architecture, ADRs, and task scope. Do not ask the owner to approve routine implementation details that can be resolved reliably from existing project requirements and conventions.
+- When something is unclear, inspect the relevant documentation and existing code, compare reasonable options, and choose the simplest reliable solution consistent with the project.
+- Document consequential assumptions and decisions, including their rationale. Ask the owner only when a decision changes product behavior, security, data integrity, architecture, cost, or approved scope, or when reliable evidence is insufficient.
+- Do not silently introduce new dependencies, services, infrastructure, or architectural patterns.
+
+## Authorization boundaries
+
+- Owner approval for a development task authorizes only the explicitly approved scope.
+- Local implementation and disposable-database testing do not authorize changes to remote environments.
+- Remote database inspection, migrations, data changes, deployments, pushes, PR publication, and merges must follow the authorization requirements in the issue workflow and the owner's explicit instructions.
+- Never interpret approval for planning or read-only inspection as approval for implementation or remote modification.
+- Stop before any action outside the approved scope and request authorization.
+
 ## Project boundaries
 
 - Build one FastAPI modular monolith and one separate worker in the same package. Use PostgreSQL for durable jobs. Process memory cannot guarantee delivery.
