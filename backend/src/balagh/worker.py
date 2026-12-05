@@ -6,9 +6,11 @@ from time import monotonic
 import httpx2 as http
 from psycopg import Error as DatabaseError
 
+from balagh.analysis.service import Analysis
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
-from balagh.processing.jobs import Consumer, Queue
+from balagh.processing.database import Database
+from balagh.processing.jobs import Consumer, Jobs, Queue
 from balagh.processing.maintenance import expire_drafts, purge_old_drafts
 from balagh.processing.runtime import build_runtime
 
@@ -44,6 +46,26 @@ async def run(consumer: Consumer, stopped: asyncio.Event) -> None:
                 pass
 
 
+async def run_analysis(analysis: Analysis, stopped: asyncio.Event) -> None:
+    next_reconcile = 0.0
+    while not stopped.is_set():
+        processed = False
+        try:
+            if monotonic() >= next_reconcile:
+                await analysis.jobs.recover()
+                await analysis.finalize_expired()
+                await analysis.reconcile()
+                next_reconcile = monotonic() + 10
+            processed = await analysis.process_one()
+        except DatabaseError as error:
+            logger.warning("analysis_database_unavailable error=%s", type(error).__name__)
+        if not processed:
+            try:
+                await asyncio.wait_for(stopped.wait(), timeout=2)
+            except TimeoutError:
+                pass
+
+
 async def main() -> None:
     settings = Settings()
     configure_logging()
@@ -53,11 +75,21 @@ async def main() -> None:
         loop.add_signal_handler(sig, stopped.set)
     logger.info("Worker started")
     try:
-        if not settings.durable_processing_enabled:
+        if not (settings.durable_processing_enabled or settings.report_analysis_enabled):
             await stopped.wait()
             return
         async with http.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client:
-            await run(build_runtime(settings, client).consumer, stopped)
+            analysis = None
+            if settings.report_analysis_enabled:
+                dsn = settings.processing_database_url
+                if not dsn or not settings.use_fixture_adapters:
+                    raise ValueError("Analysis currently requires explicit fixture mode and a DSN.")
+                analysis = Analysis(Jobs(Database(dsn.get_secret_value())))
+            async with asyncio.TaskGroup() as tasks:
+                if settings.durable_processing_enabled:
+                    tasks.create_task(run(build_runtime(settings, client).consumer, stopped))
+                if analysis:
+                    tasks.create_task(run_analysis(analysis, stopped))
     finally:
         logger.info("Worker stopped")
 

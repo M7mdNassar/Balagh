@@ -182,11 +182,11 @@ def test_durable_revision_round_trip(postgres: dict[str, str]) -> None:
         )
     run_migration(postgres, "upgrade", "0001")
     tenant = seed(postgres)
-    sql = run_migration(postgres, "upgrade", "0001:head", "--sql")
+    sql = run_migration(postgres, "upgrade", "0001:0002", "--sql")
     assert "CREATE TABLE public.ai_jobs" in sql
     assert "Operator O''Neil" in sql
     for _ in range(2):
-        run_migration(postgres, "upgrade", "head")
+        run_migration(postgres, "upgrade", "0002")
         with psycopg.connect(make_conninfo(**postgres)) as connection:
             assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
                 "0002",
