@@ -35,28 +35,18 @@ def service_url(url: HttpUrl) -> str:
     return str(url)
 
 
-def build_runtime(settings: Settings, client: http.AsyncClient) -> Runtime:
+def build_dependencies(
+    settings: Settings, client: http.AsyncClient
+) -> tuple[Jobs, TelegramAPI, SupabaseStorage]:
     database_url = settings.processing_database_url
     bot_token = settings.telegram_bot_token
     storage_url = settings.supabase_url
-    storage_key = settings.supabase_service_role_key
+    storage_key = settings.storage_key
     bucket = settings.private_media_bucket
-    municipality = settings.intake_municipality_id
-    if not all(
-        (
-            database_url,
-            bot_token,
-            storage_url,
-            storage_key,
-            bucket,
-            municipality,
-            settings.telegram_webhook_secret,
-        )
-    ):
+    if not (database_url and bot_token and storage_url and storage_key and bucket):
         raise ValueError(
             "Durable processing requires all runtime database, Telegram and Storage settings."
         )
-    assert database_url and bot_token and storage_url and storage_key and bucket and municipality
     database = Database(database_url.get_secret_value())
     jobs = Jobs(database)
     token = bot_token.get_secret_value()
@@ -65,11 +55,33 @@ def build_runtime(settings: Settings, client: http.AsyncClient) -> Runtime:
     storage = SupabaseStorage(
         client, service_url(storage_url), storage_key.get_secret_value(), bucket
     )
-    telegram = TelegramAPI(client, token)
+    return jobs, TelegramAPI(client, token), storage
+
+
+def build_runtime(settings: Settings, client: http.AsyncClient) -> Runtime:
+    municipality = settings.intake_municipality_id
+    webhook_secret = settings.telegram_webhook_secret
+    if (
+        not municipality
+        or not webhook_secret
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", webhook_secret.get_secret_value())
+    ):
+        raise ValueError("Telegram intake requires a municipality and a valid webhook secret.")
+    jobs, telegram, storage = build_dependencies(settings, client)
     asr: ASR = FixtureASR() if settings.use_fixture_adapters else DisabledASR()
+    return Runtime(
+        Intake(jobs.database, jobs, telegram, storage, asr, municipality),
+        build_consumer(settings, client, dependencies=(jobs, telegram, storage)),
+    )
+
+
+def build_consumer(
+    settings: Settings,
+    client: http.AsyncClient,
+    *,
+    dependencies: tuple[Jobs, TelegramAPI, SupabaseStorage] | None = None,
+) -> Consumer:
+    jobs, telegram, storage = dependencies or build_dependencies(settings, client)
     vision: Vision = FixtureVision() if settings.use_fixture_adapters else DisabledVision()
     app_url = service_url(settings.app_base_url) if settings.app_base_url else None
-    return Runtime(
-        Intake(database, jobs, telegram, storage, asr, municipality),
-        Consumer(jobs, telegram, storage, vision, app_url),
-    )
+    return Consumer(jobs, telegram, storage, vision, app_url)

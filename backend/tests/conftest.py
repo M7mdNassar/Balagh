@@ -8,10 +8,13 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from balagh.core.config import Settings
+
 
 @pytest.fixture(autouse=True)
 def disable_workstation_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
     # Tests must never start processing against settings in a developer's .env.
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
     monkeypatch.setenv("DURABLE_PROCESSING_ENABLED", "false")
     monkeypatch.setenv("STAFF_REVIEW_ENABLED", "false")
     monkeypatch.setenv("REPORT_ANALYSIS_ENABLED", "false")

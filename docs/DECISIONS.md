@@ -43,6 +43,11 @@ The owner approved a fresh baseline after a read-only PostgreSQL 17.12 inventory
 - Staff cookies and CSRF tokens use the same-origin web interface. Local Vite proxies the API, and staging requires a single HTTPS staff origin. Staff media is authorized per request and signed for 60 seconds.
 - Use deterministic model fixtures until a hosted provider and data-handling policy are approved. Keep retrieval, geocoding and knowledge enrichment in their own slices.
 
+## Pilot deployment decisions
+
+- Serve the built React app from the FastAPI web service and deploy the PostgreSQL worker separately. The owner approved using the API origin for the frontend in place of the separate Render Static Site described in SRS §14.1. Staff cookies and CSRF keep the existing same-origin rules.
+- Keep the migration owner in the operator environment. Alembic creates passwordless API and worker groups with separate grants and RLS policies. Operators provision logins with one group each. The two Render services have separate server-only Storage keys.
+
 ## Pending decisions
 
 | Question | Impact and decision point |

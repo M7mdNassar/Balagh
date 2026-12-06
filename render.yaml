@@ -1,0 +1,62 @@
+services:
+  - type: web
+    name: balagh-web
+    runtime: docker
+    plan: 0.5c-512mb
+    branch: main
+    autoDeployTrigger: 'off'
+    healthCheckPath: /api/v1/ready
+    envVars:
+      - key: PROCESSING_DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: INTAKE_MUNICIPALITY_ID
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: TELEGRAM_ALLOWED_USER_IDS
+        sync: false
+      - key: PRIVATE_MEDIA_BUCKET
+        value: balagh-private-media
+      - key: STAFF_REVIEW_ENABLED
+        value: 'true'
+      - key: DURABLE_PROCESSING_ENABLED
+        value: 'true'
+      - key: USE_FIXTURE_ADAPTERS
+        value: 'false'
+  - type: worker
+    name: balagh-worker
+    runtime: docker
+    plan: 0.5c-512mb
+    branch: main
+    autoDeployTrigger: 'off'
+    dockerCommand: python -m balagh.worker
+    maxShutdownDelaySeconds: 60
+    envVars:
+      - key: PROCESSING_DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      - key: PRIVATE_MEDIA_BUCKET
+        value: balagh-private-media
+      - key: DURABLE_PROCESSING_ENABLED
+        value: 'true'
+      - key: USE_FIXTURE_ADAPTERS
+        value: 'false'
+      - key: WORKER_MODE
+        value: 'true'

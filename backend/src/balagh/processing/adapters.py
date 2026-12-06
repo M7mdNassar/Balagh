@@ -162,11 +162,17 @@ class TelegramAPI:
         await self._request("answerCallbackQuery", {"callback_query_id": callback_id})
 
 
+def storage_headers(key: str) -> dict[str, str]:
+    if key.startswith("sb_secret_"):
+        return {"apikey": key}
+    return {"Authorization": f"Bearer {key}", "apikey": key}
+
+
 class SupabaseStorage:
     def __init__(self, client: http.AsyncClient, base_url: str, key: str, bucket: str) -> None:
         self.client = client
         self.base_url = f"{base_url.rstrip('/')}/storage/v1/object"
-        self.headers = {"Authorization": f"Bearer {key}", "apikey": key}
+        self.headers = storage_headers(key)
         self.bucket = bucket
 
     def _file_url(self, path: str, *, authenticated: bool = False) -> str:

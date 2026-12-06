@@ -18,7 +18,9 @@ ALEMBIC_CONFIG = Path(__file__).resolve().parents[2] / "supabase" / "alembic.ini
 def migrate(
     postgres: dict[str, str], *command: str, deployer: str = "Operator O'Neil"
 ) -> subprocess.CompletedProcess[str]:
-    url = f"postgresql+psycopg://balagh_test@/postgres?host={quote(postgres['host'], safe='')}"
+    user = quote(postgres["user"], safe="")
+    host = quote(postgres["host"], safe="")
+    url = f"postgresql+psycopg://{user}@/postgres?host={host}"
     cli = Path(sys.executable).with_name("alembic")
     return subprocess.run(
         [cli, "-c", ALEMBIC_CONFIG, "-x", f"deployer={deployer}", *command],

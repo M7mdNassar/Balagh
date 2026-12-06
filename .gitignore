@@ -229,6 +229,7 @@ __marimo__/
 *.key
 *.p12
 *.pfx
+supabase-ca.crt
 node_modules/
 *.tsbuildinfo
 supabase/.temp/

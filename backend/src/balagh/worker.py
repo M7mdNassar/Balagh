@@ -12,7 +12,7 @@ from balagh.core.logging import configure_logging
 from balagh.processing.database import Database
 from balagh.processing.jobs import Consumer, Jobs, Queue
 from balagh.processing.maintenance import expire_drafts, purge_old_drafts
-from balagh.processing.runtime import build_runtime
+from balagh.processing.runtime import build_consumer
 
 logger = logging.getLogger("balagh.worker")
 
@@ -87,7 +87,7 @@ async def main() -> None:
                 analysis = Analysis(Jobs(Database(dsn.get_secret_value())))
             async with asyncio.TaskGroup() as tasks:
                 if settings.durable_processing_enabled:
-                    tasks.create_task(run(build_runtime(settings, client).consumer, stopped))
+                    tasks.create_task(run(build_consumer(settings, client), stopped))
                 if analysis:
                     tasks.create_task(run_analysis(analysis, stopped))
     finally:
