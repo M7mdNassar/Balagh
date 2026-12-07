@@ -27,6 +27,14 @@ uv run --no-sync alembic -c ../supabase/alembic.ini heads
 
 Use the project's lockfile in CI and development. The OpenTelemetry upper bound preserves the logger interface used by the locked FastAPI release. Recheck the health test and live endpoint before changing it. The migration group isolates Alembic and the PostgreSQL driver from application startup. See the [migration guide](../supabase/README.md).
 
+The staff detail permission repair is in `0005`. To exercise the separate staff
+workflow locally, migrate a disposable database through `0006` and set
+`REPORT_WORKFLOW_ENABLED=true` for the API and worker. The staff report workflow
+endpoint exposes scoped actions and the current report version. Assignment and
+status writes use that version, staff authorization, and CSRF. Their history,
+audit, and notification writes are transactional. Keep the flag off for
+Production until the approved worker and schema are ready.
+
 ## D3–D4 intake and worker
 
 `POST /telegram/webhook` is the secret-validated Telegram integration endpoint. The

@@ -1,16 +1,21 @@
 # Progress
 
-**Production pilot reliability** — [Issue #17](https://github.com/M7mdNassar/Balagh/issues/17)
-covers the restricted staff detail fix in `0005`, immediate Telegram references,
-queue health and request timings, a supervised Mac worker, and better staff
-read-error recovery. A synthetic PostgreSQL 17 archive restored the report and
-attachment metadata. A separately copied fixture object matched the restored
-attachment checksum. Production backup, rollout, and signed-in browser smoke
-tests remain approval-gated. Hosted AI remains disabled.
+**Production pilot reliability and staff workflow** —
+[Issue #17](https://github.com/M7mdNassar/Balagh/issues/17) covers the restricted
+staff detail fix in `0005`, immediate Telegram references, queue health and
+request timings, a supervised Mac worker, and staff read-error recovery.
+The separate `0006` slice adds authorized staff assignment and status changes,
+audited history, and durable citizen status notifications. The feature flag
+defaults off until the data and worker release are approved. Local Chrome
+fixtures exercised 360 px and desktop queues, detail retry and a staff action.
+A synthetic PostgreSQL 17 archive restored report and attachment metadata. A
+separately copied fixture object matched the restored attachment checksum.
+Production backup, rollout, and signed-in browser smoke tests remain
+approval-gated. Hosted AI remains disabled.
 
 **Production pilot preparation** — [Issue #17](https://github.com/M7mdNassar/Balagh/issues/17)
-covers the two-service Render package, separate database access roles, bootstrap,
-and Telegram cutover. The approved deployment sequence is in the
+covers packaging, separate database access roles, bootstrap, and Telegram
+cutover. The active Render Free and Mac worker layout is in the
 [pilot runbook](PRODUCTION_PILOT.md). The disposable PostgreSQL 17 rehearsal
 exercised upgrade and rollback of `0004`, distinct runtime logins, report
 submission, reference delivery, staff review, and privilege denials. The Linux

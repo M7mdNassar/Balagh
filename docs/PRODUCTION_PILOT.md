@@ -96,6 +96,30 @@ access. Keep a compatible application image available for rollback. An older
 web image expects exactly `0004`. If reverting that far, review the impact of
 reverting the grant first through the authorized migration process.
 
+### Enable the staff workflow as a separate release
+
+Keep `REPORT_WORKFLOW_ENABLED=false` initially. Deploy the workflow-compatible
+web image and upgrade the Mac worker before permitting new status jobs. With
+separate operator approval, apply revision `0006`, verify the head and audit
+event, and then enable `REPORT_WORKFLOW_ENABLED=true` on Render and add
+`--enable-workflow` to the Mac worker's private LaunchAgent. A release with the
+workflow enabled requires `0006` for readiness. The earlier `0005` worker can
+send the wrong message for new status jobs, so keep a `0006`-compatible worker
+available once those jobs are possible. To pause new actions, disable the
+workflow flag and leave the compatible worker draining the queue. Once workflow
+records exist, use a forward repair because the downgrade refuses to discard them.
+
+An administrator reviews and routes unassigned intake. Department heads and
+employees retain their existing scope. Staff request additional information with
+a citizen-safe question. The citizen sends `/info <reference>` in the same
+private bot chat and replies to the prompt. Pre-existing reports without an
+information deadline stay open until staff send a request. New information
+requests expire after seven days unless the approved municipal
+`information_wait_days` override applies. The worker handles expiration.
+Category flags that require before/after evidence block resolution in this slice.
+Evidence upload, citizen-initiated reopening, and duplicate linking have their
+own later workflow requirements.
+
 ## 3. Start the Render web service and Mac worker
 
 Use one manually configured **Render Free Docker Web Service** pinned to the

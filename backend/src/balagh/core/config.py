@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     session_secret: SecretStr | None = None
     allowed_origins: str = ""
     report_analysis_enabled: bool = False
+    report_workflow_enabled: bool = False
 
     @property
     def storage_key(self) -> SecretStr | None:

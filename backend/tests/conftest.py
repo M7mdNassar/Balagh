@@ -18,6 +18,7 @@ def disable_workstation_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DURABLE_PROCESSING_ENABLED", "false")
     monkeypatch.setenv("STAFF_REVIEW_ENABLED", "false")
     monkeypatch.setenv("REPORT_ANALYSIS_ENABLED", "false")
+    monkeypatch.setenv("REPORT_WORKFLOW_ENABLED", "false")
 
 
 @pytest.fixture

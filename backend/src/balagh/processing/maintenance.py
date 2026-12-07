@@ -1,11 +1,33 @@
 import asyncio
 import logging
+from datetime import UTC, datetime
 
 from balagh.processing.adapters import AdapterError, Storage
 from balagh.processing.database import Database
 from balagh.processing.jobs import enqueue_notification
+from balagh.report_lifecycle import change_status
 
 logger = logging.getLogger(__name__)
+
+
+async def close_unanswered_reports(database: Database) -> int:
+    async with database.transaction() as connection:
+        rows = await (
+            await connection.execute("""
+            SELECT id,municipality_id,citizen_id,status,version FROM reports
+            WHERE status='NEEDS_INFORMATION' AND information_due_at <= now()
+            ORDER BY information_due_at,id LIMIT 20 FOR UPDATE SKIP LOCKED
+        """)
+        ).fetchall()
+        for report in rows:
+            await change_status(
+                connection,
+                report,
+                "CLOSED",
+                action="AUTO_CLOSED",
+                fields={"closure_type": "NO_RESPONSE", "closed_at": datetime.now(UTC)},
+            )
+    return len(rows)
 
 
 async def expire_drafts(database: Database) -> int:
@@ -49,7 +71,9 @@ async def expire_drafts(database: Database) -> int:
     return len(rows)
 
 
-async def purge_old_drafts(database: Database, storage: Storage) -> None:
+async def purge_old_drafts(
+    database: Database, storage: Storage, *, stopped: asyncio.Event | None = None
+) -> None:
     async with database.transaction() as connection:
         objects = await (
             await connection.execute("""
@@ -66,6 +90,8 @@ async def purge_old_drafts(database: Database, storage: Storage) -> None:
                 """)
         ).fetchall()
     for row in [*objects, *abandoned_uploads]:
+        if stopped is not None and stopped.is_set():
+            return
         try:
             async with asyncio.timeout(2):
                 await storage.delete(row["storage_path"])
@@ -82,6 +108,8 @@ async def purge_old_drafts(database: Database, storage: Storage) -> None:
                     "DELETE FROM draft_upload_intents WHERE storage_path = %s",
                     (row["storage_path"],),
                 )
+    if stopped is not None and stopped.is_set():
+        return
     async with database.transaction() as connection:
         await connection.execute("""
             DELETE FROM report_drafts WHERE id IN (

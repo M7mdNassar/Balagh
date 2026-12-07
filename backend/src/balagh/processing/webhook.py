@@ -117,7 +117,7 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
         },
     )
     if update.callback_query and update.callback_query.id:
-        background_tasks.add_task(intake.acknowledge_callback, update.callback_query.id)
+        background_tasks.add_task(intake.acknowledge_callback, update.callback_query.id, request_id)
     if report_id:
         background_tasks.add_task(intake.enqueue_report_images, report_id)
     if prompt is None:

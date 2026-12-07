@@ -51,14 +51,14 @@ def test_production_permissions_and_bootstrap(
     monkeypatch.setenv("PROCESSING_DATABASE_URL", make_conninfo(**postgres))
     with TestClient(app) as client:
         assert client.get("/api/v1/ready").status_code == 503
-    run_migration(migrator, "upgrade", "head")
+    run_migration(migrator, "upgrade", "0004")
     run_migration(migrator, "downgrade", "0003")
     run_migration(migrator, "upgrade", "0004")
     with TestClient(app) as client:
         assert client.get("/api/v1/ready").status_code == 200
-    run_migration(migrator, "upgrade", "head")
+    run_migration(migrator, "upgrade", "0005")
     run_migration(migrator, "downgrade", "0004")
-    run_migration(migrator, "upgrade", "head")
+    run_migration(migrator, "upgrade", "0005")
     with psycopg.connect(make_conninfo(**postgres)) as connection:
         connection.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")
         connection.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
@@ -75,6 +75,16 @@ def test_production_permissions_and_bootstrap(
             ORDER BY created_at
             """
         ).fetchall() == [("upgrade",), ("downgrade",), ("upgrade",)]
+        assert connection.execute(
+            """
+            SELECT metadata->>'direction',metadata->>'database_role' FROM audit_logs
+            WHERE metadata->>'revision'='0005' ORDER BY created_at
+            """
+        ).fetchall() == [
+            ("upgrade", "pilot_migrator"),
+            ("downgrade", "pilot_migrator"),
+            ("upgrade", "pilot_migrator"),
+        ]
 
     admin_dsn = make_conninfo(**postgres)
     inventory = inspect(admin_dsn)
@@ -111,11 +121,13 @@ def test_production_permissions_and_bootstrap(
     other_tenant = asyncio.run(
         bootstrap(database, pilot.model_copy(update={"code": "other-pilot"}), "tester")
     )
-    asyncio.run(create_admin(
-        database,
-        Admin(municipality_id=other_tenant, username="other-admin", name="Other pilot"),
-        "local password fixture",
-    ))
+    asyncio.run(
+        create_admin(
+            database,
+            Admin(municipality_id=other_tenant, username="other-admin", name="Other pilot"),
+            "local password fixture",
+        )
+    )
 
     adapters = LocalAdapters()
     web_database, worker_database = Database(api_dsn), Database(worker_dsn)

@@ -1,0 +1,198 @@
+import asyncio
+from uuid import UUID
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from psycopg.conninfo import make_conninfo
+from test_database_baseline import migrate, run_migration
+from test_durable_processing import LocalAdapters, action, open_draft, post, seed
+
+from balagh.main import app
+from balagh.processing.adapters import DisabledASR, DisabledVision
+from balagh.processing.database import Database
+from balagh.processing.intake import Intake
+from balagh.processing.jobs import Consumer, Jobs, Queue
+from balagh.processing.maintenance import close_unanswered_reports
+from balagh.processing.runtime import Runtime
+from balagh.staff.auth import PASSWORDS
+
+
+def test_report_workflow_uses_runtime_roles_and_durable_notifications(
+    postgres: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_migration(postgres, "upgrade", "0006")
+    run_migration(postgres, "downgrade", "0005")
+    run_migration(postgres, "upgrade", "0006")
+    tenant = seed(postgres)
+    owner_dsn = make_conninfo(**postgres)
+    with psycopg.connect(owner_dsn) as conn:
+        conn.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")
+        conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
+        row = conn.execute(
+            "INSERT INTO departments (municipality_id,name) VALUES (%s,'Roads') RETURNING id",
+            (tenant,),
+        ).fetchone()
+        assert row is not None
+        department: UUID = row[0]
+        conn.execute(
+            """INSERT INTO category_department_mappings (municipality_id,category_id,department_id)
+               SELECT municipality_id,id,%s FROM issue_categories WHERE municipality_id=%s""",
+            (department, tenant),
+        )
+        digest = PASSWORDS.hash("fixture password")
+        conn.execute(
+            """INSERT INTO staff_accounts (municipality_id,username,full_name,password_hash,role)
+               VALUES (%s,'admin','Admin',%s,'ADMIN')""",
+            (tenant, digest),
+        )
+        row = conn.execute(
+            """INSERT INTO staff_accounts (municipality_id,username,full_name,password_hash,role,
+                department_id) VALUES (%s,'employee','Employee',%s,'EMPLOYEE',%s) RETURNING id""",
+            (tenant, digest, department),
+        ).fetchone()
+        assert row is not None
+        employee_id = str(row[0])
+
+    api_dsn = make_conninfo(owner_dsn, user="api_login")
+    web_db = Database(api_dsn)
+    worker_db = Database(make_conninfo(owner_dsn, user="worker_login"))
+    adapters = LocalAdapters()
+    consumer = Consumer(Jobs(worker_db), adapters, adapters, DisabledVision())
+    runtime = Runtime(
+        Intake(
+            web_db,
+            Jobs(web_db),
+            adapters,
+            adapters,
+            DisabledASR(),
+            tenant,
+            report_workflow_enabled=True,
+        ),
+        consumer,
+    )
+    monkeypatch.setattr("balagh.main.build_runtime", lambda *_: runtime)
+    for key, value in {
+        "PROCESSING_DATABASE_URL": api_dsn,
+        "DURABLE_PROCESSING_ENABLED": "true",
+        "TELEGRAM_WEBHOOK_SECRET": "fixture-webhook-secret",
+        "STAFF_REVIEW_ENABLED": "true",
+        "ALLOWED_ORIGINS": "https://testserver",
+        "SESSION_SECRET": "x" * 32,
+        "REPORT_WORKFLOW_ENABLED": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    origin = {"Origin": "https://testserver"}
+    with TestClient(app, base_url="https://testserver") as client:
+        assert client.get("/api/v1/ready").status_code == 200
+
+        def login(username: str) -> dict[str, str]:
+            response = client.post(
+                "/api/v1/auth/staff/login",
+                headers=origin,
+                json={"username": username, "password": "fixture password"},
+            )
+            assert response.status_code == 200
+            return {**origin, "X-CSRF-Token": response.json()["csrf_token"]}
+
+        def submit_report(offset: int, *, unclear: bool = False) -> None:
+            open_draft(client, offset=offset)
+            media = post(client, offset + 4, text="توجد حفرة كبيرة في طريق المدرسة")
+            post(client, offset + 5, button=action(media, "skip:"))
+            if unclear:
+                post(client, offset + 6, text="لا أعرف")
+                summary = post(client, offset + 7, text="غير معروف")
+            else:
+                summary = post(client, offset + 7, location={"latitude": 31.5, "longitude": 35.1})
+            assert "BLG-" in post(client, offset + 8, button=action(summary, "submit:"))["text"]
+
+        submit_report(0)
+        admin = login("admin")
+        report = client.get("/api/v1/staff/reports").json()[0]
+        path = f"/api/v1/staff/reports/{report['id']}"
+        reference = report["reference"]
+
+        def move(name: str, version: int, headers: dict[str, str], **fields: object) -> int:
+            result = client.post(
+                f"{path}/transitions",
+                headers=headers,
+                json={"action": name, "version": version, **fields},
+            )
+            assert result.status_code == 200, result.text
+            assert result.json()["version"] == version + 1
+            return version + 1
+
+        assert (
+            client.post(
+                f"{path}/transitions", headers=origin, json={"action": "review", "version": 1}
+            ).status_code
+            == 403
+        )
+        version = move("review", 1, admin)
+        version = move("ask_information", version, admin, reason="اذكر أقرب مدرسة.")
+        post(client, 9, sender=99, text="/start")
+        assert "لا يوجد" in post(client, 10, sender=99, text=f"/info {reference}")["text"]
+        assert "مدرسة" in post(client, 11, text=f"/info {reference}")["text"]
+        assert "حُفظت" in post(client, 12, text="قرب مدرسة البلدية")["text"]
+        assert post(client, 12, text="قرب مدرسة البلدية") == {"ok": True}
+        assert (
+            client.post(
+                f"{path}/transitions", headers=admin, json={"action": "review", "version": version}
+            ).status_code
+            == 409
+        )
+        version = move("review", version + 1, admin)
+        version = move("accept", version, admin, department_id=str(department))
+        assert client.get(path).json()["current_employee_id"] is None
+        assert client.get(f"{path}/workflow").json()["employees"][0]["id"] == employee_id
+        assigned = client.post(
+            f"{path}/assignments",
+            headers=admin,
+            json={"version": version, "employee_id": employee_id},
+        )
+        assert assigned.status_code == 200
+        version = assigned.json()["version"]
+        employee = login("employee")
+        version = move("start_work", version, employee)
+        version = move("resolve", version, employee, reason="Private resolution note.")
+        assert (
+            client.post(
+                f"{path}/transitions",
+                headers=employee,
+                json={"action": "verify", "version": version, "reason": "ok"},
+            ).status_code
+            == 403
+        )
+        admin = login("admin")
+        move("verify", version, admin, reason="Private verification note.")
+        assert client.get(path).json()["status"] == "CLOSED"
+        submit_report(40, unclear=True)
+
+    with psycopg.connect(owner_dsn) as conn:
+        conn.execute(
+            "UPDATE reports SET information_due_at=now()-interval '1 second' "
+            "WHERE status='NEEDS_INFORMATION'"
+        )
+    assert asyncio.run(close_unanswered_reports(worker_db)) == 1
+    assert asyncio.run(close_unanswered_reports(worker_db)) == 0
+
+    async def drain() -> None:
+        while await consumer.process_one(Queue.NOTIFICATION):
+            pass
+
+    asyncio.run(drain())
+    assert any("/info" in message and reference in message for _, message in adapters.deliveries)
+    assert all("Private" not in message for _, message in adapters.deliveries)
+    with psycopg.connect(owner_dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM report_assignments").fetchone() == (2,)
+        assert conn.execute(
+            "SELECT count(*) FROM audit_logs WHERE action='AUTO_CLOSED'"
+        ).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT closure_type FROM reports WHERE closure_type='NO_RESPONSE'"
+        ).fetchone() == ("NO_RESPONSE",)
+        assert conn.execute(
+            "SELECT count(*) FROM notification_jobs WHERE status<>'SENT'"
+        ).fetchone() == (0,)
+    assert migrate(postgres, "downgrade", "0005").returncode != 0

@@ -279,6 +279,101 @@ function Review({
   </section>
 }
 
+const workflowLabels = {
+  review: 'بدء المراجعة', ask_information: 'طلب معلومات من المواطن', accept: 'قبول البلاغ',
+  reject: 'رفض البلاغ', start_work: 'بدء العمل', resolve: 'تسجيل الحل', verify: 'التحقق والإغلاق',
+  return_to_work: 'إعادة البلاغ إلى التنفيذ', reopen_rejected: 'إعادة البلاغ إلى المراجعة',
+  reopen_closed: 'إعادة فتح البلاغ', administrative_close: 'إغلاق إداري',
+}
+type WorkflowAction = keyof typeof workflowLabels
+type WorkflowOptions = {
+  version: number
+  actions: WorkflowAction[]
+  departments: { id: string; name: string }[]
+  employees: { id: string; full_name: string }[]
+}
+
+function Workflow({ reportId, identity, onChange, onExpired }: {
+  reportId: string; identity: Identity; onChange: () => void; onExpired: () => void
+}) {
+  const base = `/staff/reports/${reportId}`
+  const { data, error, failure, retry } = useResource<WorkflowOptions>(`${base}/workflow`)
+  const [action, setAction] = useState<WorkflowAction | ''>('')
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [saveError, setSaveError] = useState('')
+  const selected = data?.actions.includes(action as WorkflowAction) ? action : ''
+
+  async function submit(event: FormEvent<HTMLFormElement>, assignment: boolean) {
+    event.preventDefault()
+    if (!data || saving || (!assignment && !selected)) return
+    const formNode = event.currentTarget
+    const form = new FormData(formNode)
+    const reason = String(form.get('reason') ?? '').trim() || null
+    const values = assignment
+      ? { employee_id: form.get('employee'), reason }
+      : { action: selected, reason, department_id: form.get('department') || null }
+    setSaving(true)
+    setNotice('')
+    setSaveError('')
+    try {
+      await api(`${base}/${assignment ? 'assignments' : 'transitions'}`,
+        write(identity, { ...values, version: data.version }))
+      formNode.reset()
+      setAction('')
+      setNotice(assignment ? 'تم حفظ الإسناد.' : 'تم حفظ حالة البلاغ.')
+      retry()
+      onChange()
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setSaveError(message(failure))
+      if (failure instanceof ApiError && failure.status === 409) {
+        retry()
+        onChange()
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <section className="staff-card">
+    <h2>إجراءات البلاغ</h2>
+    {error && <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />}
+    {!error && !data && <p role="status">جارٍ تحميل الإجراءات…</p>}
+    {notice && <p role="status">{notice}</p>}
+    {saveError && <p role="alert" className="staff-error">{saveError}</p>}
+    {!error && data?.actions.length ? <form className="staff-reason" onSubmit={(event) => { void submit(event, false) }}>
+      <label htmlFor="workflow-action">الإجراء</label>
+      <select id="workflow-action" value={selected}
+        onChange={(event) => setAction(event.target.value as WorkflowAction | '')} required>
+        <option value="">اختر إجراءً</option>
+        {data.actions.map((option) => <option key={option} value={option}>{workflowLabels[option]}</option>)}
+      </select>
+      {selected === 'accept' && <label>القسم المسؤول
+        <select name="department" required defaultValue="">
+          <option value="">اختر القسم</option>
+          {data.departments.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+        </select>
+      </label>}
+      {selected && <label key={selected}>
+        {selected === 'ask_information' || selected === 'reject' ? 'الرسالة التي ستصل إلى المواطن' : 'الملاحظة أو سبب الإجراء'}
+        <textarea name="reason" maxLength={600} required={!['review', 'accept', 'start_work'].includes(selected)} />
+      </label>}
+      <button className="staff-primary" disabled={saving || !selected}>حفظ الإجراء</button>
+    </form> : null}
+    {!error && data?.employees.length ? <form className="staff-reason" onSubmit={(event) => { void submit(event, true) }}>
+      <label htmlFor="workflow-employee">الموظف المسؤول</label>
+      <select id="workflow-employee" name="employee" required defaultValue="">
+        <option value="">اختر موظفاً</option>
+        {data.employees.map((entry) => <option key={entry.id} value={entry.id}>{entry.full_name}</option>)}
+      </select>
+      <label>سبب إعادة الإسناد<textarea name="reason" maxLength={600} /></label>
+      <button disabled={saving}>حفظ الإسناد</button>
+    </form> : null}
+    {!error && data && data.actions.length === 0 && data.employees.length === 0 && <p>لا توجد إجراءات متاحة.</p>}
+  </section>
+}
+
 function Detail({ reportId, identity, onExpired }: {
   reportId: string; identity: Identity; onExpired: () => void
 }) {
@@ -331,6 +426,8 @@ function Detail({ reportId, identity, onExpired }: {
         <li key={`${item.created_at}-${index}`}>{item.body} · {date(item.created_at)}</li>,
       )}</ul></>}
     </section>
+    {data.workflow_enabled && <Workflow reportId={reportId} identity={identity} onExpired={onExpired}
+      onChange={() => setRevision((value) => value + 1)} />}
     <Review reportId={reportId} identity={identity} attachments={data.attachments} onDecision={() => setRevision((value) => value + 1)} />
   </>
 }

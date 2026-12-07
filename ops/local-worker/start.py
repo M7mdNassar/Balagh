@@ -17,6 +17,7 @@ def main() -> None:
     parser.add_argument("--origin", required=True)
     parser.add_argument("--project-ref", required=True)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--enable-workflow", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     private = Path.home() / ".local/share/balagh"
@@ -65,6 +66,7 @@ def main() -> None:
         PRIVATE_MEDIA_BUCKET="balagh-private-media",
         DURABLE_PROCESSING_ENABLED="true",
         REPORT_ANALYSIS_ENABLED="false",
+        REPORT_WORKFLOW_ENABLED="true" if args.enable_workflow else "false",
         USE_FIXTURE_ADAPTERS="false",
         WORKER_LOG_FILE=str(private / "worker.jsonl"),
     )

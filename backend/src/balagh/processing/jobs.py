@@ -14,6 +14,7 @@ from pydantic import Field, ValidationError
 
 from balagh.processing.adapters import (
     AdapterError,
+    DisabledVision,
     Media,
     MediaResult,
     Storage,
@@ -45,6 +46,33 @@ class ImageAnalysis(MediaResult):
     text: str = Field(min_length=1, max_length=1000)
 
 
+def report_status_message(reference: str, payload: object) -> str:
+    messages = {
+        "SUBMITTED": "وصلت المعلومات الإضافية وعاد البلاغ إلى قائمة المراجعة.",
+        "UNDER_REVIEW": "البلاغ قيد المراجعة.",
+        "ACCEPTED": "تم قبول البلاغ.",
+        "IN_PROGRESS": "العمل على البلاغ قيد التنفيذ.",
+        "RESOLVED": "تمت معالجة البلاغ وهو بانتظار التحقق.",
+        "CLOSED": "تم إغلاق البلاغ.",
+        "NO_RESPONSE": "تم إغلاق البلاغ لعدم ورود المعلومات المطلوبة.",
+        "REJECTED": "تعذّر قبول البلاغ.",
+        "NEEDS_INFORMATION": "نحتاج معلومات إضافية لمعالجة البلاغ.",
+    }
+    if not isinstance(payload, dict) or not isinstance(payload.get("status"), str):
+        raise AdapterError("invalid_report_notification", transient=False)
+    status = payload["status"]
+    key = "NO_RESPONSE" if payload.get("closure_type") == "NO_RESPONSE" else status
+    if key not in messages:
+        raise AdapterError("invalid_report_notification", transient=False)
+    text = f"{messages[key]}\nالرقم المرجعي: {reference}"
+    reason = payload.get("reason")
+    if status in {"NEEDS_INFORMATION", "REJECTED"} and isinstance(reason, str):
+        text += f"\n{reason[:600]}"
+    if status == "NEEDS_INFORMATION":
+        text += f"\nللرد، أرسل هذا الأمر ثم أرسل المعلومات:\n/info {reference}"
+    return text
+
+
 async def enqueue_notification(
     connection: AsyncConnection[DictRow],
     tenant: UUID,
@@ -52,12 +80,13 @@ async def enqueue_notification(
     event_type: str,
     event_id: UUID,
     report_id: UUID | None = None,
+    payload: dict[str, object] | None = None,
 ) -> None:
     await connection.execute(
         """
         INSERT INTO notification_jobs
-            (municipality_id,recipient_citizen_id,notification_type,idempotency_key,report_id)
-        VALUES (%s,%s,%s,%s,%s)
+            (municipality_id,recipient_citizen_id,notification_type,idempotency_key,report_id,payload)
+        VALUES (%s,%s,%s,%s,%s,%s)
         ON CONFLICT (idempotency_key) DO NOTHING
         """,
         (
@@ -66,6 +95,7 @@ async def enqueue_notification(
             event_type,
             f"{event_type}:{event_id}",
             report_id,
+            Jsonb(payload or {}),
         ),
     )
 
@@ -335,7 +365,7 @@ class Consumer:
     async def _load_payload(self, claim: Claim) -> DictRow:
         if claim.queue == Queue.NOTIFICATION:
             query = """
-                SELECT c.telegram_user_id, c.is_blocked, j.notification_type, r.reference
+                SELECT c.telegram_user_id, c.is_blocked, j.notification_type, r.reference, j.payload
                 FROM notification_jobs j
                 JOIN citizen_accounts c
                     ON (c.municipality_id,c.id) = (j.municipality_id,j.recipient_citizen_id)
@@ -361,15 +391,24 @@ class Consumer:
         if claim.queue == Queue.NOTIFICATION:
             if row["is_blocked"]:
                 raise AdapterError("recipient_blocked", transient=False)
-            if row["notification_type"] == "SUBMITTED":
+            if row["notification_type"] in {"SUBMITTED", "REPORT_STATUS"}:
                 if not row["reference"]:
                     raise AdapterError("report_owner_mismatch", transient=False)
-                text = f"تم تسجيل البلاغ. الرقم المرجعي: {row['reference']}"
-                if self.app_url:
-                    text += f"\n{self.app_url}"
-            else:
+                if row["notification_type"] == "REPORT_STATUS":
+                    text = report_status_message(row["reference"], row["payload"])
+                else:
+                    text = f"تم تسجيل البلاغ. الرقم المرجعي: {row['reference']}"
+                    if row["payload"].get("needs_location") is True:
+                        text += f"\nلتحديد الموقع، أرسل:\n/info {row['reference']}"
+                    if self.app_url:
+                        text += f"\n{self.app_url}"
+            elif row["notification_type"] == "DRAFT_EXPIRED":
                 text = "انتهت صلاحية مسودة البلاغ. يمكنك بدء بلاغ جديد."
+            else:
+                raise AdapterError("invalid_notification_type", transient=False)
             return await self.telegram.send(row["telegram_user_id"], text)
+        if isinstance(self.vision, DisabledVision):
+            raise AdapterError("vlm_unconfigured", transient=False)
         content = await self.storage.get(row["storage_path"], IMAGE_LIMIT)
         result = await self.vision.describe(Media(content, row["mime_type"]))
         return ImageAnalysis.model_validate(result.model_dump())

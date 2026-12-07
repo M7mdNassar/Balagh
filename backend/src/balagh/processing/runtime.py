@@ -70,7 +70,15 @@ def build_runtime(settings: Settings, client: http.AsyncClient) -> Runtime:
     jobs, telegram, storage = build_dependencies(settings, client)
     asr: ASR = FixtureASR() if settings.use_fixture_adapters else DisabledASR()
     return Runtime(
-        Intake(jobs.database, jobs, telegram, storage, asr, municipality),
+        Intake(
+            jobs.database,
+            jobs,
+            telegram,
+            storage,
+            asr,
+            municipality,
+            report_workflow_enabled=settings.report_workflow_enabled,
+        ),
         build_consumer(settings, client, dependencies=(jobs, telegram, storage)),
     )
 

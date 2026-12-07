@@ -11,13 +11,15 @@ from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
 from balagh.processing.database import Database
 from balagh.processing.jobs import Consumer, Jobs, Queue
-from balagh.processing.maintenance import expire_drafts, purge_old_drafts
+from balagh.processing.maintenance import close_unanswered_reports, expire_drafts, purge_old_drafts
 from balagh.processing.runtime import build_consumer
 
 logger = logging.getLogger("balagh.worker")
 
 
-async def run(consumer: Consumer, stopped: asyncio.Event) -> None:
+async def run(
+    consumer: Consumer, stopped: asyncio.Event, *, workflow_enabled: bool = False
+) -> None:
     jobs = consumer.jobs
     next_cleanup = 0.0
     next_reconcile = 0.0
@@ -41,7 +43,9 @@ async def run(consumer: Consumer, stopped: asyncio.Event) -> None:
                 next_sample = monotonic() + 60
             if not stopped.is_set() and monotonic() >= next_cleanup:
                 next_cleanup = monotonic() + 60
-                await purge_old_drafts(jobs.database, consumer.storage)
+                if workflow_enabled:
+                    await close_unanswered_reports(jobs.database)
+                await purge_old_drafts(jobs.database, consumer.storage, stopped=stopped)
             outage_delay = 0
         except DatabaseError as error:
             outage_delay = min(30, max(2, outage_delay * 2))
@@ -103,7 +107,13 @@ async def main() -> None:
                 analysis = Analysis(Jobs(Database(dsn.get_secret_value())))
             async with asyncio.TaskGroup() as tasks:
                 if settings.durable_processing_enabled:
-                    tasks.create_task(run(build_consumer(settings, client), stopped))
+                    tasks.create_task(
+                        run(
+                            build_consumer(settings, client),
+                            stopped,
+                            workflow_enabled=settings.report_workflow_enabled,
+                        )
+                    )
                 if analysis:
                     tasks.create_task(run_analysis(analysis, stopped))
     finally:

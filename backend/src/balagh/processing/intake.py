@@ -4,6 +4,7 @@ import logging
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from time import monotonic
 from uuid import UUID, uuid4
 
@@ -25,6 +26,7 @@ from balagh.processing.adapters import image_media as validate_image
 from balagh.processing.database import Database
 from balagh.processing.jobs import IMAGE_LIMIT, Jobs, enqueue_notification
 from balagh.processing.telegram import Button, Input, Keyboard, Prompt
+from balagh.report_lifecycle import change_status, information_fields
 
 logger = logging.getLogger(__name__)
 MAX_VOICE_BYTES = 5 * 1024 * 1024
@@ -80,6 +82,7 @@ class Intake:
     asr: ASR
     municipality_id: UUID
     media_slots: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
+    report_workflow_enabled: bool = False
 
     async def _claim(
         self, connection: AsyncConnection[DictRow], update_id: int, token: UUID
@@ -186,7 +189,7 @@ class Intake:
         conversation = await (
             await connection.execute(
                 """
-                SELECT citizen_id,state,active_draft_id,updated_at
+                SELECT citizen_id,state,active_draft_id,awaiting_report_id,updated_at
                 FROM telegram_conversations WHERE citizen_id = %s AND municipality_id = %s
                 FOR UPDATE
                 """,
@@ -388,7 +391,7 @@ class Intake:
         except DatabaseError:
             logger.warning("post_commit_enqueue_deferred report_id=%s", report_id)
 
-    async def acknowledge_callback(self, callback_id: str) -> None:
+    async def acknowledge_callback(self, callback_id: str, request_id: UUID) -> None:
         started = monotonic()
         outcome = "ok"
         try:
@@ -401,6 +404,7 @@ class Intake:
             extra={
                 "fields": {
                     "outcome": outcome,
+                    "request_id": str(request_id),
                     "duration_ms": int((monotonic() - started) * 1000),
                 }
             },
@@ -595,6 +599,10 @@ class Intake:
         action = self._action(event, draft)
         raw = event.text or ""
         text = raw.strip()
+        if self.report_workflow_enabled:
+            information = await self._information_response(connection, event, draft, text)
+            if information:
+                return information, None
         if text == "/start":
             if draft["id"]:
                 await self._set_state(connection, draft["citizen_id"], state, draft["id"])
@@ -629,9 +637,13 @@ class Intake:
         elif state == "AWAITING_CONFIRM" and action == "submit":
             report_id = await self._submit(connection, draft)
             if report_id:
+                reference = report_reference(report_id)
+                text = f"تم حفظ البلاغ. الرقم المرجعي: {reference}"
+                if self.report_workflow_enabled and draft["latitude"] is None and not draft["area"]:
+                    text += f"\nلتحديد الموقع، أرسل:\n/info {reference}"
                 return Prompt(
                     chat_id=recipient,
-                    text=f"تم حفظ البلاغ. الرقم المرجعي: {report_reference(report_id)}",
+                    text=text,
                 ), report_id
             return await self._prompt(connection, recipient, draft, "التصنيف لم يعد متاحاً."), None
         else:
@@ -642,6 +654,85 @@ class Intake:
         current = await self._read_conversation(connection, draft["citizen_id"])
         assert current is not None
         return await self._prompt(connection, recipient, current), None
+
+    async def _information_response(
+        self, connection: AsyncConnection[DictRow], event: Input, draft: DictRow, text: str
+    ) -> Prompt | None:
+        command, _, reference = text.partition(" ")
+        waiting = draft["state"] == "AWAITING_INFO_RESPONSE"
+        if command != "/info" and not waiting:
+            return None
+        citizen = draft["citizen_id"]
+
+        def reply(message: str) -> Prompt:
+            return Prompt(chat_id=event.sender.id, text=message)
+
+        if command == "/info" and draft["id"]:
+            return reply("أكمل مسودة البلاغ الحالية أو ألغها قبل إرسال معلومات إضافية.")
+        if waiting and command == "/cancel":
+            await self._end_information(connection, citizen)
+            return reply("تم إلغاء الرد. يمكنك العودة من خلال أمر البلاغ.")
+        if command == "/info" and not re.fullmatch(r"BLG-[A-F0-9]{32}", reference):
+            return reply("استخدم أمر /info متبوعاً بالرقم المرجعي الوارد في الإشعار.")
+        criteria, value = (
+            ("reference", reference) if command == "/info" else ("id", draft["awaiting_report_id"])
+        )
+        report = await (
+            await connection.execute(
+                f"""SELECT * FROM reports WHERE municipality_id=%s AND citizen_id=%s
+                    AND {criteria}=%s AND status='NEEDS_INFORMATION'
+                    AND information_due_at > now() FOR UPDATE""",
+                (self.municipality_id, citizen, value),
+            )
+        ).fetchone()
+        if report is None:
+            if waiting and command != "/info":
+                await self._end_information(connection, citizen)
+            return reply("لا يوجد طلب معلومات نشط لهذا البلاغ.")
+        if command == "/info":
+            await connection.execute(
+                """UPDATE telegram_conversations SET state='AWAITING_INFO_RESPONSE',
+                    awaiting_report_id=%s,updated_at=clock_timestamp() WHERE citizen_id=%s""",
+                (report["id"], citizen),
+            )
+        if command in {"/info", "/start"}:
+            return reply(
+                report["information_prompt"] or "أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً."
+            )
+        if (not text or text.startswith("/") or len(text) > 600) and not event.location:
+            return reply("أرسل المعلومات المطلوبة في رسالة نصية قصيرة أو أرسل نقطة الموقع.")
+        fields: dict[str, object] = {"information_due_at": None}
+        notes = text
+        if event.location:
+            fields.update(
+                latitude=event.location.latitude,
+                longitude=event.location.longitude,
+                location_text=None,
+                area=None,
+                location_confidence="EXACT",
+            )
+            notes = "أرسل المواطن نقطة موقع."
+        elif report["location_confidence"] not in {"EXACT", "APPROXIMATE"}:
+            if not has_written_landmark(normalize_arabic(text).casefold()):
+                return reply("الموقع غير واضح. أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً.")
+            fields.update(location_text=text, area=text, location_confidence="APPROXIMATE")
+        if report["information_requested_at"]:
+            pause = datetime.now(UTC) - report["information_requested_at"]
+            for target in ("review_due_at", "resolution_due_at"):
+                if report[target]:
+                    fields[target] = report[target] + pause
+        await change_status(
+            connection, report, "SUBMITTED", action="INFO_PROVIDED", reason=notes, fields=fields
+        )
+        await self._end_information(connection, citizen)
+        return reply("حُفظت المعلومات الإضافية وعاد البلاغ إلى قائمة المراجعة.")
+
+    async def _end_information(self, connection: AsyncConnection[DictRow], citizen: UUID) -> None:
+        await connection.execute(
+            """UPDATE telegram_conversations SET state='IDLE', awaiting_report_id=NULL,
+                  updated_at=clock_timestamp() WHERE citizen_id=%s""",
+            (citizen,),
+        )
 
     async def _apply_input(
         self,
@@ -812,6 +903,13 @@ class Intake:
         ).fetchone()
         if row is None:
             return None
+        needs_location = self.report_workflow_enabled and status == "NEEDS_INFORMATION"
+        if needs_location:
+            fields = await information_fields(connection, self.municipality_id, None)
+            await connection.execute(
+                "UPDATE reports SET information_requested_at=%s,information_due_at=%s WHERE id=%s",
+                (fields["information_requested_at"], fields["information_due_at"], report_id),
+            )
         await connection.execute(
             """
             INSERT INTO report_status_history
@@ -841,5 +939,6 @@ class Intake:
             "SUBMITTED",
             report_id,
             report_id,
+            payload={"needs_location": True} if needs_location else None,
         )
         return report_id

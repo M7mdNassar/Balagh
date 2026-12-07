@@ -26,6 +26,7 @@ from balagh.staff.auth import router as staff_auth_router
 from balagh.staff.reports import media_router
 from balagh.staff.reports import router as staff_reports_router
 from balagh.staff.review import router as staff_review_router
+from balagh.staff.workflow import router as staff_workflow_router
 
 
 @asynccontextmanager
@@ -60,10 +61,11 @@ app.include_router(staff_auth_router, prefix="/api/v1")
 app.include_router(staff_reports_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
 app.include_router(staff_review_router, prefix="/api/v1")
+app.include_router(staff_workflow_router, prefix="/api/v1")
 
 
 STAFF_PATHS = ("/api/v1/auth/", "/api/v1/staff/", "/api/v1/reports/")
-SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005"}
+SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005", "0006"}
 
 
 @app.middleware("http")
@@ -125,7 +127,8 @@ async def readiness(request: Request) -> Health:
             ).fetchall()
     except (DatabaseError, TimeoutError):
         raise HTTPException(503, "Service unavailable") from None
-    if len(rows) != 1 or rows[0]["version_num"] not in SUPPORTED_SCHEMA_REVISIONS:
+    revisions = {"0006"} if settings.report_workflow_enabled else SUPPORTED_SCHEMA_REVISIONS
+    if len(rows) != 1 or rows[0]["version_num"] not in revisions:
         raise HTTPException(503, "Service unavailable")
     return Health()
 
