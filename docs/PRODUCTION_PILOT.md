@@ -6,6 +6,14 @@ from approval for remote inspection, GitHub publication, database changes, Rende
 deployment, webhook cutover, or hosted AI. Use synthetic reports for the first
 live rehearsal.
 
+**Current rollout, 7 December 2026.** Production is at `0006` with both
+upgrade audit records verified. The owner approved these two migrations without
+a fresh backup. Deploy the reviewed `fix/17-pilot-reliability` commit manually on
+the existing Render web service. Keep `REPORT_WORKFLOW_ENABLED=false` there and
+keep `--enable-workflow` out of the Mac agent until both runtimes have passed the
+rollout checks. The workflow-compatible build recognizes head `0006` while the
+flag is off. Keep the existing Telegram webhook and runtime credentials in place.
+
 ## 1. Inspect the intended database
 
 In Supabase **Connect → Session pooler**, copy the port 5432 connection details
@@ -146,7 +154,7 @@ The image supplies `WEB_DIST_DIR` and builds the frontend with
 access cannot read the bucket. Keep the web SHA, worker SHA, schema head and
 rollback candidates in the private release record.
 
-### Supervise the local worker
+### Control the local worker manually
 
 In a fixed reviewed checkout, run `uv sync --locked` from `backend/`. The launcher
 reads `BALAGH_WORKER_DATABASE_URL` from the existing mode-`600` runtime file in
@@ -160,28 +168,29 @@ backend/.venv/bin/python -B ops/local-worker/start.py \
   --origin <https-origin> --project-ref <project-reference> --check
 ```
 
-After separate approval to operate the Production worker, stop any manual worker
-before loading a copy of `ops/local-worker/org.balagh.worker.plist` in
-`~/Library/LaunchAgents/`. Fill the absolute checkout and private directory paths,
-the HTTPS origin, and the project reference. Set the private directory to mode
-`700` and the copied plist to `600`. Check it with `plutil -lint`, then start or
-stop the agent as the current user.
+Copy `ops/local-worker/org.balagh.worker.plist` into `~/.local/share/balagh/`.
+Fill in the absolute checkout and private directory paths, HTTPS origin, and
+project reference. Keep the private directory mode `700` and the plist mode
+`600`. Check it with `plutil -lint`. This location is outside the files macOS
+loads at login. `RunAtLoad` and `KeepAlive` are both off. The local
+`balagh-worker` command runs `ops/local-worker/control.py` using the checkout's
+Python. Stop any legacy Terminal worker before starting the LaunchAgent.
 
 ```sh
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/org.balagh.worker.plist"
-launchctl print "gui/$(id -u)/org.balagh.worker"
-launchctl bootout "gui/$(id -u)/org.balagh.worker"
+balagh-worker start
+balagh-worker status
+balagh-worker stop
 ```
 
-Run `bootout` only when deliberately stopping the worker. The LaunchAgent restarts
-the process after failure and starts at user login. Use mains power and the Mac's
-appropriate idle sleep setting during the service window. A power-off, logout or
-sleep delays queued work. Verify `worker_poll_succeeded` after restart and after
-resuming Wi-Fi, rather than relying on the startup line. The `worker.jsonl` log
-rotates in the private directory. Keep `worker-launch.stderr` private and inspect
-it on launch failure. Investigate a missing successful poll for two minutes while
-the worker should be online, a due receipt older than five minutes, or a new dead
-receipt. Treat those as initial operator thresholds, not public service targets.
+Use `start.py` without `--check` to run in the foreground and Ctrl-C to stop it.
+The foreground launcher and LaunchAgent share a process lock. `balagh-worker
+stop` unloads the agent and gives the worker up to 60 seconds to shut down.
+After Mac login or a worker crash, run `start` when you want processing to
+resume. Power-off, logout, or sleep delays queued work. Check
+`worker_poll_succeeded` after startup and after resuming Wi-Fi. The `worker.jsonl`
+log rotates in the private directory. Check `worker-launch.stderr` for launch
+failures. Investigate a missing successful poll for two minutes while the worker
+should be online, a due receipt older than five minutes, or a new dead receipt.
 
 ### Rehearse recovery and measure latency
 

@@ -1,12 +1,14 @@
 """Start the supervised Mac worker with only its named Production credentials."""
 
 import argparse
+import fcntl
 import os
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
+from psycopg import Error as DatabaseError
 from psycopg.conninfo import conninfo_to_dict
 
 from balagh.pilot_preflight import target_dsn
@@ -47,13 +49,22 @@ def main() -> None:
         token = local.get("TELEGRAM_BOT_TOKEN")
         if not storage_key or not token:
             raise ValueError
-    except Exception:
-        parser.exit(1, "Worker configuration failed. Check the private files, target and TLS CA.\n")
+    except (OSError, ValueError, KeyError, DatabaseError):
+        parser.exit(
+            1,
+            "Worker configuration failed. Check the private files, target and TLS CA.\n",
+        )
 
     if args.check:
         print("Worker configuration verified locally.")
         return
     os.umask(0o077)
+    lock = (private / "worker.lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        parser.exit(1, "The local Balagh worker is already running.\n")
+    os.set_inheritable(lock.fileno(), True)
     environment = {
         key: value for key, value in os.environ.items() if key in {"HOME", "LANG", "PATH", "TMPDIR"}
     }

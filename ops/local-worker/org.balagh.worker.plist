@@ -17,11 +17,9 @@
   <key>WorkingDirectory</key>
   <string>__REPO_ABSOLUTE_PATH__/backend</string>
   <key>RunAtLoad</key>
-  <true/>
+  <false/>
   <key>KeepAlive</key>
-  <true/>
-  <key>ThrottleInterval</key>
-  <integer>30</integer>
+  <false/>
   <key>ExitTimeOut</key>
   <integer>60</integer>
   <key>StandardErrorPath</key>

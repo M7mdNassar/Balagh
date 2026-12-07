@@ -1,5 +1,13 @@
 # Progress
 
+**Production rollout, 7 December 2026** — Supabase is at Alembic `0006` with
+`0005` and `0006` upgrade audit records verified. The owner approved these two
+migrations without a fresh backup. The Mac worker uses a manual LaunchAgent and
+is stopped. The local launchd fixture verified no startup on load, manual start,
+status, duplicate-start protection, and stop. Manual Render deployment and
+signed-in browser verification remain pending. Keep staff workflow and hosted AI
+disabled for the first deployment.
+
 **Production pilot reliability and staff workflow** —
 [Issue #17](https://github.com/M7mdNassar/Balagh/issues/17) covers the restricted
 staff detail fix in `0005`, immediate Telegram references, queue health and
