@@ -9,7 +9,7 @@ from psycopg.rows import DictRow
 from pydantic import ValidationError
 
 from balagh.core.config import Settings
-from balagh.processing.adapters import AdapterError, check_response
+from balagh.processing.adapters import AdapterError, check_response, storage_headers
 from balagh.processing.runtime import service_url
 from balagh.staff.auth import Actor, Staff
 
@@ -144,7 +144,7 @@ async def sign_attachment(settings: Settings, client: http.AsyncClient, path: st
     base, bucket, key = (
         settings.supabase_url,
         settings.private_media_bucket,
-        settings.supabase_service_role_key,
+        settings.storage_key,
     )
     if not base or not bucket or not key:
         raise HTTPException(503, "Private media unavailable")
@@ -155,10 +155,7 @@ async def sign_attachment(settings: Settings, client: http.AsyncClient, path: st
     try:
         response = await client.post(
             endpoint + signature_path,
-            headers={
-                "Authorization": f"Bearer {key.get_secret_value()}",
-                "apikey": key.get_secret_value(),
-            },
+            headers=storage_headers(key.get_secret_value()),
             json={"expiresIn": 60},
         )
         check_response(response)

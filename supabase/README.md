@@ -13,7 +13,7 @@ uv run --no-sync alembic -c ../supabase/alembic.ini heads
 uv run --no-sync alembic -c ../supabase/alembic.ini -x deployer=local-review upgrade head --sql
 ```
 
-Expect one head, `0003`. Offline rendering makes no connection. For manual online commands, point the process environment's `DATABASE_URL` explicitly to a disposable local database using the SQLAlchemy `postgresql+psycopg` driver. With that target, use `-x deployer=<operator-id> upgrade head`, `-x deployer=<operator-id> downgrade base`, then the upgrade command again. Verify the target before each online command. When the process environment leaves `DATABASE_URL` unset, the Alembic environment reads the root `.env`, which may contain a remote connection.
+Expect one head, `0004`. Offline rendering makes no connection. For manual online commands, point the process environment's `DATABASE_URL` explicitly to a disposable local database using the SQLAlchemy `postgresql+psycopg` driver. With that target, use `-x deployer=<operator-id> upgrade head`, `-x deployer=<operator-id> downgrade base`, then the upgrade command again. Verify the target before each online command. When the process environment leaves `DATABASE_URL` unset, the Alembic environment reads the root `.env`, which may contain a remote connection.
 
 ## Schema and audit decisions
 
@@ -33,9 +33,8 @@ Run `uv run --group migrations alembic -c ../supabase/alembic.ini revision -m "d
 `0002` extends the initial linear history. It adds transactionally queued Telegram
 notifications, delivery attempts, leased image jobs, per-image analyses,
 intake claim leases, and private upload tracking. Preview from the baseline with
-`-x deployer=local-review upgrade 0001:head --sql`. On a fresh disposable
-database the full `upgrade head` applies both revisions. For the D3–D4 round
-trip, use `-x deployer=<operator-id> downgrade 0001`, then reapply the head.
+`-x deployer=local-review upgrade 0001:0002 --sql`. For the D3–D4 round
+trip, upgrade to `0002`, downgrade to `0001`, then reapply `0002`.
 The downgrade refuses to discard live processing records. Revision `0002`
 records the operator, database role and direction on both upgrade and downgrade. See the [backend guide](../backend/README.md) for
 the PostgreSQL 17 integration tests and operational queries.
@@ -49,3 +48,11 @@ re-upgrade on disposable PostgreSQL 17. The downgrade refuses populated
 analysis state. Existing VLM jobs keep their attachment requirement. Analysis
 enablement is per municipality through `app_config` and additionally gated by
 server configuration. See the [staff setup guide](../backend/README.md#d5d6-staff-review-and-report-analysis).
+
+## Runtime access revision
+
+Revision `0004` adds passwordless API and worker group roles and RLS access for
+the queries used by each process. Login roles and passwords are provisioned
+separately. Local rehearsal covers rollback and re-upgrade. Rolling it back
+removes group membership and interrupts production access. Follow the
+[pilot runbook](../docs/PRODUCTION_PILOT.md) for the approved release sequence.

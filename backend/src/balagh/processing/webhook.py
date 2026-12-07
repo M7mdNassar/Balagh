@@ -1,5 +1,6 @@
 import hmac
 import logging
+from collections import OrderedDict
 from time import monotonic
 from uuid import uuid4
 
@@ -8,11 +9,41 @@ from psycopg import Error as DatabaseError
 from pydantic import ValidationError
 
 from balagh.processing.intake import Intake, UpdateBusy
-from balagh.processing.telegram import Update, private_input
+from balagh.processing.telegram import Input, Prompt, Update, private_input
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 MAX_UPDATE_BYTES = 128 * 1024
+
+
+class TelegramIngress:
+    def __init__(self, allowed_user_ids: str) -> None:
+        self.allowed = frozenset(int(value) for value in allowed_user_ids.split(",") if value)
+        self.attempts: OrderedDict[tuple[int, str], tuple[float, int]] = OrderedDict()
+
+    def admits(self, event: Input) -> bool:
+        return not self.allowed or event.sender.id in self.allowed
+
+    def throttled(self, event: Input, now: float) -> bool:
+        if event.voice or (event.callback or "").startswith("retry:"):
+            kind, limit = "voice", 3
+        elif event.photo:
+            kind, limit = "photo", 8
+        elif event.text and event.text.lstrip().startswith("/"):
+            kind, limit = "command", 10
+        else:
+            return False
+        key = (event.sender.id, kind)
+        until, count = self.attempts.get(key, (now + 60, 0))
+        if now >= until:
+            until, count = now + 60, 0
+        if count >= limit:
+            return True
+        self.attempts[key] = (until, count + 1)
+        self.attempts.move_to_end(key)
+        if len(self.attempts) > 4096:
+            self.attempts.popitem(last=False)
+        return False
 
 
 @router.post("/telegram/webhook", response_model=None)
@@ -36,8 +67,14 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
     except ValidationError:
         raise HTTPException(400, "Invalid Telegram update") from None
     event = private_input(update)
-    if event is None:
+    ingress: TelegramIngress = request.app.state.telegram_ingress
+    if event is None or not ingress.admits(event):
         return {"ok": True}
+    if ingress.throttled(event, started):
+        return Prompt(
+            chat_id=event.sender.id,
+            text="أرسلت عدة طلبات خلال وقت قصير. انتظر دقيقة ثم حاول مجدداً.",
+        ).model_dump(exclude_none=True)
     try:
         prompt, report_id = await intake.handle(event)
     except (UpdateBusy, DatabaseError) as error:

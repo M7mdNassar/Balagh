@@ -1,11 +1,21 @@
 from pathlib import Path
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import Field, HttpUrl, SecretStr
+from pydantic import AfterValidator, Field, HttpUrl, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Local commands run from backend/. Installed processes can use environment variables.
 ENV_FILE = Path("../.env")
+
+
+def telegram_user_ids(value: str) -> str:
+    if value and any(
+        not item.isascii() or not item.isdecimal() or len(item) > 19 or not 0 < int(item) < 2**63
+        for item in (part.strip() for part in value.split(","))
+    ):
+        raise ValueError("Use a comma-separated list of positive Telegram user IDs.")
+    return value
 
 
 class Settings(BaseSettings):
@@ -18,6 +28,7 @@ class Settings(BaseSettings):
     )
 
     app_base_url: HttpUrl | None = None
+    web_dist_dir: Path | None = None
     worker_mode: bool = False
     website_auth_token_ttl_seconds: int = Field(default=180, gt=0)
 
@@ -25,7 +36,9 @@ class Settings(BaseSettings):
     processing_database_url: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_webhook_secret: SecretStr | None = None
+    telegram_allowed_user_ids: Annotated[str, AfterValidator(telegram_user_ids)] = ""
     supabase_url: HttpUrl | None = None
+    supabase_secret_key: SecretStr | None = None
     supabase_service_role_key: SecretStr | None = None
     private_media_bucket: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]+$")
     intake_municipality_id: UUID | None = None
@@ -35,3 +48,7 @@ class Settings(BaseSettings):
     session_secret: SecretStr | None = None
     allowed_origins: str = ""
     report_analysis_enabled: bool = False
+
+    @property
+    def storage_key(self) -> SecretStr | None:
+        return self.supabase_secret_key or self.supabase_service_role_key

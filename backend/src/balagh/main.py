@@ -1,20 +1,24 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
 
 import httpx2 as http
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from psycopg import Error as DatabaseError
 from pydantic import BaseModel
 from starlette.middleware.base import RequestResponseEndpoint
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.staticfiles import StaticFiles
 
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
+from balagh.processing.database import Database
 from balagh.processing.runtime import build_runtime
+from balagh.processing.webhook import TelegramIngress
 from balagh.processing.webhook import router as telegram_router
 from balagh.staff.auth import build_staff
 from balagh.staff.auth import router as staff_auth_router
@@ -29,6 +33,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     configure_logging()
     logging.getLogger(__name__).info("API started")
+    app.state.web_assets = None
+    if settings.web_dist_dir:
+        if not (settings.web_dist_dir / "index.html").is_file():
+            raise ValueError("The configured React build is missing index.html.")
+        app.state.web_assets = StaticFiles(directory=settings.web_dist_dir / "assets")
+    app.state.telegram_ingress = TelegramIngress(settings.telegram_allowed_user_ids)
     app.state.intake = None
     app.state.staff = build_staff(settings) if settings.staff_review_enabled else None
     async with http.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client:
@@ -87,3 +97,42 @@ class Health(BaseModel):
 @app.get("/api/v1/health")
 def health() -> Health:
     return Health()
+
+
+@app.get("/api/v1/ready")
+async def readiness(request: Request) -> Health:
+    settings: Settings = request.app.state.settings
+    dsn = settings.processing_database_url
+    if not dsn:
+        raise HTTPException(503, "Service unavailable")
+    try:
+        async with asyncio.timeout(2), Database(dsn.get_secret_value()).transaction() as connection:
+            rows = await (
+                await connection.execute("SELECT version_num FROM alembic_version")
+            ).fetchall()
+    except (DatabaseError, TimeoutError):
+        raise HTTPException(503, "Service unavailable") from None
+    if rows != [{"version_num": "0004"}]:
+        raise HTTPException(503, "Service unavailable")
+    return Health()
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/staff", include_in_schema=False)
+@app.get("/staff/reports/{report_id}", include_in_schema=False)
+def web_index(request: Request, report_id: str | None = None) -> FileResponse:
+    settings: Settings = request.app.state.settings
+    if not settings.web_dist_dir:
+        raise HTTPException(404)
+    return FileResponse(
+        settings.web_dist_dir / "index.html",
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+@app.get("/assets/{path:path}", include_in_schema=False)
+async def web_asset(request: Request, path: str) -> Response:
+    assets: StaticFiles | None = request.app.state.web_assets
+    if assets is None:
+        raise HTTPException(404)
+    return await assets.get_response(path, request.scope)

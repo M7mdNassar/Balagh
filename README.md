@@ -1,6 +1,6 @@
 # Balagh
 
-Balagh helps one Palestinian municipality receive reports in Arabic through Telegram and manage them through a staff web application. This checkout contains the runnable project foundation. The API exposes a liveness check, the separate worker waits for shutdown, and the web application displays the project name.
+Balagh helps one Palestinian municipality receive reports in Arabic through Telegram and review them through a staff web application. The API and PostgreSQL-backed worker run as separate processes. Both can start locally with integrations disabled.
 
 ## Run locally
 
@@ -41,6 +41,7 @@ For the web app the only permitted public setting is `VITE_API_BASE_URL`. Supply
 
 - [Backend tests and checks](backend/README.md) and [frontend checks](frontend/README.md)
 - [Supabase and Alembic](supabase/README.md)
+- [Production pilot runbook](docs/PRODUCTION_PILOT.md)
 - [Agent operating guide](AGENTS.md) and [development workflow](docs/DEVELOPMENT_WORKFLOW.md)
 - [Pilot context and private SRS reference](docs/PROJECT_CONTEXT.md), [architecture](docs/ARCHITECTURE.md) and [decisions](docs/DECISIONS.md)
 - [Ten-day roadmap](docs/IMPLEMENTATION_ROADMAP.md) and [current progress](docs/PROGRESS.md)

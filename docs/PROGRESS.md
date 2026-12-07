@@ -1,5 +1,15 @@
 # Progress
 
+**Production pilot preparation** — [Issue #17](https://github.com/M7mdNassar/Balagh/issues/17)
+covers the two-service Render package, separate database access roles, bootstrap,
+and Telegram cutover. The approved deployment sequence is in the
+[pilot runbook](PRODUCTION_PILOT.md). The disposable PostgreSQL 17 rehearsal
+exercised upgrade and rollback of `0004`, distinct runtime logins, report
+submission, reference delivery, staff review, and privilege denials. The Linux
+container built and served React through FastAPI. The worker started and stopped
+cleanly in the container. Remote inspection, migration, deployment, and webhook
+configuration await separate owner approval.
+
 **D5–D6 · Agent workflow and staff review** — The local-first work is tracked on
 the [Balagh Project](https://github.com/users/M7mdNassar/projects/2) in
 [#9 staff authorization](https://github.com/M7mdNassar/Balagh/issues/9),
