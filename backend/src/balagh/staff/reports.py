@@ -99,6 +99,7 @@ async def report_detail(report_id: UUID, request: Request, service: Staff) -> Di
             "current_employee_id",
         )
         result = {field: report[field] for field in fields}
+        result["workflow_enabled"] = request.app.state.settings.report_workflow_enabled
         category = await (
             await connection.execute(
                 "SELECT name FROM issue_categories WHERE id=%s AND municipality_id=%s",

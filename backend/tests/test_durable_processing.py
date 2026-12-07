@@ -382,7 +382,9 @@ def test_submission_reverses_when_notification_enqueue_fails(
 
 
 def test_job_claim_recovery_dead_letter_and_worker(
-    postgres: dict[str, str], services: tuple[Runtime, LocalAdapters]
+    postgres: dict[str, str],
+    services: tuple[Runtime, LocalAdapters],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime, adapters = services
     with TestClient(app) as client:
@@ -431,6 +433,17 @@ def test_job_claim_recovery_dead_letter_and_worker(
             await conn.execute("UPDATE ai_jobs SET run_after=now()")
         runtime.consumer.vision = FixtureVision()
         stopped = asyncio.Event()
+        recover = jobs.recover
+        attempts = 0
+
+        async def recover_after_disconnect() -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise psycopg.OperationalError("simulated loss of worker connection")
+            await recover()
+
+        monkeypatch.setattr(jobs, "recover", recover_after_disconnect)
         worker = asyncio.create_task(run(runtime.consumer, stopped))
         try:
             async with asyncio.timeout(10):
@@ -446,6 +459,7 @@ def test_job_claim_recovery_dead_letter_and_worker(
         finally:
             stopped.set()
             await worker
+        assert attempts >= 2
 
     asyncio.run(exercise_worker())
     with psycopg.connect(make_conninfo(**postgres)) as connection:

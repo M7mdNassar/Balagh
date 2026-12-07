@@ -34,6 +34,7 @@ export type Report = Pick<QueueReport, 'reference' | 'status' | 'priority'> & {
   attachments: Attachment[]
   history: { new_status: string; created_at: string; reason: string | null }[]
   notes: { body: string; created_at: string }[]
+  workflow_enabled?: boolean
 }
 
 export type Analysis = {
@@ -73,7 +74,7 @@ export class ApiError extends Error {
       401: 'تحقق من بيانات تسجيل الدخول أو سجّل الدخول مجدداً.',
       403: 'ليست لديك صلاحية لتنفيذ هذا الإجراء.',
       404: 'هذا البلاغ أو المورد غير متاح.',
-      409: 'تغيّرت حالة التحليل أو التوصية. حدّث الصفحة وحاول مجدداً.',
+      409: 'تغيّرت بيانات البلاغ أو أصبح الإجراء غير متاح. حدّث البيانات وحاول مجدداً.',
       422: 'راجع الحقول المطلوبة.',
       429: 'تكررت المحاولات. حاول مجدداً بعد قليل.',
       503: 'الخدمة غير متاحة حالياً.',

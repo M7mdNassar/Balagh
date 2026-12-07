@@ -7,8 +7,13 @@ function App() {
     return <StaffPortal />
   }
   return (
-    <main className="grid min-h-screen place-items-center">
-      <h1 className="text-4xl font-semibold">بلاغ <span lang="en">(Balagh)</span></h1>
+    <main className="mx-auto grid min-h-screen max-w-md content-center gap-5 p-6">
+      <h1 className="text-4xl font-semibold">بلاغ</h1>
+      <p>أرسل بلاغاً بلدياً عبر بوت بلاغ الرسمي على تيليغرام.</p>
+      <a className="w-fit rounded bg-teal-800 px-4 py-2 text-white" href="https://t.me/BalaghPS_Bot">
+        افتح بلاغ على تيليغرام
+      </a>
+      <a className="w-fit underline" href="/staff">دخول الموظفين</a>
     </main>
   )
 }

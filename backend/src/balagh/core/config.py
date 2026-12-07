@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     app_base_url: HttpUrl | None = None
     web_dist_dir: Path | None = None
     worker_mode: bool = False
+    worker_log_file: Path | None = None
     website_auth_token_ttl_seconds: int = Field(default=180, gt=0)
 
     durable_processing_enabled: bool = False
@@ -48,6 +49,7 @@ class Settings(BaseSettings):
     session_secret: SecretStr | None = None
     allowed_origins: str = ""
     report_analysis_enabled: bool = False
+    report_workflow_enabled: bool = False
 
     @property
     def storage_key(self) -> SecretStr | None:
