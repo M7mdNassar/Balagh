@@ -8,6 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from psycopg import Error as DatabaseError
 from pydantic import ValidationError
 
+from balagh.processing.database import DatabaseTimings, database_timings
 from balagh.processing.intake import Intake, UpdateBusy
 from balagh.processing.telegram import Input, Prompt, Update, private_input
 
@@ -75,11 +76,27 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
             chat_id=event.sender.id,
             text="أرسلت عدة طلبات خلال وقت قصير. انتظر دقيقة ثم حاول مجدداً.",
         ).model_dump(exclude_none=True)
+    timings = DatabaseTimings()
+    token = database_timings.set(timings)
     try:
         prompt, report_id = await intake.handle(event)
     except (UpdateBusy, DatabaseError) as error:
-        logger.warning("telegram_retry request_id=%s reason=%s", request_id, type(error).__name__)
+        logger.warning(
+            "telegram_retry",
+            extra={
+                "fields": {
+                    "request_id": str(request_id),
+                    "error_class": type(error).__name__,
+                    "duration_ms": int((monotonic() - started) * 1000),
+                    "db_connect_ms": timings.connect_ms,
+                    "db_transaction_body_ms": timings.transaction_body_ms,
+                    "db_transaction_exit_ms": timings.transaction_exit_ms,
+                }
+            },
+        )
         raise HTTPException(503, "Retry Telegram update") from None
+    finally:
+        database_timings.reset(token)
     callback = event.callback or ""
     kind = (
         "asr"
@@ -93,6 +110,9 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
                 "request_id": str(request_id),
                 "kind": kind,
                 "duration_ms": int((monotonic() - started) * 1000),
+                "db_connect_ms": timings.connect_ms,
+                "db_transaction_body_ms": timings.transaction_body_ms,
+                "db_transaction_exit_ms": timings.transaction_exit_ms,
             }
         },
     )

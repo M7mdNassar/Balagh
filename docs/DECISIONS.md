@@ -45,8 +45,8 @@ The owner approved a fresh baseline after a read-only PostgreSQL 17.12 inventory
 
 ## Pilot deployment decisions
 
-- Serve the built React app from the FastAPI web service and deploy the PostgreSQL worker separately. The owner approved using the API origin for the frontend in place of the separate Render Static Site described in SRS §14.1. Staff cookies and CSRF keep the existing same-origin rules.
-- Keep the migration owner in the operator environment. Alembic creates passwordless API and worker groups with separate grants and RLS policies. Operators provision logins with one group each. The two Render services have separate server-only Storage keys.
+- Serve the built React app and FastAPI from the same Render Free web service. Run the separate worker on the operator's Mac, supervised at login when approved. Staff cookies and CSRF keep the existing same-origin rules. Intake commits while the Mac is offline. References and other queued jobs may be delayed.
+- Keep the migration owner in the operator environment. Alembic creates passwordless API and worker groups with separate grants and RLS policies. Operators provision logins with one group each. Use separate server-only Storage keys for Render and the Mac.
 
 ## Pending decisions
 

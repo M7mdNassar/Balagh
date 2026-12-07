@@ -32,3 +32,13 @@
 .staff-media button { margin-inline-end: 0.6rem; }
 .staff-model { color: #40566c; text-align: end; font-size: 0.875rem; }
 .staff-agents { margin-block: 0.65rem; }
+.staff-reference { margin-block-end: 1rem; }
+.staff-reference bdi { overflow-wrap: anywhere; min-width: 0; }
+.staff-read-error p { margin-block-end: 0.5rem; }
+@media (max-width: 38rem) {
+  .staff-header, .staff-main { padding-inline: 0.75rem; }
+  .staff-card { padding-inline: 0.75rem; }
+  .staff-queue { table-layout: fixed; font-size: 0.9rem; }
+  .staff-queue :is(th, td) { padding: 0.4rem 0.2rem; overflow-wrap: anywhere; }
+  .staff-shell :is(a, button):focus-visible { outline-offset: 2px; }
+}

@@ -53,6 +53,11 @@ def test_production_permissions_and_bootstrap(
         assert client.get("/api/v1/ready").status_code == 503
     run_migration(migrator, "upgrade", "head")
     run_migration(migrator, "downgrade", "0003")
+    run_migration(migrator, "upgrade", "0004")
+    with TestClient(app) as client:
+        assert client.get("/api/v1/ready").status_code == 200
+    run_migration(migrator, "upgrade", "head")
+    run_migration(migrator, "downgrade", "0004")
     run_migration(migrator, "upgrade", "head")
     with psycopg.connect(make_conninfo(**postgres)) as connection:
         connection.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")
@@ -74,7 +79,7 @@ def test_production_permissions_and_bootstrap(
     admin_dsn = make_conninfo(**postgres)
     inventory = inspect(admin_dsn)
     assert inventory["read_only"] is True
-    assert inventory["alembic_revisions"] == [{"version_num": "0004"}]
+    assert inventory["alembic_revisions"] == [{"version_num": "0005"}]
     api_dsn = make_conninfo(admin_dsn, user="api_login")
     worker_dsn = make_conninfo(admin_dsn, user="worker_login")
     pilot = Pilot(
@@ -103,6 +108,14 @@ def test_production_permissions_and_bootstrap(
             "local password fixture",
         )
     )
+    other_tenant = asyncio.run(
+        bootstrap(database, pilot.model_copy(update={"code": "other-pilot"}), "tester")
+    )
+    asyncio.run(create_admin(
+        database,
+        Admin(municipality_id=other_tenant, username="other-admin", name="Other pilot"),
+        "local password fixture",
+    ))
 
     adapters = LocalAdapters()
     web_database, worker_database = Database(api_dsn), Database(worker_dsn)
@@ -132,21 +145,23 @@ def test_production_permissions_and_bootstrap(
         post(client, 7, button=action(media_step, "done"))
         summary = post(client, 8, location={"latitude": 31.51, "longitude": 35.12})
         confirm = action(summary, "submit:")
-        assert "تم حفظ البلاغ" in post(client, 9, button=confirm)["text"]
+        saved = post(client, 9, button=confirm)["text"]
+        assert "تم حفظ البلاغ" in saved and "BLG-" in saved
         assert post(client, 9, button=confirm) == {"ok": True}
 
         async def run_jobs() -> None:
+            health = await jobs.notification_health()
+            assert health["due_count"] == 1 and health["dead_count"] == 0
             await jobs.recover()
             await jobs.reconcile_images()
             await expire_drafts(worker_database)
             await purge_old_drafts(worker_database, adapters)
             assert await runtime.consumer.process_one(Queue.NOTIFICATION)
-            assert await runtime.consumer.process_one(Queue.IMAGE)
-            assert await Analysis(jobs).reconcile() == 1
-            assert await Analysis(jobs).process_one()
+            assert (await jobs.notification_health())["due_count"] == 0
 
         asyncio.run(run_jobs())
         assert len(adapters.deliveries) == 1
+        assert saved.split()[-1] in adapters.deliveries[0][1]
         origin = {"Origin": "https://testserver"}
         login = client.post(
             "/api/v1/auth/staff/login",
@@ -158,6 +173,28 @@ def test_production_permissions_and_bootstrap(
         rows = client.get("/api/v1/staff/reports")
         assert rows.status_code == 200
         report_id = rows.json()[0]["id"]
+        detail_url = f"/api/v1/staff/reports/{report_id}"
+        detail = client.get(detail_url)
+        assert detail.status_code == 200
+        attachment = detail.json()["attachments"][0]
+        assert attachment["image_description"] is None
+
+        async def analyze() -> None:
+            assert await runtime.consumer.process_one(Queue.IMAGE)
+            assert await Analysis(jobs).reconcile() == 1
+            assert await Analysis(jobs).process_one()
+
+        asyncio.run(analyze())
+        assert client.get(detail_url).json()["attachments"][0]["image_description"]
+        open_draft(client, offset=100)
+        post(client, 104, text="توجد حفرة أخرى في الشارع")
+        media_step = post(client, 105, text="/start")
+        post(client, 106, button=action(media_step, "skip:"))
+        summary = post(client, 107, location={"latitude": 31.51, "longitude": 35.12})
+        post(client, 108, button=action(summary, "submit:"))
+        reports = client.get("/api/v1/staff/reports").json()
+        text_report = next(report for report in reports if report["id"] != report_id)
+        assert client.get(f"/api/v1/staff/reports/{text_report['id']}").json()["attachments"] == []
         suggestions = client.get(f"/api/v1/staff/reports/{report_id}/suggestions")
         assert suggestions.status_code == 200
         priority = next(s for s in suggestions.json() if s["suggestion_type"] == "PRIORITY")
@@ -166,6 +203,22 @@ def test_production_permissions_and_bootstrap(
         )
         assert applied.status_code == 200, applied.text
         assert client.post("/api/v1/auth/logout", headers=csrf).status_code == 204
+        assert client.get(detail_url).status_code == 401
+        assert (
+            client.get(f"/api/v1/reports/{report_id}/media/{attachment['id']}/url").status_code
+            == 401
+        )
+        outside = client.post(
+            "/api/v1/auth/staff/login",
+            headers=origin,
+            json={"username": "other-admin", "password": "local password fixture"},
+        )
+        assert outside.status_code == 200
+        assert client.get(detail_url).status_code == 404
+        assert (
+            client.get(f"/api/v1/reports/{report_id}/media/{attachment['id']}/url").status_code
+            == 404
+        )
     for dsn, statement, error in (
         (
             api_dsn,
@@ -173,6 +226,12 @@ def test_production_permissions_and_bootstrap(
             psycopg.errors.InsufficientPrivilege,
         ),
         (api_dsn, "DELETE FROM audit_logs", psycopg.errors.InsufficientPrivilege),
+        (
+            api_dsn,
+            "UPDATE image_analyses SET description='changed'",
+            psycopg.errors.InsufficientPrivilege,
+        ),
+        (api_dsn, "SELECT model FROM image_analyses", psycopg.errors.InsufficientPrivilege),
         (
             api_dsn,
             "INSERT INTO audit_logs (actor_type,action,entity_type) "

@@ -12,7 +12,15 @@ from psycopg import Error as DatabaseError
 from psycopg.rows import DictRow
 from pydantic import ValidationError
 
-from balagh.processing.adapters import ASR, AdapterError, Media, MediaResult, Storage, Telegram
+from balagh.processing.adapters import (
+    ASR,
+    AdapterError,
+    DisabledASR,
+    Media,
+    MediaResult,
+    Storage,
+    Telegram,
+)
 from balagh.processing.adapters import image_media as validate_image
 from balagh.processing.database import Database
 from balagh.processing.jobs import IMAGE_LIMIT, Jobs, enqueue_notification
@@ -42,6 +50,10 @@ def has_written_landmark(cleaned: str) -> bool:
         return False
     match = LANDMARK.search(cleaned)
     return bool(match and any(char.isalpha() for char in match[1]))
+
+
+def report_reference(report_id: UUID) -> str:
+    return f"BLG-{report_id.hex.upper()}"
 
 
 class UpdateBusy(Exception):
@@ -285,9 +297,12 @@ class Intake:
                 if not buttons:
                     text = "لا توجد تصنيفات متاحة الآن."
             case "AWAITING_DESCRIPTION":
-                text = "أرسل وصفاً نصياً أو تسجيلاً صوتياً بالعربية."
-                if draft["voice_file_id"]:
-                    button("إعادة المحاولة", "retry")
+                if isinstance(self.asr, DisabledASR):
+                    text = "اكتب وصف المشكلة بالعربية."
+                else:
+                    text = "أرسل وصفاً نصياً أو تسجيلاً صوتياً بالعربية."
+                    if draft["voice_file_id"]:
+                        button("إعادة المحاولة", "retry")
             case "AWAITING_VOICE_CONFIRM":
                 text = f"النص المفرّغ:\n{draft['description']}\nأكّد النص أو أرسل نسخة معدّلة منه."
                 button("تأكيد النص", "voice")
@@ -296,13 +311,15 @@ class Intake:
                 button("المتابعة بالنص الحالي", "skipdetail")
             case "AWAITING_MEDIA":
                 text = f"أرسل حتى ثلاث صور ({draft['media_count']}/3)، أو انتقل إلى الموقع."
-                button("تم", "done")
-                button("تخطّي", "skip")
+                if draft["media_count"]:
+                    button("متابعة بالصور المرفقة", "done")
+                else:
+                    button("متابعة بدون صور", "skip")
             case "AWAITING_LOCATION":
                 text = (
                     "اكتب اسم الحي أو معلم قريب، مثل قرب المدرسة، أو أرسل موقعاً على الخريطة."
                     if draft["location_clarified"]
-                    else "أرسل موقع المشكلة على الخريطة أو اسم المنطقة ومعْلماً قريباً."
+                    else "أرسل نقطة موقع المشكلة من قائمة المرفقات، أو اكتب اسم الحي ومعلماً قريباً."
                 )
             case "AWAITING_CONFIRM":
                 category = await (
@@ -372,11 +389,22 @@ class Intake:
             logger.warning("post_commit_enqueue_deferred report_id=%s", report_id)
 
     async def acknowledge_callback(self, callback_id: str) -> None:
+        started = monotonic()
+        outcome = "ok"
         try:
             async with asyncio.timeout(2):
                 await self.telegram.acknowledge_callback(callback_id)
-        except (TimeoutError, AdapterError):
-            logger.info("telegram_callback_acknowledgement_failed")
+        except (TimeoutError, AdapterError) as error:
+            outcome = type(error).__name__
+        logger.info(
+            "telegram_callback_acknowledgement",
+            extra={
+                "fields": {
+                    "outcome": outcome,
+                    "duration_ms": int((monotonic() - started) * 1000),
+                }
+            },
+        )
 
     @staticmethod
     def _action(event: Input, draft: DictRow) -> str:
@@ -390,7 +418,7 @@ class Intake:
         self, connection: AsyncConnection[DictRow], event: Input, draft: DictRow, token: UUID
     ) -> MediaWork | None:
         state = draft["state"]
-        if state == "AWAITING_DESCRIPTION":
+        if state == "AWAITING_DESCRIPTION" and not isinstance(self.asr, DisabledASR):
             voice = event.voice
             if voice and (
                 voice.duration > MAX_VOICE_SECONDS
@@ -602,7 +630,8 @@ class Intake:
             report_id = await self._submit(connection, draft)
             if report_id:
                 return Prompt(
-                    chat_id=recipient, text="تم حفظ البلاغ. سيصلك الرقم المرجعي."
+                    chat_id=recipient,
+                    text=f"تم حفظ البلاغ. الرقم المرجعي: {report_reference(report_id)}",
                 ), report_id
             return await self._prompt(connection, recipient, draft, "التصنيف لم يعد متاحاً."), None
         else:
@@ -649,6 +678,8 @@ class Intake:
             if not next_state and len(raw) > MAX_DESCRIPTION:
                 return "الوصف طويل جداً. أرسل وصفاً أقصر."
             if event.voice:
+                if isinstance(self.asr, DisabledASR):
+                    return "التسجيل الصوتي غير متاح حالياً. اكتب وصف المشكلة."
                 return "أرسل تسجيلاً صوتياً لا يتجاوز دقيقة واحدة و٥ ميغابايت، أو أرسل نصاً."
         elif state == "AWAITING_MEDIA" and action in {"done", "skip"}:
             next_state = "AWAITING_LOCATION"
@@ -738,7 +769,7 @@ class Intake:
         if not draft["description"] or not draft["input_method"]:
             return None
         report_id = uuid4()
-        reference = f"BLG-{report_id.hex.upper()}"
+        reference = report_reference(report_id)
         exact = draft["latitude"] is not None
         confidence = "EXACT" if exact else "APPROXIMATE" if draft["area"] else "UNKNOWN"
         status = "NEEDS_INFORMATION" if confidence == "UNKNOWN" else "SUBMITTED"

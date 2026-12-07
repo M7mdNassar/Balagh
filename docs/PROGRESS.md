@@ -1,5 +1,13 @@
 # Progress
 
+**Production pilot reliability** — [Issue #17](https://github.com/M7mdNassar/Balagh/issues/17)
+covers the restricted staff detail fix in `0005`, immediate Telegram references,
+queue health and request timings, a supervised Mac worker, and better staff
+read-error recovery. A synthetic PostgreSQL 17 archive restored the report and
+attachment metadata. A separately copied fixture object matched the restored
+attachment checksum. Production backup, rollout, and signed-in browser smoke
+tests remain approval-gated. Hosted AI remains disabled.
+
 **Production pilot preparation** — [Issue #17](https://github.com/M7mdNassar/Balagh/issues/17)
 covers the two-service Render package, separate database access roles, bootstrap,
 and Telegram cutover. The approved deployment sequence is in the

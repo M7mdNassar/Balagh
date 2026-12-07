@@ -82,29 +82,109 @@ Check that `storage.objects` policies do not grant browser roles access to this
 bucket. Create separate secret keys for the API and worker in **Settings → API
 Keys**. These keys have elevated project privileges. Store them server-side.
 
-## 3. Start the Render services
+### Release an initialized pilot database
 
-After deployment approval, connect the reviewed `main` commit in a Render
-Blueprint using `render.yaml`. The web service hosts React at the same HTTPS
-origin as the API. The separate worker polls PostgreSQL without a public port.
-Both use the paid 512 MB instance class. Check actual memory use with concurrent
-logins and media before expanding the pilot. Auto-deploy is off.
+For the staff detail fix, rehearse `0004 → 0005 → 0004 → 0005` on disposable
+PostgreSQL 17. Review the generated `0004:0005` upgrade SQL and the recovery
+evidence before any release. With separate approvals, deploy the compatible
+application release, then apply `upgrade 0005` with the explicitly selected
+migration DSN and `-x deployer=<operator-id>`. Verify the sole head is `0005`,
+the upgrade audit event exists, and the restricted API login can open an
+authorized report with and without a photo. The compatible web release accepts
+both revisions for readiness. Readiness at `0004` alone does not certify detail
+access. Keep a compatible application image available for rollback. An older
+web image expects exactly `0004`. If reverting that far, review the impact of
+reverting the grant first through the authorized migration process.
+
+## 3. Start the Render web service and Mac worker
+
+Use one manually configured **Render Free Docker Web Service** pinned to the
+reviewed commit. Use the repository root, `./Dockerfile`, the default `CMD`,
+`/api/v1/health` for Render's health check, and disable auto-deploy. The image
+serves React and FastAPI from the same HTTPS origin. The older Blueprint still
+describes paid services. Confirm the service is managed manually before changing
+or retiring that Blueprint.
 
 | Setting | Where to set it |
 | --- | --- |
-| `PROCESSING_DATABASE_URL` | Both services with separate Session Pooler logins and native `postgresql://` DSNs. Set `sslmode=verify-full&sslrootcert=/etc/secrets/supabase-ca.crt`. Mount the CA named `supabase-ca.crt` under **Environment → Secret Files** in both. |
-| `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `PRIVATE_MEDIA_BUCKET` | Both services. Use the Supabase project URL, the appropriate server key, and `balagh-private-media`. |
-| `TELEGRAM_BOT_TOKEN` | Both services. Retrieve the existing bot's API token under `@BotFather` → `/mybots`. |
+| `PROCESSING_DATABASE_URL` | Render uses `BALAGH_API_DATABASE_URL` from the private runtime file. Use the native Session Pooler DSN, with `sslmode=verify-full&sslrootcert=/etc/secrets/supabase-ca.crt`. Upload the CA under **Environment → Secret Files** as `supabase-ca.crt`. The Mac worker uses its own login and absolute local CA path. |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `PRIVATE_MEDIA_BUCKET` | Render uses the existing Production project URL, dedicated API key, and `balagh-private-media`. |
+| `TELEGRAM_BOT_TOKEN` | Render and Mac. Keep it private. |
 | `TELEGRAM_WEBHOOK_SECRET` | Web and operator shell. Generate a dedicated random URL-safe secret. |
-| `TELEGRAM_ALLOWED_USER_IDS` | Web. Use the numeric test account IDs, comma-separated. A blank list admits any private chat. Start with a populated list. |
+| `TELEGRAM_ALLOWED_USER_IDS` | Leave unset for the public pilot bot. |
 | `INTAKE_MUNICIPALITY_ID`, `ALLOWED_ORIGINS`, `SESSION_SECRET` | Web. Use the bootstrap ID, exact public HTTPS origin without trailing slash, and a generated session key of at least 32 characters. |
-| `APP_BASE_URL` | Worker. Use the public landing URL included with the report reference. |
+| `DURABLE_PROCESSING_ENABLED`, `STAFF_REVIEW_ENABLED` | `true` on Render. |
+| `USE_FIXTURE_ADAPTERS`, `REPORT_ANALYSIS_ENABLED` | `false` on Render and Mac. Keep hosted provider variables unset. |
 
-The Blueprint enables intake and staff review. Leave hosted AI configuration
-unset initially. The image supplies `WEB_DIST_DIR` and builds the frontend with
+The image supplies `WEB_DIST_DIR` and builds the frontend with
 `VITE_API_BASE_URL=/api/v1`. Render supplies `PORT`. Verify the web's
-`/api/v1/ready`, staff sign-in and deep links, and independent worker startup.
-Before webhook cutover, check that anonymous access cannot read the bucket.
+`/api/v1/ready`, staff sign-in, queue, detail and deep links. Check that anonymous
+access cannot read the bucket. Keep the web SHA, worker SHA, schema head and
+rollback candidates in the private release record.
+
+### Supervise the local worker
+
+In a fixed reviewed checkout, run `uv sync --locked` from `backend/`. The launcher
+reads `BALAGH_WORKER_DATABASE_URL` from the existing mode-`600` runtime file in
+`~/.local/share/balagh/` and Telegram and Supabase values from the ignored `.env`.
+Use `BALAGH_WORKER_STORAGE_KEY` in the runtime file for the dedicated worker key.
+The existing local legacy Storage key is a compatibility fallback. Run the
+offline check from the repository root with the public origin and project ref.
+
+```sh
+backend/.venv/bin/python -B ops/local-worker/start.py \
+  --origin <https-origin> --project-ref <project-reference> --check
+```
+
+After separate approval to operate the Production worker, stop any manual worker
+before loading a copy of `ops/local-worker/org.balagh.worker.plist` in
+`~/Library/LaunchAgents/`. Fill the absolute checkout and private directory paths,
+the HTTPS origin, and the project reference. Set the private directory to mode
+`700` and the copied plist to `600`. Check it with `plutil -lint`, then start or
+stop the agent as the current user.
+
+```sh
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/org.balagh.worker.plist"
+launchctl print "gui/$(id -u)/org.balagh.worker"
+launchctl bootout "gui/$(id -u)/org.balagh.worker"
+```
+
+Run `bootout` only when deliberately stopping the worker. The LaunchAgent restarts
+the process after failure and starts at user login. Use mains power and the Mac's
+appropriate idle sleep setting during the service window. A power-off, logout or
+sleep delays queued work. Verify `worker_poll_succeeded` after restart and after
+resuming Wi-Fi, rather than relying on the startup line. The `worker.jsonl` log
+rotates in the private directory. Keep `worker-launch.stderr` private and inspect
+it on launch failure. Investigate a missing successful poll for two minutes while
+the worker should be online, a due receipt older than five minutes, or a new dead
+receipt. Treat those as initial operator thresholds, not public service targets.
+
+### Rehearse recovery and measure latency
+
+Keep daily encrypted backups in an approved private location independent of the
+Production project. Separately back up media objects and retain a manifest with
+their keys and checksums. A database backup preserves Storage links, while the
+object backup preserves the actual files. For a separately approved logical
+backup, use the PostgreSQL 17 client and an operator-only `PGSERVICE` with TLS
+verification and credentials in mode-`600` files. In a private backup directory,
+run `pg_dump --format=custom --schema=public --file=balagh.dump` and verify with
+`pg_restore --list balagh.dump`. If the approved backup source cannot be read,
+stop and resolve access before opening the pilot more broadly.
+
+Restore into an empty disposable database with the required passwordless runtime
+groups created in advance. If the archive creates `public`, remove the empty
+default `public` schema from the disposable database first. Use
+`pg_restore --exit-on-error --no-owner` with an
+explicit disposable destination. Restore object copies into separate private
+storage and compare report-to-object links and checksums. Record the elapsed
+restore time and the age of the recovery point against the one-business-day RTO
+and 24-hour RPO. Keep Production writes and access policies out of recovery drills.
+
+Keep cold and warm webhook samples separate. Use `telegram_processed` and
+`telegram_retry` timings to distinguish connection, transaction body, and
+transaction exit. Use callback-acknowledgment timings for spinner behavior and
+`job_finished.job_age_ms` for durable delivery. Never log Telegram request bodies,
+cookies, signed URLs, report text, or credentials.
 
 ## 4. Register the real bot and verify
 

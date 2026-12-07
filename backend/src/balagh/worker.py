@@ -21,6 +21,8 @@ async def run(consumer: Consumer, stopped: asyncio.Event) -> None:
     jobs = consumer.jobs
     next_cleanup = 0.0
     next_reconcile = 0.0
+    next_sample = 0.0
+    outage_delay = 0
     while not stopped.is_set():
         processed = False
         try:
@@ -33,15 +35,29 @@ async def run(consumer: Consumer, stopped: asyncio.Event) -> None:
                 if stopped.is_set():
                     break
                 processed = await consumer.process_one(queue) or processed
+            if not stopped.is_set() and (outage_delay or monotonic() >= next_sample):
+                health = await jobs.notification_health()
+                logger.info("worker_poll_succeeded", extra={"fields": health})
+                next_sample = monotonic() + 60
             if not stopped.is_set() and monotonic() >= next_cleanup:
                 next_cleanup = monotonic() + 60
                 await purge_old_drafts(jobs.database, consumer.storage)
+            outage_delay = 0
         except DatabaseError as error:
-            logger.warning("worker_database_unavailable error=%s", type(error).__name__)
+            outage_delay = min(30, max(2, outage_delay * 2))
+            logger.warning(
+                "worker_database_unavailable",
+                extra={
+                    "fields": {
+                        "error_class": type(error).__name__,
+                        "retry_seconds": outage_delay,
+                    }
+                },
+            )
             processed = False
         if not processed:
             try:
-                await asyncio.wait_for(stopped.wait(), timeout=2)
+                await asyncio.wait_for(stopped.wait(), timeout=outage_delay or 2)
             except TimeoutError:
                 pass
 
@@ -68,7 +84,7 @@ async def run_analysis(analysis: Analysis, stopped: asyncio.Event) -> None:
 
 async def main() -> None:
     settings = Settings()
-    configure_logging()
+    configure_logging(settings.worker_log_file)
     stopped = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):

@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from time import monotonic
 from uuid import UUID, uuid4
@@ -72,6 +73,22 @@ async def enqueue_notification(
 class Jobs:
     def __init__(self, database: Database) -> None:
         self.database = database
+
+    async def notification_health(self) -> DictRow:
+        async with self.database.transaction() as connection:
+            row = await (
+                await connection.execute("""
+                SELECT count(*) FILTER (WHERE status = 'DEAD') AS dead_count,
+                    count(*) FILTER (WHERE status IN ('PENDING', 'FAILED')
+                        AND next_attempt_at <= now()) AS due_count,
+                    COALESCE(EXTRACT(EPOCH FROM now() - min(next_attempt_at) FILTER (
+                        WHERE status IN ('PENDING', 'FAILED') AND next_attempt_at <= now()
+                    ))::bigint, 0) AS oldest_due_seconds
+                FROM notification_jobs
+                """)
+            ).fetchone()
+        assert row is not None
+        return row
 
     async def reconcile_images(self, report_id: UUID | None = None, limit: int = 100) -> int:
         condition = "AND a.report_id = %s" if report_id else ""
@@ -271,6 +288,9 @@ class Jobs:
                     "status": status,
                     "error": error_code,
                     "duration_ms": duration_ms,
+                    "job_age_ms": max(
+                        0, int((datetime.now(UTC) - row["created_at"]).total_seconds() * 1000)
+                    ),
                 }
             },
         )

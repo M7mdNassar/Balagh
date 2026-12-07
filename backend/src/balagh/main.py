@@ -3,6 +3,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
+from uuid import uuid4
 
 import httpx2 as http
 from fastapi import FastAPI, HTTPException, Request
@@ -62,6 +63,7 @@ app.include_router(staff_review_router, prefix="/api/v1")
 
 
 STAFF_PATHS = ("/api/v1/auth/", "/api/v1/staff/", "/api/v1/reports/")
+SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005"}
 
 
 @app.middleware("http")
@@ -70,14 +72,25 @@ async def prevent_staff_response_caching(
 ) -> Response:
     if not request.url.path.startswith(STAFF_PATHS):
         return await call_next(request)
+    request_id = uuid4().hex
     try:
         response = await call_next(request)
     except DatabaseError as error:
+        route = request.scope.get("route")
         logging.getLogger(__name__).warning(
-            "staff_database_unavailable error=%s", type(error).__name__
+            "staff_database_error",
+            extra={
+                "fields": {
+                    "request_id": request_id,
+                    "route": getattr(route, "path", "staff"),
+                    "error_class": type(error).__name__,
+                    "sqlstate": error.sqlstate,
+                }
+            },
         )
         response = JSONResponse({"detail": "Staff service unavailable"}, status_code=503)
     response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Request-ID"] = request_id
     return response
 
 
@@ -112,7 +125,7 @@ async def readiness(request: Request) -> Health:
             ).fetchall()
     except (DatabaseError, TimeoutError):
         raise HTTPException(503, "Service unavailable") from None
-    if rows != [{"version_num": "0004"}]:
+    if len(rows) != 1 or rows[0]["version_num"] not in SUPPORTED_SCHEMA_REVISIONS:
         raise HTTPException(503, "Service unavailable")
     return Health()
 

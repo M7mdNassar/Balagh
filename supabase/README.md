@@ -56,3 +56,9 @@ the queries used by each process. Login roles and passwords are provisioned
 separately. Local rehearsal covers rollback and re-upgrade. Rolling it back
 removes group membership and interrupts production access. Follow the
 [pilot runbook](../docs/PRODUCTION_PILOT.md) for the approved release sequence.
+
+Revision `0005` permits the API role to read the attachment join key and
+description from `image_analyses` after FastAPI authorizes the owning report.
+The worker retains its existing grants. The revision can be reversed without
+changing stored image analyses. Rehearse both directions and verify the compatible
+web release before applying the migration to Production.
