@@ -1,24 +1,31 @@
-"""Operator-only indexing of explicitly approved public Markdown files."""
+"""Index explicitly approved Markdown using the existing municipality knowledge tables."""
 
 import argparse
 import asyncio
 import hashlib
+import json
 import re
+from datetime import date
 from pathlib import Path
 from uuid import UUID
 
+from psycopg import AsyncConnection
 from psycopg import Error as DatabaseError
+from psycopg.rows import DictRow
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from balagh.core.config import ENV_FILE
 from balagh.knowledge.embeddings import VERSION, Encoder
+from balagh.knowledge.jenin import prepare
+from balagh.knowledge.publication import REGISTRY_KEY, Block, Citation, Document, passages
 from balagh.processing.database import Database
 
 
 class Operator(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE,
+        env_file=(Path.home() / ".local/share/balagh/production-runtime.env", ENV_FILE),
         extra="ignore",
         hide_input_in_errors=True,
     )
@@ -34,167 +41,225 @@ class PublicSource(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     url: HttpUrl | None = None
     approved: bool
+    valid_from: date | None = None
+    valid_until: date | None = None
 
 
-def chunks(document: str) -> list[str]:
-    # Overlap a short tail and prefer paragraph/whitespace boundaries.
-    text = re.sub(r"[^\S\n]+", " ", document).strip()
-    output = []
-    while len(text) > 780:
-        end = text.rfind("\n\n", 400, 780)
-        if end == -1:
-            end = text.rfind(" ", 400, 780)
-        end = end if end > 0 else 780
-        output.append(text[:end].strip())
-        text = text[end - 100 :].strip()
-    if text:
-        output.append(text)
-    return output
-
-
-def vectorize(encoder: Encoder, parts: list[str]) -> list[tuple[str, str]]:
-    return [(part, encoder.encode(part, query=False)) for part in parts]
-
-
-async def index(
-    db: Database, tenant: UUID, root: Path, sources: list[PublicSource], model_path: Path | None
-) -> None:
-    if not model_path:
-        raise ValueError("Set BALAGH_EMBEDDING_MODEL_DIR")
-    if len({source.key for source in sources}) != len(sources):
-        raise ValueError("Duplicate source key")
-    entries = []
-    for source in sources:
-        if not source.approved:
-            raise ValueError("Every selected document requires explicit public approval")
-        url = source.url
+def from_manifest(root: Path, manifest: Path) -> list[Document]:
+    entries = TypeAdapter(list[PublicSource]).validate_json(manifest.read_bytes())
+    documents = []
+    for entry in entries:
+        if not entry.approved or entry.path.is_absolute():
+            raise ValueError("Select explicitly approved Markdown using a relative path.")
+        path = (root / entry.path).resolve(strict=True)
+        if (
+            not path.is_relative_to(root)
+            or path.suffix.lower() != ".md"
+            or "config" in path.relative_to(root).parts[:-1]
+            or path.name.startswith("00_")
+            or path.stat().st_size > 256_000
+        ):
+            raise ValueError("Document is outside the eligible Markdown set.")
+        url = entry.url
         if url and (
             url.scheme != "https" or url.username or url.password or url.query or url.fragment
         ):
-            raise ValueError("Source links require public HTTPS and no credentials or parameters")
-        if source.path.is_absolute():
-            raise ValueError("Use relative document paths")
-        path = (root / source.path).resolve(strict=True)
-        if not path.is_relative_to(root) or path.suffix.lower() != ".md":
-            raise ValueError("Expected a Markdown source contained within the chosen root")
-        if path.stat().st_size > 256_000:
-            raise ValueError("Document exceeds the indexing limit")
-        text = path.read_text()
-        parts = chunks(text)
-        if not parts or len(parts) > 500 or "\x00" in text or "\x00" in source.title:
-            raise ValueError("Invalid knowledge document")
-        manifest = [text, source.title, str(url) if url else ""]
-        digest = hashlib.sha256("\x00".join(manifest).encode()).hexdigest()
-        entries.append((source, parts, digest))
-    encoder = None
-    for source, parts, digest in entries:
-        async with db.transaction() as conn:
-            current = await (
+            raise ValueError("Choose a public HTTPS source link without parameters.")
+        citation = Citation(
+            source_id=entry.key,
+            title=entry.title,
+            url=str(url) if url else None,
+            verification="GENERAL_GUIDANCE",
+            valid_from=entry.valid_from,
+            valid_until=entry.valid_until,
+        )
+        raw = path.read_text(encoding="utf-8")
+        sections = re.split(r"(?m)^#{1,6} (.+)$", raw)
+        blocks = [Block(entry.title, sections[0], citation)] if sections[0].strip() else []
+        blocks.extend(
+            Block(f"{entry.title} › {heading}", body, citation)
+            for heading, body in zip(sections[1::2], sections[2::2], strict=True)
+            if body.strip()
+        )
+        documents.append(Document(entry.key, entry.title, blocks))
+    return documents
+
+
+async def active(conn: AsyncConnection[DictRow], tenant: UUID) -> dict[str, DictRow]:
+    rows = await (
+        await conn.execute(
+            """SELECT id,source_key,content_hash,embedding_version FROM knowledge_documents
+           WHERE municipality_id=%s AND active""",
+            (tenant,),
+        )
+    ).fetchall()
+    return {row["source_key"]: row for row in rows}
+
+
+async def publication_registry(conn: AsyncConnection[DictRow], tenant: UUID) -> dict[str, object]:
+    row = await (
+        await conn.execute(
+            "SELECT value FROM app_config WHERE municipality_id=%s AND key=%s",
+            (tenant, REGISTRY_KEY),
+        )
+    ).fetchone()
+    if row is None:
+        return {}
+    value = row["value"]
+    if not isinstance(value, dict) or not isinstance(value.get("documents"), dict):
+        raise ValueError("Unrecognized publication registry.")
+    return dict(value["documents"])
+
+
+async def save_registry(
+    conn: AsyncConnection[DictRow], tenant: UUID, documents: dict[str, object]
+) -> None:
+    await conn.execute(
+        """INSERT INTO app_config (municipality_id,key,value,category,description)
+           VALUES (%s,%s,%s,'KNOWLEDGE','Approved citizen source metadata by version and ordinal')
+           ON CONFLICT (municipality_id,key) DO UPDATE SET value=EXCLUDED.value""",
+        (tenant, REGISTRY_KEY, Jsonb({"documents": documents})),
+    )
+
+
+async def publication_lock(conn: AsyncConnection[DictRow], tenant: UUID) -> None:
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+        (f"{REGISTRY_KEY}:{tenant}",),
+    )
+
+
+async def retire(conn: AsyncConnection[DictRow], tenant: UUID, document: UUID) -> None:
+    await conn.execute(
+        "UPDATE knowledge_documents SET active=false WHERE municipality_id=%s AND id=%s",
+        (tenant, document),
+    )
+    await conn.execute(
+        "DELETE FROM knowledge_chunks WHERE municipality_id=%s AND document_id=%s",
+        (tenant, document),
+    )
+
+
+async def index(
+    db: Database,
+    tenant: UUID,
+    documents: list[Document],
+    model_path: Path,
+    *,
+    jenin: bool,
+) -> None:
+    if not documents or len({d.key for d in documents}) != len(documents):
+        raise ValueError("Choose distinct, non-empty documents.")
+    async with db.transaction() as conn:
+        if jenin:
+            municipality = await (
                 await conn.execute(
-                    """SELECT id,active FROM knowledge_documents
-                       WHERE municipality_id=%s AND source_key=%s AND content_hash=%s
-                       AND embedding_version=%s ORDER BY active DESC,approved_at DESC LIMIT 1""",
-                    (tenant, source.key, digest, VERSION),
+                    "SELECT code FROM municipalities WHERE id=%s AND is_active", (tenant,)
                 )
             ).fetchone()
-        if current and current["active"]:
-            print(f"{source.key}: unchanged")
+            if not municipality or municipality["code"] != "jenin-municipality":
+                raise ValueError("Jenin publication requires the active Jenin municipality.")
+        existing = await active(conn, tenant)
+        registered = await publication_registry(conn, tenant)
+    encoder = await asyncio.to_thread(Encoder, model_path)
+    changed = []
+    for document in documents:
+        parts = passages(document, encoder.passage_tokens)
+        if not parts or len(parts) > 500 or any("\x00" in text for text, _ in parts):
+            raise ValueError("Invalid or empty knowledge document.")
+        metadata = [citation.model_dump(mode="json") for _, citation in parts]
+        contents = [text for text, _ in parts]
+        digest = hashlib.sha256(
+            json.dumps([contents, metadata], sort_keys=True).encode()
+        ).hexdigest()
+        current = existing.get(document.key)
+        if (
+            current
+            and current["content_hash"] == digest
+            and current["embedding_version"] == VERSION
+            and registered.get(str(current["id"])) == metadata
+        ):
+            print(f"{document.key}: unchanged ({len(parts)} chunks)")
             continue
-        vectors = []
-        if not current:
-            if not encoder:
-                encoder = await asyncio.to_thread(Encoder, model_path)
-            vectors = await asyncio.to_thread(vectorize, encoder, parts)
-        async with db.transaction() as conn:
-            await conn.execute("SET LOCAL search_path TO pg_catalog,public,extensions")
-            await conn.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (str(tenant) + source.key,)
-            )
-            current = await (
-                await conn.execute(
-                    """SELECT id,active FROM knowledge_documents
-                   WHERE municipality_id=%s AND source_key=%s
-                   AND content_hash=%s AND embedding_version=%s
-                   ORDER BY approved_at DESC LIMIT 1""",
-                    (tenant, source.key, digest, VERSION),
-                )
-            ).fetchone()
-            if current and current["active"]:
-                continue
-            await conn.execute(
-                """UPDATE knowledge_documents SET active=false
-                   WHERE municipality_id=%s AND source_key=%s AND active""",
-                (tenant, source.key),
-            )
+        vectors = await asyncio.to_thread(encoder.encode_many, contents)
+        changed.append((document, digest, contents, vectors, metadata))
+    if not changed:
+        return
+    async with db.transaction() as conn:
+        await conn.execute("SET LOCAL search_path TO pg_catalog,public,extensions")
+        await publication_lock(conn, tenant)
+        latest = await active(conn, tenant)
+        if any(latest.get(d.key) != existing.get(d.key) for d, *_ in changed):
+            raise ValueError("A selected publication was changed concurrently. Retry indexing.")
+        registry = await publication_registry(conn, tenant)
+        for document, digest, contents, vectors, metadata in changed:
+            current = latest.get(document.key)
             if current:
-                await conn.execute(
-                    "UPDATE knowledge_documents SET active=true WHERE id=%s", (current["id"],)
-                )
-                print(f"{source.key}: reused approved version")
-                continue
-            if not vectors:
-                raise ValueError("Document version changed during indexing. Retry the manifest.")
+                previous = current["id"]
+                await retire(conn, tenant, previous)
+                registry.pop(str(previous), None)
             row = await (
                 await conn.execute(
-                    """INSERT INTO knowledge_documents (municipality_id,source_key,title,source_url,
-                       content_hash,embedding_version,active) VALUES (%s,%s,%s,%s,%s,%s,true)
-                   RETURNING id""",
-                    (
-                        tenant,
-                        source.key,
-                        source.title,
-                        str(source.url) if source.url else None,
-                        digest,
-                        VERSION,
-                    ),
+                    """INSERT INTO knowledge_documents
+                   (municipality_id,source_key,title,content_hash,embedding_version,active)
+                   VALUES (%s,%s,%s,%s,%s,true) RETURNING id""",
+                    (tenant, document.key, document.title, digest, VERSION),
                 )
             ).fetchone()
             assert row is not None
             await conn.cursor().executemany(
                 """INSERT INTO knowledge_chunks
-                       (municipality_id,document_id,ordinal,content,embedding)
+                   (municipality_id,document_id,ordinal,content,embedding)
                    VALUES (%s,%s,%s,%s,%s::vector)""",
-                [(tenant, row["id"], n, part, vector) for n, (part, vector) in enumerate(vectors)],
+                [
+                    (tenant, row["id"], n, text, vector)
+                    for n, (text, vector) in enumerate(zip(contents, vectors, strict=True))
+                ],
             )
-        print(f"{source.key}: indexed {len(parts)} chunks")
+            registry[str(row["id"])] = metadata
+        await save_registry(conn, tenant, registry)
+    for document, _, contents, _, _ in changed:
+        print(f"{document.key}: indexed {len(contents)} chunks")
 
 
 async def main(args: argparse.Namespace) -> None:
     settings = Operator()
-    dsn = settings.database_url.replace("postgresql+psycopg://", "postgresql://", 1)
-    db = Database(dsn)
-    if args.manifest:
-        sources = TypeAdapter(list[PublicSource]).validate_json(args.manifest.read_bytes())
-        await index(
-            db,
-            settings.intake_municipality_id,
-            args.root.resolve(),
-            sources,
-            settings.balagh_embedding_model_dir,
+    tenant = settings.intake_municipality_id
+    db = Database(settings.database_url.replace("postgresql+psycopg://", "postgresql://", 1))
+    if args.jenin or args.manifest:
+        model_dir = settings.balagh_embedding_model_dir
+        if not model_dir:
+            raise ValueError("Set BALAGH_EMBEDDING_MODEL_DIR.")
+        documents = (
+            prepare(args.jenin) if args.jenin else from_manifest(args.root.resolve(), args.manifest)
         )
-    else:
-        if not re.fullmatch(r"[a-z0-9-]{1,80}", args.withdraw):
-            raise ValueError("Invalid source key")
-        async with db.transaction() as conn:
-            await conn.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
-                (str(settings.intake_municipality_id) + args.withdraw,),
-            )
-            result = await conn.execute(
-                """UPDATE knowledge_documents SET active=false
-                   WHERE municipality_id=%s AND source_key=%s AND active""",
-                (settings.intake_municipality_id, args.withdraw),
-            )
-        print("Source withdrawn" if result.rowcount else "No active source matched")
+        await index(db, tenant, documents, model_dir, jenin=bool(args.jenin))
+        return
+    if not re.fullmatch(r"[a-z0-9-]{1,80}", args.withdraw):
+        raise ValueError("Invalid source key.")
+    async with db.transaction() as conn:
+        await publication_lock(conn, tenant)
+        current = (await active(conn, tenant)).get(args.withdraw)
+        if current is None:
+            print("No active source matched.")
+            return
+        await retire(conn, tenant, current["id"])
+        registry = await publication_registry(conn, tenant)
+        registry.pop(str(current["id"]), None)
+        await save_registry(conn, tenant, registry)
+    print("Source withdrawn.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group(required=True)
+    actions.add_argument("--jenin", type=Path, help="Root of the reviewed Jenin corpus.")
     actions.add_argument("--manifest", type=Path)
     actions.add_argument("--withdraw")
     parser.add_argument("--root", type=Path, default=Path.cwd())
     try:
         asyncio.run(main(parser.parse_args()))
-    except (ValidationError, DatabaseError, ValueError, OSError) as error:
+    except (ValidationError, DatabaseError, OSError) as error:
         parser.exit(1, f"Knowledge operation stopped ({type(error).__name__}).\n")
+    except ValueError as error:
+        parser.exit(1, f"Knowledge operation stopped ({type(error).__name__}). {error}\n")

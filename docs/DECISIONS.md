@@ -55,8 +55,11 @@ The owner approved a fresh baseline after a read-only PostgreSQL 17.12 inventory
   secret in a URL fragment and exchange it for an HTTPS-only cookie.
 - Keep the official report workflow, notifications and analysis queues.
   Citizen Q&A has its own recoverable queue and approved public source versions.
-  Use exact cosine retrieval over the small pilot corpus plus lexical ranking.
-  Review retrieval quality before adopting a larger corpus or approximate index.
+  Fuse the top 20 exact cosine candidates and Arabic full-text candidates using
+  reciprocal rank fusion with k=60. Reuse the small pilot index and keep the
+  owner-approved publication registry in the municipality’s existing app config.
+  This keeps the rollout on revision 0008. The Worker checks publication
+  restrictions on retrieval and before sending cached answers.
 - Run Groq transcription on the API while it prepares a voice draft for citizen
   confirmation. Run image and report analysis and Q&A on the Mac. Load a single
   pinned E5 encoder on the Mac and keep provider-dependent processing isolated

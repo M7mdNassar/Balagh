@@ -70,3 +70,15 @@ passed. The pinned encoder indexed synthetic Arabic Markdown into a
 Frontend lint, TypeScript, the production bundle and the localhost desktop
 and mobile Chrome smoke checks passed. Issue 21 remains in progress for
 publication and the approved Production rollout.
+
+### Jenin knowledge publication (issue 23)
+
+Published reviewed citizen-facing excerpts of the seven Jenin documents to
+Supabase Production at Alembic 0008. Verified 27 normalized 384-dimensional
+chunks and Arabic retrieval of water, building and report-follow-up context
+through the restricted worker login. Configuration files stay local. The
+publication registry excludes volatile figures, unconfirmed emergency details,
+the unavailable community guide and hypothetical report statuses. The focused
+disposable PostgreSQL check covers source scope, expiry, answer citations and
+queue recovery using a mocked provider. Live Groq and Render verification
+remain owner-operated.

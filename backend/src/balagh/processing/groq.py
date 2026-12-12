@@ -64,6 +64,7 @@ class Groq:
     ) -> str:
         result = await self._post(
             "/chat/completions",
+            timeout=http.Timeout(24, connect=5) if model == ANSWER_MODEL else self.client.timeout,
             json={
                 "model": model,
                 "messages": [

@@ -346,27 +346,51 @@ curl --fail --silent --show-error --location "$model_source/onnx/model.onnx" --o
 ```
 
 Set `BALAGH_EMBEDDING_MODEL_DIR` to that absolute Mac directory in the private
-Worker environment file. Use an explicitly reviewed JSON manifest in a private
-location. Each entry needs a stable `key`, relative Markdown `path`, public
-`title` and `approved: true`. The optional `url` must be a public HTTPS link.
-Omit internal and unapproved files. The indexer never crawls directories.
+Worker environment file. Install the municipality prompt outside the Git
+checkout. The Worker reads this file once before claiming Q&A jobs.
 
 ```sh
-cd backend
-export BALAGH_EMBEDDING_MODEL_DIR="$HOME/.local/share/balagh/models/multilingual-e5-small"
-uv run --no-sync python -m balagh.knowledge --root /absolute/approved-documents --manifest /absolute/public-manifest.json
-# To withdraw one source
+install -d -m 700 "$HOME/.local/share/balagh/knowledge/jenin"
+install -m 600 knowledge_base/jenin/config/00_system_prompt.md \
+  "$HOME/.local/share/balagh/knowledge/jenin/00_system_prompt.md"
+```
+
+From `backend/`, use the ignored `.env` for the authorized operator
+`DATABASE_URL`. The CLI also reads the existing private Worker environment
+for the municipality ID and model directory. Apply this command only to the
+intended approved database.
+
+```sh
+uv run --no-sync python -m balagh.knowledge --jenin ../knowledge_base/jenin
+# To withdraw an approved document by its published key
 uv run --no-sync python -m balagh.knowledge --withdraw source-key
 ```
 
-The indexer reads the operator `DATABASE_URL` and `INTAKE_MUNICIPALITY_ID` from
-the ignored `.env` or environment. Run it against Production only after
-approving the documents and the indexing operation. Unchanged versions are
-reused. Updates replace the active version transactionally. Withdrawn sources
-are hidden by RLS and excluded before delivery. Omission from a manifest does
-not withdraw a previously approved source. Review and explicitly withdraw
-removed documents. Rehearse `/ask` with an approved question, an unrelated
-question and a source withdrawal before enabling citizen access.
+The importer reads the explicit list of seven reviewed editions and the
+active source registry. The three configuration files serve as references or
+the Worker prompt and do not enter the index. Review changed editions and
+update the approved source selection and fingerprints before reindexing.
+The starter publication excludes unconfirmed figures and schedules, hypothetical
+Balagh statuses, and guidance tied to the unavailable community participation
+source. General and Balagh-specific guidance keeps its own attribution.
+Generic explicitly approved Markdown can still be imported with
+`--root /absolute/approved-documents --manifest /absolute/public-manifest.json`.
+Use `valid_from` and exclusive `valid_until` when applicable, expressed as
+Jenin calendar dates.
+
+The database stays at revision 0008. The existing municipality `app_config`
+publication registry records approval, audience, source attribution, and
+validity for each indexed chunk. The existing pgvector tables and queue remain
+authoritative. Index changes take effect atomically, and superseded chunks for
+the selected document are retired without affecting other sources. Omission does
+not withdraw a published source. Withdraw retired sources explicitly.
+
+For Q&A, set `GROQ_API_KEY=YOUR_KEY` and `CITIZEN_RAG_ENABLED=true` in
+`~/.local/share/balagh/production-runtime.env`. Restart the Mac Worker with
+`balagh-worker stop` and `balagh-worker start`. After deploying the same
+release, set `CITIZEN_RAG_ENABLED=true` on Render. Render needs no Groq key for
+Q&A. Rehearse `/ask` with an approved question, an unrelated question,
+and an offline Worker before inviting citizens.
 
 ### Validate Telegram responsiveness
 
