@@ -8,11 +8,14 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
+from psycopg.types.json import Jsonb
 from test_database_baseline import new_id, run_migration
 from test_durable_processing import LocalAdapters, seed
 
 from balagh.citizen import issue_token
-from balagh.knowledge.service import Knowledge, enqueue, retrieve
+from balagh.knowledge.publication import REGISTRY_KEY, Citation
+from balagh.knowledge.search import retrieve, sources_active
+from balagh.knowledge.service import Knowledge, enqueue
 from balagh.main import app
 from balagh.processing.database import Database
 from balagh.processing.groq import ANSWER_MODEL, Groq
@@ -177,9 +180,20 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
         other = new_id(
             conn, "INSERT INTO municipalities(name,code) VALUES ('Other','other') RETURNING id", ()
         )
-        for index, (municipality, active) in enumerate(
-            ((tenant, True), (tenant, False), (other, True))
-        ):
+        publications = {}
+        flags: list[dict[str, object] | None] = [
+            {},
+            {},
+            {},
+            {"valid_until": "2000-01-01"},
+            {"valid_from": "2999-01-01"},
+            {"audience": "STAFF"},
+            {"approval": "PENDING"},
+            None,
+        ]
+        for index, rule in enumerate(flags):
+            municipality = other if index == 2 else tenant
+            active = index != 1
             identifier = new_id(
                 conn,
                 """INSERT INTO knowledge_documents
@@ -190,9 +204,19 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
             conn.execute(
                 """INSERT INTO knowledge_chunks
                        (municipality_id,document_id,ordinal,content,embedding)
-                       VALUES (%s,%s,0,'مواعيد البلدية',%s::vector)""",
+                       VALUES (%s,%s,0,'مَواعيد البَلديّة',%s::vector)""",
                 (municipality, identifier, vector),
             )
+            if rule is not None:
+                citation = Citation(
+                    source_id=f"doc-{index}", title=f"Source {index}", verification="OFFICIAL"
+                ).model_dump(mode="json")
+                publications[str(identifier)] = [{**citation, **rule}]
+        conn.execute(
+            """INSERT INTO app_config (municipality_id,key,value,category)
+               VALUES (%s,%s,%s,'KNOWLEDGE')""",
+            (tenant, REGISTRY_KEY, Jsonb({"documents": publications})),
+        )
 
     worker_db = Database(make_conninfo(owner, user="worker_login"))
     web_db = Database(make_conninfo(owner, user="api_login"))
@@ -217,7 +241,12 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
                     {
                         "finish_reason": "stop",
                         "message": {
-                            "content": json.dumps({"answer": "تفتح البلدية صباحاً.", "sources": [1]})
+                            "content": json.dumps(
+                                {
+                                    "answer": "راجع مواعيد البلدية المنشورة.",
+                                    "evidence": [{"source": 1, "quote": "مَواعيد البَلديّة"}],
+                                }
+                            )
                         },
                     }
                 ]
@@ -227,6 +256,8 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
     async def process() -> None:
         rows = await retrieve(worker_db, tenant, "fixture", vector, "مواعيد البلدية")
         assert len(rows) == 1 and rows[0]["title"] == "Source 0"
+        assert rows[0]["lexical_score"] > 0
+        assert await sources_active(worker_db, tenant, [rows[0]["document_id"]])
         assert await retrieve(worker_db, tenant, "wrong", vector, "مواعيد البلدية") == []
         async with web_db.transaction() as conn:
             assert await enqueue(conn, tenant, citizen, 123, "ما هي مواعيد البلدية؟")
@@ -237,7 +268,13 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
                                attempts=1,lease_until=now()-interval '1 second'""")
         telegram = LocalAdapters()
         async with http.AsyncClient(transport=http.MockTransport(completion)) as client:
-            knowledge = Knowledge(worker_db, telegram, Groq(client, "fixture-key"), Path("."))
+            knowledge = Knowledge(
+                worker_db,
+                telegram,
+                Groq(client, "fixture-key"),
+                Path("."),
+                prompt="Jenin fixture",
+            )
             telegram.send_failure = True
             assert await knowledge.process_one(Encoder(), "fixture")
             assert not await knowledge.process_one(Encoder(), "fixture")

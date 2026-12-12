@@ -1,0 +1,100 @@
+"""Tenant-scoped cosine and Arabic full-text retrieval over the pilot corpus."""
+
+import re
+from uuid import UUID
+
+from psycopg.rows import DictRow
+
+from balagh.knowledge.publication import PUBLICATION_FILTER, REGISTRY_KEY
+from balagh.processing.database import Database
+
+LETTERS = "أإآٱى"
+NORMALIZED = "ااااي"
+MARKS = r"[ً-ْٰـ]"
+STOP_WORDS = ["ما", "هل", "من", "في", "عن", "علي", "الي", "كيف", "متي", "هو", "هي", "هذا", "هذه"]
+
+PUBLICATION_JOIN = """
+    JOIN app_config AS cfg ON cfg.municipality_id=d.municipality_id AND cfg.key=%(registry)s
+    CROSS JOIN LATERAL (
+        SELECT cfg.value->'documents'->(d.id::text)->c.ordinal AS entry
+    ) AS m
+"""
+
+
+async def retrieve(
+    database: Database, tenant: UUID, version: str, embedding: str, question: str
+) -> list[DictRow]:
+    normalized = re.sub(MARKS, "", question.translate(str.maketrans(LETTERS, NORMALIZED)))
+    async with database.transaction() as conn:
+        await conn.execute("SET LOCAL search_path TO pg_catalog,public,extensions")
+        return await (
+            await conn.execute(
+                f"""WITH query AS (
+                    SELECT to_tsquery('simple', string_agg(quote_literal(term), ' | ')) AS terms
+                    FROM unnest(tsvector_to_array(to_tsvector('simple', %(question)s))) AS term
+                    WHERE length(term)>1 AND term <> ALL(%(stop)s)
+                ), candidates AS MATERIALIZED (
+                    SELECT c.document_id,c.ordinal,c.content,
+                           m.entry->>'source_id' AS source_id,m.entry->>'title' AS title,
+                           m.entry->>'url' AS source_url,m.entry->>'verification' AS verification,
+                           c.embedding <=> %(embedding)s::vector AS distance,
+                           GREATEST(ts_rank(c.lexical,query.terms),
+                             ts_rank(to_tsvector('simple',translate(
+                               regexp_replace(c.content,%(marks)s,'','g'),
+                               %(letters)s,%(normalized)s)),query.terms)) AS lexical_score
+                    FROM knowledge_chunks c JOIN knowledge_documents d
+                      ON (d.municipality_id,d.id)=(c.municipality_id,c.document_id)
+                    {PUBLICATION_JOIN}
+                    CROSS JOIN query
+                    WHERE d.municipality_id=%(tenant)s AND d.active AND d.visibility='PUBLIC'
+                      AND d.approved_at<=now() AND d.embedding_version=%(version)s
+                      AND ({PUBLICATION_FILTER})
+                ), vector_hits AS (
+                    SELECT document_id,ordinal,
+                           row_number() OVER (ORDER BY distance,document_id,ordinal) AS rank
+                    FROM candidates ORDER BY distance,document_id,ordinal LIMIT 20
+                ), lexical_hits AS (
+                    SELECT document_id,ordinal,
+                           row_number() OVER (
+                             ORDER BY lexical_score DESC,document_id,ordinal
+                           ) AS rank
+                    FROM candidates WHERE lexical_score>0
+                    ORDER BY lexical_score DESC,document_id,ordinal LIMIT 20
+                )
+                SELECT candidates.* FROM candidates
+                LEFT JOIN vector_hits USING (document_id,ordinal)
+                LEFT JOIN lexical_hits USING (document_id,ordinal)
+                WHERE vector_hits.rank IS NOT NULL OR lexical_hits.rank IS NOT NULL
+                ORDER BY COALESCE(1.0/(60+vector_hits.rank),0)
+                       + COALESCE(1.0/(60+lexical_hits.rank),0) DESC,
+                         distance,document_id,ordinal LIMIT 8""",
+                {
+                    "question": normalized,
+                    "embedding": embedding,
+                    "tenant": tenant,
+                    "version": version,
+                    "stop": STOP_WORDS,
+                    "registry": REGISTRY_KEY,
+                    "marks": MARKS,
+                    "letters": LETTERS,
+                    "normalized": NORMALIZED,
+                },
+            )
+        ).fetchall()
+
+
+async def sources_active(database: Database, tenant: UUID, ids: list[UUID]) -> bool:
+    async with database.transaction() as conn:
+        rows = await (
+            await conn.execute(
+                f"""SELECT d.id
+                    FROM knowledge_documents d JOIN knowledge_chunks c
+                      ON (d.municipality_id,d.id)=(c.municipality_id,c.document_id)
+                    {PUBLICATION_JOIN}
+                    WHERE d.municipality_id=%(tenant)s AND d.active AND d.visibility='PUBLIC'
+                      AND d.approved_at<=now() AND d.id=ANY(%(ids)s)
+                    GROUP BY d.id HAVING bool_and(({PUBLICATION_FILTER}) IS TRUE)""",
+                {"tenant": tenant, "ids": ids, "registry": REGISTRY_KEY},
+            )
+        ).fetchall()
+    return len(rows) == len(set(ids))

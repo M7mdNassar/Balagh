@@ -238,3 +238,6 @@ supabase/.branches/
 
 # Privately supplied specification (public distribution is pending)
 /docs/reference/Balagh_SRS_v3.5.pdf
+
+# Owner-managed municipal source documents and prompt configuration
+/knowledge_base/
