@@ -43,6 +43,7 @@ class Actor(BaseModel):
 class Identity(BaseModel):
     staff: Actor
     csrf_token: str
+    administration_enabled: bool = False
 
 
 def session_hash(token: str) -> str:
@@ -199,14 +200,24 @@ async def login(
         samesite="strict",
         path="/",
     )
-    return Identity(staff=actor, csrf_token=service.csrf(token))
+    return Identity(
+        staff=actor,
+        csrf_token=service.csrf(token),
+        administration_enabled=actor.role == "ADMIN"
+        and request.app.state.settings.citizen_lifecycle_enabled,
+    )
 
 
 @router.get("/me")
 async def me(request: Request, service: Staff) -> Identity:
     async with service.database.transaction() as connection:
         actor = await service.actor(request, connection)
-    return Identity(staff=actor, csrf_token=service.csrf(request.cookies[COOKIE]))
+    return Identity(
+        staff=actor,
+        csrf_token=service.csrf(request.cookies[COOKIE]),
+        administration_enabled=actor.role == "ADMIN"
+        and request.app.state.settings.citizen_lifecycle_enabled,
+    )
 
 
 @router.post("/logout", status_code=204)

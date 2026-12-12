@@ -19,6 +19,11 @@ def disable_workstation_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STAFF_REVIEW_ENABLED", "false")
     monkeypatch.setenv("REPORT_ANALYSIS_ENABLED", "false")
     monkeypatch.setenv("REPORT_WORKFLOW_ENABLED", "false")
+    monkeypatch.setenv("CITIZEN_LIFECYCLE_ENABLED", "false")
+    monkeypatch.setenv("CITIZEN_RAG_ENABLED", "false")
+    monkeypatch.setenv("GROQ_ASR_ENABLED", "false")
+    monkeypatch.setenv("GROQ_VISION_ENABLED", "false")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
 
 
 @pytest.fixture

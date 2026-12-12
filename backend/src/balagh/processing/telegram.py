@@ -34,6 +34,7 @@ class Location(BaseModel):
 
 class Message(BaseModel):
     sender: User | None = Field(default=None, alias="from")
+    message_id: int | None = Field(default=None, gt=0, strict=True)
     chat: Chat
     text: DatabaseText | None = Field(default=None, max_length=4096)
     voice: Voice | None = None
@@ -60,6 +61,7 @@ class Input:
     sender: User
     text: str | None = None
     callback: str | None = None
+    callback_message: int | None = None
     voice: Voice | None = None
     photo: TelegramFile | None = None
     location: Location | None = None
@@ -78,7 +80,9 @@ def private_input(update: Update) -> Input | None:
     ):
         return None
     if callback:
-        return Input(update.update_id, sender, callback=callback.data)
+        return Input(
+            update.update_id, sender, callback=callback.data, callback_message=message.message_id
+        )
     return Input(
         update.update_id,
         sender,
@@ -91,15 +95,28 @@ def private_input(update: Update) -> Input | None:
 
 class Button(BaseModel):
     text: str
-    callback_data: str = Field(max_length=64)
+    callback_data: str | None = Field(default=None, max_length=64)
+    url: str | None = None
 
 
 class Keyboard(BaseModel):
     inline_keyboard: list[list[Button]]
 
 
+class LocationButton(BaseModel):
+    text: str
+    request_location: Literal[True] = True
+
+
+class LocationKeyboard(BaseModel):
+    keyboard: list[list[LocationButton]]
+    resize_keyboard: Literal[True] = True
+    one_time_keyboard: Literal[True] = True
+
+
 class Prompt(BaseModel):
-    method: Literal["sendMessage"] = "sendMessage"
+    method: Literal["sendMessage", "editMessageText"] = "sendMessage"
     chat_id: int
+    message_id: int | None = None
     text: str = Field(max_length=4096)
-    reply_markup: Keyboard | None = None
+    reply_markup: Keyboard | LocationKeyboard | None = None

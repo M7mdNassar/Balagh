@@ -173,6 +173,41 @@ def category_button_suffix(prompt: dict[str, Any]) -> str:
     raise AssertionError("Category button missing")
 
 
+def test_navigation_edits_committed_step_and_rejects_stale_button(
+    services: tuple[Runtime, LocalAdapters],
+) -> None:
+    with TestClient(app) as client:
+        menu = post(client, 1, text="/start")
+        categories = post(client, 2, button=action(menu, "new"))
+        chosen = action(categories, "c" + category_button_suffix(categories))
+
+        def tap(update_id: int) -> dict[str, Any]:
+            response = client.post(
+                WEBHOOK,
+                headers=HEADERS,
+                json={
+                    "update_id": update_id,
+                    "callback_query": {
+                        "id": str(update_id),
+                        "from": {"id": 42},
+                        "data": chosen,
+                        "message": {"message_id": 5, "chat": {"id": 42, "type": "private"}},
+                    },
+                },
+            )
+            assert response.status_code == 200
+            result: dict[str, Any] = response.json()
+            return result
+
+        updated = tap(3)
+        assert updated["method"] == "editMessageText" and updated["message_id"] == 5
+        assert "٢/٥" in updated["text"]
+        stale = tap(4)
+        assert stale["method"] == "sendMessage"
+        assert "لا يخص المسودة الحالية" in stale["text"]
+        assert "٢/٥" in stale["text"]
+
+
 def test_durable_revision_round_trip(postgres: dict[str, str]) -> None:
     with psycopg.connect(make_conninfo(**postgres), autocommit=True) as connection:
         connection.execute("CREATE ROLE anon")

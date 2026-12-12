@@ -81,6 +81,12 @@ def main() -> None:
         USE_FIXTURE_ADAPTERS="false",
         WORKER_LOG_FILE=str(private / "worker.jsonl"),
     )
+    for name in (
+        "GROQ_API_KEY", "GROQ_VISION_ENABLED", "REPORT_ANALYSIS_ENABLED",
+        "CITIZEN_RAG_ENABLED", "BALAGH_EMBEDDING_MODEL_DIR",
+    ):
+        if runtime.get(name):
+            environment[name] = runtime[name]
     os.chdir(root / "backend")
     os.execve(sys.executable, [sys.executable, "-B", "-m", "balagh.worker"], environment)
 

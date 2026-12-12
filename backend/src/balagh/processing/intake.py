@@ -13,6 +13,8 @@ from psycopg import Error as DatabaseError
 from psycopg.rows import DictRow
 from pydantic import ValidationError
 
+from balagh.citizen import issue_token
+from balagh.knowledge.service import enqueue as enqueue_question
 from balagh.processing.adapters import (
     ASR,
     AdapterError,
@@ -25,7 +27,14 @@ from balagh.processing.adapters import (
 from balagh.processing.adapters import image_media as validate_image
 from balagh.processing.database import Database
 from balagh.processing.jobs import IMAGE_LIMIT, Jobs, enqueue_notification
-from balagh.processing.telegram import Button, Input, Keyboard, Prompt
+from balagh.processing.telegram import (
+    Button,
+    Input,
+    Keyboard,
+    LocationButton,
+    LocationKeyboard,
+    Prompt,
+)
 from balagh.report_lifecycle import change_status, information_fields
 
 logger = logging.getLogger(__name__)
@@ -83,6 +92,9 @@ class Intake:
     municipality_id: UUID
     media_slots: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
     report_workflow_enabled: bool = False
+    tracking_origin: str | None = None
+    tracking_ttl: int = 180
+    citizen_rag_enabled: bool = False
 
     async def _claim(
         self, connection: AsyncConnection[DictRow], update_id: int, token: UUID
@@ -283,6 +295,10 @@ class Intake:
             case "IDLE":
                 text = "أهلاً بك في بلاغ. اختر بدء بلاغ جديد."
                 buttons.append(Button(text="بلاغ جديد", callback_data="new"))
+                if self.tracking_origin:
+                    buttons.append(Button(text="تابع بلاغاتك", callback_data="track"))
+                if self.citizen_rag_enabled:
+                    buttons.append(Button(text="اسأل البلدية", callback_data="ask"))
             case "AWAITING_CATEGORY":
                 text = "اختر تصنيف البلاغ."
                 rows = await (
@@ -319,6 +335,7 @@ class Intake:
                 else:
                     button("متابعة بدون صور", "skip")
             case "AWAITING_LOCATION":
+                button("أنا في مكان المشكلة", "mygps")
                 text = (
                     "اكتب اسم الحي أو معلم قريب، مثل قرب المدرسة، أو أرسل موقعاً على الخريطة."
                     if draft["location_clarified"]
@@ -345,6 +362,19 @@ class Intake:
                 button("تعديل الموقع", "editloc")
             case _:
                 text = "استخدم /start لاستئناف البلاغ."
+        titles = {
+            "AWAITING_CATEGORY": "١/٥ · التصنيف",
+            "AWAITING_DESCRIPTION": "٢/٥ · الوصف",
+            "AWAITING_VOICE_CONFIRM": "٢/٥ · مراجعة التفريغ",
+            "AWAITING_CLARIFICATION": "٢/٥ · تفاصيل البلاغ",
+            "AWAITING_MEDIA": "٣/٥ · الصور",
+            "AWAITING_LOCATION": "٤/٥ · الموقع",
+            "AWAITING_CONFIRM": "٥/٥ · التأكيد",
+        }
+        if state in titles:
+            text = f"{titles[state]}\n{text}"
+        if state in {"AWAITING_MEDIA", "AWAITING_LOCATION"}:
+            button("رجوع", "back")
         if state != "IDLE":
             button("إلغاء البلاغ", "cancel")
         return Prompt(
@@ -599,6 +629,45 @@ class Intake:
         action = self._action(event, draft)
         raw = event.text or ""
         text = raw.strip()
+        if self.tracking_origin and (text == "/track" or event.callback == "track"):
+            token = await issue_token(
+                connection, self.municipality_id, draft["citizen_id"], self.tracking_ttl
+            )
+            return Prompt(
+                chat_id=recipient,
+                text="افتح سجل بلاغاتك. يعمل الرابط مرة واحدة وتنتهي صلاحيته خلال دقائق.",
+                reply_markup=Keyboard(
+                    inline_keyboard=[
+                        [
+                            Button(
+                                text="عرض بلاغاتي",
+                                url=f"{self.tracking_origin.rstrip('/')}/track#t={token}",
+                            )
+                        ]
+                    ]
+                ),
+            ), None
+        if self.citizen_rag_enabled and (
+            text == "/ask" or text.startswith("/ask ") or event.callback == "ask"
+        ):
+            question = text[5:].strip() if text.startswith("/ask ") else ""
+            if not 3 <= len(question) <= 400:
+                return Prompt(
+                    chat_id=recipient,
+                    text=(
+                        "أرسل /ask متبوعاً بسؤال للبلدية (٣–٤٠٠ حرفاً). "
+                        "تجنّب كتابة بياناتك الشخصية. يمكنك متابعة بلاغك في أي وقت."
+                    ),
+                ), None
+            added = await enqueue_question(
+                connection, self.municipality_id, draft["citizen_id"], event.update_id, question
+            )
+            notice = (
+                "استلمنا استفسارك. سنرسل الإجابة هنا عند توفر الخدمة."
+                if added
+                else "لديك استفسار قيد المعالجة. ستصلك الإجابة هنا."
+            )
+            return Prompt(chat_id=recipient, text=notice), None
         if self.report_workflow_enabled:
             information = await self._information_response(connection, event, draft, text)
             if information:
@@ -630,6 +699,17 @@ class Intake:
             ), None
         elif state != "IDLE" and action == "discard":
             await self._end(connection, draft)
+        elif state == "AWAITING_LOCATION" and action == "mygps":
+            return Prompt(
+                chat_id=recipient,
+                text=(
+                    "شارك موقعك الحالي إذا كنت في مكان المشكلة. "
+                    "يمكنك أيضاً كتابة اسم الحي والمعلم القريب."
+                ),
+                reply_markup=LocationKeyboard(
+                    keyboard=[[LocationButton(text="مشاركة موقعي الحالي")]]
+                ),
+            ), None
         elif event.photo and (state != "AWAITING_MEDIA" or draft["media_count"] >= 3):
             return await self._prompt(
                 connection, recipient, draft, "لم تُضف الصورة. الحد ثلاث صور."
@@ -639,6 +719,15 @@ class Intake:
             if report_id:
                 reference = report_reference(report_id)
                 text = f"تم حفظ البلاغ. الرقم المرجعي: {reference}"
+                text += (
+                    "\nالبلاغ بانتظار البلدية. احتفظ بالرقم للمتابعة."
+                    if draft["latitude"] is not None or draft["area"]
+                    else "\nاحتفظ بالرقم. قد تطلب البلدية معلومات إضافية عن الموقع."
+                )
+                if draft["media_count"]:
+                    text += "\nقد يتأخر التحليل الآلي للصور دون أن يؤثر ذلك على حفظ البلاغ."
+                if self.tracking_origin:
+                    text += "\nاستخدم /track لمتابعة البلاغ."
                 if self.report_workflow_enabled and draft["latitude"] is None and not draft["area"]:
                     text += f"\nلتحديد الموقع، أرسل:\n/info {reference}"
                 return Prompt(
@@ -650,7 +739,12 @@ class Intake:
             notice = await self._apply_input(connection, event, draft, action, raw)
             current = await self._read_conversation(connection, draft["citizen_id"])
             assert current is not None
-            return await self._prompt(connection, recipient, current, notice), None
+            prompt = await self._prompt(connection, recipient, current, notice)
+            if action and event.callback_message and state != current["state"]:
+                # The new nonce invalidates controls in every earlier copy of this step.
+                prompt.method = "editMessageText"
+                prompt.message_id = event.callback_message
+            return prompt, None
         current = await self._read_conversation(connection, draft["citizen_id"])
         assert current is not None
         return await self._prompt(connection, recipient, current), None
@@ -776,20 +870,27 @@ class Intake:
             next_state = "AWAITING_LOCATION"
         elif state == "AWAITING_MEDIA" and event.photo:
             return "لم تُضف الصورة. الحد ٥ ميغابايت لكل صورة."
+        elif state == "AWAITING_MEDIA" and action == "back":
+            next_state = "AWAITING_DESCRIPTION"
+        elif state == "AWAITING_LOCATION" and action == "back":
+            next_state = "AWAITING_MEDIA"
         elif state == "AWAITING_LOCATION":
             next_state = await self._location(connection, event, draft, raw)
         elif state == "AWAITING_CONFIRM" and action in {"editloc", "edittext"}:
             await connection.execute(
                 """
-                UPDATE report_drafts SET client_nonce = gen_random_uuid(),
-                    location_clarified = CASE WHEN %s = 'editloc' THEN false
+                UPDATE report_drafts SET location_clarified = CASE WHEN %s = 'editloc' THEN false
                                              ELSE location_clarified END
                 WHERE id = %s
                 """,
                 (action, draft["id"]),
             )
             next_state = "AWAITING_LOCATION" if action == "editloc" else "AWAITING_DESCRIPTION"
-        if next_state:
+        if next_state and next_state != state:
+            await connection.execute(
+                "UPDATE report_drafts SET client_nonce=gen_random_uuid() WHERE id=%s",
+                (draft["id"],),
+            )
             await self._set_state(connection, draft["citizen_id"], next_state, draft["id"])
         return ""
 

@@ -6,10 +6,13 @@ from time import monotonic
 import httpx2 as http
 from psycopg import Error as DatabaseError
 
+from balagh.analysis.groq import GroqReview
 from balagh.analysis.service import Analysis
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
+from balagh.knowledge.service import Knowledge
 from balagh.processing.database import Database
+from balagh.processing.groq import Groq
 from balagh.processing.jobs import Consumer, Jobs, Queue
 from balagh.processing.maintenance import close_unanswered_reports, expire_drafts, purge_old_drafts
 from balagh.processing.runtime import build_consumer
@@ -18,7 +21,11 @@ logger = logging.getLogger("balagh.worker")
 
 
 async def run(
-    consumer: Consumer, stopped: asyncio.Event, *, workflow_enabled: bool = False
+    consumer: Consumer,
+    stopped: asyncio.Event,
+    *,
+    workflow_enabled: bool = False,
+    separate_images: bool = False,
 ) -> None:
     jobs = consumer.jobs
     next_cleanup = 0.0
@@ -33,7 +40,8 @@ async def run(
                 await jobs.reconcile_images()
                 next_reconcile = monotonic() + 10
             await expire_drafts(jobs.database)
-            for queue in (Queue.NOTIFICATION, Queue.IMAGE):
+            queues = (Queue.NOTIFICATION,) if separate_images else (Queue.NOTIFICATION, Queue.IMAGE)
+            for queue in queues:
                 if stopped.is_set():
                     break
                 processed = await consumer.process_one(queue) or processed
@@ -66,6 +74,19 @@ async def run(
                 pass
 
 
+async def run_images(consumer: Consumer, stopped: asyncio.Event) -> None:
+    while not stopped.is_set():
+        try:
+            if await consumer.process_one(Queue.IMAGE):
+                continue
+        except DatabaseError as error:
+            logger.warning("image_database_unavailable error=%s", type(error).__name__)
+        try:
+            await asyncio.wait_for(stopped.wait(), timeout=2)
+        except TimeoutError:
+            pass
+
+
 async def run_analysis(analysis: Analysis, stopped: asyncio.Event) -> None:
     next_reconcile = 0.0
     while not stopped.is_set():
@@ -86,6 +107,14 @@ async def run_analysis(analysis: Analysis, stopped: asyncio.Event) -> None:
                 pass
 
 
+async def run_knowledge(knowledge: Knowledge, stopped: asyncio.Event) -> None:
+    try:
+        await knowledge.run(stopped)
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
+        # Missing or corrupt model assets must not stop delivery of report references.
+        logger.error("knowledge_paused_model_unavailable error=%s", type(error).__name__)
+
+
 async def main() -> None:
     settings = Settings()
     configure_logging(settings.worker_log_file)
@@ -102,16 +131,42 @@ async def main() -> None:
             analysis = None
             if settings.report_analysis_enabled:
                 dsn = settings.processing_database_url
-                if not dsn or not settings.use_fixture_adapters:
-                    raise ValueError("Analysis currently requires explicit fixture mode and a DSN.")
-                analysis = Analysis(Jobs(Database(dsn.get_secret_value())))
+                if dsn and settings.use_fixture_adapters:
+                    analysis = Analysis(Jobs(Database(dsn.get_secret_value())))
+                elif dsn and settings.groq_api_key:
+                    analysis = Analysis(
+                        Jobs(Database(dsn.get_secret_value())),
+                        GroqReview(Groq(client, settings.groq_api_key.get_secret_value())),
+                    )
+                else:
+                    logger.warning("analysis_disabled_missing_configuration")
+            knowledge = None
+            if settings.citizen_rag_enabled and settings.durable_processing_enabled:
+                key, model_dir = settings.groq_api_key, settings.balagh_embedding_model_dir
+                if key and model_dir and not settings.use_fixture_adapters:
+                    consumer = build_consumer(settings, client)
+                    knowledge = Knowledge(
+                        consumer.jobs.database,
+                        consumer.telegram,
+                        Groq(client, key.get_secret_value()),
+                        model_dir,
+                    )
+                else:
+                    logger.warning("knowledge_disabled_missing_configuration")
             async with asyncio.TaskGroup() as tasks:
+                if knowledge:
+                    tasks.create_task(run_knowledge(knowledge, stopped))
                 if settings.durable_processing_enabled:
+                    consumer = build_consumer(settings, client)
+                    separate_images = settings.groq_vision_enabled and bool(settings.groq_api_key)
+                    if separate_images:
+                        tasks.create_task(run_images(consumer, stopped))
                     tasks.create_task(
                         run(
-                            build_consumer(settings, client),
+                            consumer,
                             stopped,
                             workflow_enabled=settings.report_workflow_enabled,
+                            separate_images=separate_images,
                         )
                     )
                 if analysis:
