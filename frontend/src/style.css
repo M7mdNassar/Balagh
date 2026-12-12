@@ -1,1 +1,62 @@
 @import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --ink: #142f33;
+  --muted: #456065;
+  --teal: #075954;
+  --teal-hover: #06443e;
+  --mint: #e4f3ee;
+  --paper: #fff;
+  --canvas: #f2f7f6;
+  --line: #d3e2df;
+}
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: system-ui, "Geeza Pro", sans-serif; }
+:is(a, button, input, select, textarea):focus-visible { outline: 3px solid #08736c; outline-offset: 3px; }
+a { color: var(--teal); text-underline-offset: .2em; }
+.brand { color: var(--teal); font-weight: 850; font-size: 1.65rem; text-decoration: none; white-space: nowrap; }
+.brand small { font-size: .84rem; color: var(--muted); margin-inline-start: .6rem; }
+.public-shell { min-height: 100vh; }
+.public-nav {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-inline: auto; max-width: 76rem; min-height: 4.5rem; padding-inline: clamp(1rem,5vw,3rem);
+  border-bottom: 1px solid var(--line);
+}
+.public-nav > a:not(.brand) { text-decoration: underline; font-weight: 650; }
+.landing {
+  display: grid; grid-template-columns: 1.2fr 1fr; align-items: center; gap: clamp(2rem,6vw,6rem);
+  max-width: 76rem; margin-inline: auto; padding: clamp(2.5rem,9vw,8rem) clamp(1rem,5vw,3rem);
+}
+.eyebrow { color: var(--teal); display: block; margin-block-end: 1.2rem; font-weight: 700; }
+.landing h1 { font-size: clamp(2.8rem,8vw,6.4rem); font-weight: 850; line-height: 1.07; }
+.landing-copy > p { color: var(--muted); font-size: clamp(1.05rem,2vw,1.25rem); max-width: 30ch; line-height: 1.8; margin-block: 1.35rem; }
+.landing-actions { display: flex; flex-wrap: wrap; gap: .7rem; align-items: center; }
+.cta, .secondary-cta {
+  display: inline-flex; align-items: center; justify-content: center; gap: .65rem; min-height: 2.9rem;
+  border-radius: .65rem; padding: .6rem 1rem; font-weight: 700; text-decoration: none;
+}
+.cta { background: var(--teal); color: white; }
+.cta:hover { background: var(--teal-hover); }
+.secondary-cta { border: 1px solid var(--line); }
+.secondary-cta:hover { background: var(--mint); }
+.landing-process { background: var(--paper); padding: clamp(1.2rem,4vw,2.25rem); border-radius: 1.4rem; border: 1px solid var(--line); }
+.landing-process h2 { margin-block-end: 1.1rem; font-weight: 780; font-size: 1.3rem; }
+.landing-process ol { list-style: decimal inside; padding: 0; }
+.landing-process li { padding: .85rem 0; border-block-start: 1px solid var(--line); }
+.landing-process li::marker { color: var(--teal); font-weight: 800; }
+.landing-process li span { display: block; color: var(--muted); padding-inline-start: 1.25rem; }
+.tracking-main { max-width: 51rem; margin-inline: auto; padding: clamp(1rem,4vw,2.25rem); display: grid; gap: 1rem; }
+.tracking-card bdi, .tracking-card code { overflow-wrap: anywhere; }
+.tracking-card h2 { margin-block-start: 1rem; }
+.tracking-list, .tracking-timeline { list-style: none; padding: 0; }
+.tracking-list a, .tracking-timeline li { display: flex; justify-content: space-between; gap: 1rem; padding: .85rem 0; border-bottom: 1px solid var(--line); }
+.tracking-list span, .tracking-list small { display: block; }
+.tracking-list small, .tracking-timeline time { color: var(--muted); }
+.tracking-notice { background: var(--mint); padding: .8rem 1rem; border-radius: .7rem; margin-block: .7rem; }
+@media (max-width: 48rem) { .landing { grid-template-columns: 1fr; } }
+@media (max-width: 32rem) { .tracking-list a { flex-direction: column; gap: .3rem; } }
+@media (prefers-reduced-motion: no-preference) {
+  .staff-card, .landing-copy, .landing-process { animation: arrive 170ms ease-out both; }
+  :is(button, .cta, .secondary-cta, .staff-nav a) { transition: background-color 130ms ease; }
+  @keyframes arrive { from { opacity: .75; transform: translateY(3px); } }
+}

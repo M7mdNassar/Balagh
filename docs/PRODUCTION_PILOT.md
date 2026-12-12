@@ -125,8 +125,8 @@ information deadline stay open until staff send a request. New information
 requests expire after seven days unless the approved municipal
 `information_wait_days` override applies. The worker handles expiration.
 Category flags that require before/after evidence block resolution in this slice.
-Evidence upload, citizen-initiated reopening, and duplicate linking have their
-own later workflow requirements.
+Revision 0007 adds scoped evidence upload and staff decisions on citizen reopening
+requests. Duplicate linking remains a separate workflow.
 
 ## 3. Start the Render web service and Mac worker
 
@@ -256,3 +256,125 @@ Keep public intake behind the owner-approved pilot admission and data-handling
 policy. Database changes, infrastructure actions, and live verification results
 belong in the private release record. Public GitHub records should omit credentials,
 test user IDs, signed URLs, report content, and copies of the private SRS.
+
+## Citizen lifecycle and Groq rollout
+
+[Issue #21](https://github.com/M7mdNassar/Balagh/issues/21) adds revisions 0007
+and 0008. Keep both web and Mac Worker on the reviewed release before enabling
+new flags. The public Telegram webhook remains `/telegram/webhook`.
+The application serves the same React image and FastAPI service as before.
+Render's Docker settings and health check remain as described in section 3.
+
+1. Publish and review the release. Record the deployer and approved recovery
+   point. With an authorized Production migration DSN, identified target and
+   verified current head 0006, run the Alembic command below once. Confirm a
+   single head 0008, both migration audit records, RLS and restricted API/worker
+   access. 0008 uses the existing vector extension or installs it in
+   `extensions`. Check extension availability during the metadata preflight.
+   An unavailable extension or an unexpected head blocks the migration.
+2. Deploy the reviewed commit in **Render → balagh-web → Manual Deploy**. Keep
+   new flags false for the first health, readiness, staff and Telegram checks.
+   Keep the existing restricted API DSN, CA, webhook and private Storage settings.
+3. Stop the Mac Worker, update its existing checkout to the same reviewed
+   commit and sync the environment. Run the offline launcher `--check` from
+   section 3, then start with `balagh-worker start`. Confirm
+   `balagh-worker status` and check the private log for `worker_poll_succeeded`.
+   Use `balagh-worker stop` when finished. The same on-demand LaunchAgent and
+   private runtime file are used.
+4. After both components are compatible, enable the reviewed workflow as
+   needed using `REPORT_WORKFLOW_ENABLED=true` on Render and the existing
+   `--enable-workflow` LaunchAgent argument. Enable
+   `CITIZEN_LIFECYCLE_ENABLED=true` on Render for tracking, public resolution
+   summaries, reopening, evidence and municipality administration. Confirm
+   that `/track` in Telegram opens only the requesting citizen's reports.
+   If maintaining the BotFather menu, keep `start - ابدأ استخدام بلاغ` and
+   `cancel - إلغاء مسودة البلاغ`. Add `track - متابعة بلاغاتي` after tracking
+   is enabled. Add `ask - استفسار البلدية` only after the Q&A checks.
+5. Approve hosted data processing separately. Rehearse Arabic text and an
+   offline Worker first. Use synthetic inputs to check each hosted capability
+   independently. Confirm API-side voice transcription keeps the text fallback
+   and that slow Worker-side AI jobs leave receipts available for delivery.
+
+```sh
+cd backend
+uv sync --locked --group migrations
+uv run --no-sync alembic -c ../supabase/alembic.ini -x deployer=YOUR_OPERATOR_ID upgrade 0008
+uv run --no-sync alembic -c ../supabase/alembic.ini current
+```
+
+Use the private ignored `.env` for the approved TLS-verified operator
+`DATABASE_URL` in `postgresql+psycopg://` form and the existing Telegram
+and Supabase operator inputs.
+Render and the worker continue to use their restricted runtime logins. New
+flags default to false. The existing secret file in Render holds only the
+Supabase CA. No frontend or Supabase settings receive a Groq key.
+
+| Setting | Where and when |
+| --- | --- |
+| `APP_BASE_URL=https://balagh-web.onrender.com` | Render when tracking is enabled. Use the current service origin if it changes. The Mac launcher gets this from its existing `--origin` argument. |
+| `ALLOWED_ORIGINS=https://balagh-web.onrender.com` | Render. Retain the exact approved HTTPS origin for staff and citizen writes. |
+| `CITIZEN_LIFECYCLE_ENABLED=true` | Render after 0007 and the release smoke checks. |
+| `WEBSITE_AUTH_TOKEN_TTL_SECONDS=180` | Optional Render override for the short-lived, single-use tracking link. Effective maximum is five minutes. |
+| `GROQ_ASR_ENABLED=true` and `GROQ_API_KEY` | Render only when Arabic hosted ASR is approved. Voice is sent to Groq `whisper-large-v3-turbo`. |
+| `GROQ_VISION_ENABLED=true` and `GROQ_API_KEY` | Mac private `~/.local/share/balagh/production-runtime.env`, after photo processing is approved. Groq receives resized photos with metadata removed for `qwen/qwen3.8-27b`. |
+| `REPORT_ANALYSIS_ENABLED=true` | Render **and** Mac private runtime file after report analysis is approved. Only the Mac needs `GROQ_API_KEY` for Groq `openai/gpt-oss-20b`. Suggestions remain advisory. |
+| `CITIZEN_RAG_ENABLED=true` | Render and Mac private runtime file after the steps below. Mac also needs `GROQ_API_KEY` and `BALAGH_EMBEDDING_MODEL_DIR`. Groq `openai/gpt-oss-120b` only receives the question and retrieved approved excerpts. |
+| `USE_FIXTURE_ADAPTERS=false` | Render and Mac throughout Production. |
+
+Free-tier limits and possible costs depend on the Groq account and model
+availability. Inspect the account limits and data controls before activating
+a capability. Citizen descriptions and images can contain sensitive information.
+Approve the relevant data handling before enabling hosted inference. Launching
+the Mac Worker resumes due jobs. The off interval delays photos, analysis,
+question answers and notifications. Telegram delivery can be repeated after an
+interruption between sending a reply and recording its delivery.
+
+### Install the local E5 encoder and index approved public sources
+
+Run `uv sync --locked --group embeddings --group migrations` from `backend/`
+in the Mac Worker's checkout. Download the two pinned public model files once.
+The encoder verifies their SHA-256 digests, loads once per Worker and uses the
+same normalized 384-dimensional vectors and matching model version at indexing
+and retrieval.
+
+```sh
+model_dir="$HOME/.local/share/balagh/models/multilingual-e5-small"
+mkdir -p "$model_dir"
+model_source='https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3'
+curl --fail --silent --show-error --location "$model_source/tokenizer.json" --output "$model_dir/tokenizer.json"
+curl --fail --silent --show-error --location "$model_source/onnx/model.onnx" --output "$model_dir/model.onnx"
+```
+
+Set `BALAGH_EMBEDDING_MODEL_DIR` to that absolute Mac directory in the private
+Worker environment file. Use an explicitly reviewed JSON manifest in a private
+location. Each entry needs a stable `key`, relative Markdown `path`, public
+`title` and `approved: true`. The optional `url` must be a public HTTPS link.
+Omit internal and unapproved files. The indexer never crawls directories.
+
+```sh
+cd backend
+export BALAGH_EMBEDDING_MODEL_DIR="$HOME/.local/share/balagh/models/multilingual-e5-small"
+uv run --no-sync python -m balagh.knowledge --root /absolute/approved-documents --manifest /absolute/public-manifest.json
+# To withdraw one source
+uv run --no-sync python -m balagh.knowledge --withdraw source-key
+```
+
+The indexer reads the operator `DATABASE_URL` and `INTAKE_MUNICIPALITY_ID` from
+the ignored `.env` or environment. Run it against Production only after
+approving the documents and the indexing operation. Unchanged versions are
+reused. Updates replace the active version transactionally. Withdrawn sources
+are hidden by RLS and excluded before delivery. Omission from a manifest does
+not withdraw a previously approved source. Review and explicitly withdraw
+removed documents. Rehearse `/ask` with an approved question, an unrelated
+question and a source withdrawal before enabling citizen access.
+
+### Validate Telegram responsiveness
+
+Warm requests should meet the two-second SRS target for ordinary interactions.
+The webhook starts callback acknowledgement before database work, edits eligible
+inline steps after a successful commit and falls back to fresh messages for
+typed input and report receipts. The one-time reply keyboard is reserved for
+explicit sharing of the citizen's current location. Track acknowledgement,
+database and provider timings by request ID. Measure warm and cold Render
+requests separately. Run notification recovery checks without hosted providers
+before testing ASR, VLM or Q&A.
