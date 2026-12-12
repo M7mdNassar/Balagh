@@ -50,6 +50,12 @@ class Settings(BaseSettings):
     allowed_origins: str = ""
     report_analysis_enabled: bool = False
     report_workflow_enabled: bool = False
+    citizen_lifecycle_enabled: bool = False
+    citizen_rag_enabled: bool = False
+    groq_api_key: SecretStr | None = None
+    groq_asr_enabled: bool = False
+    groq_vision_enabled: bool = False
+    balagh_embedding_model_dir: Path | None = None
 
     @property
     def storage_key(self) -> SecretStr | None:

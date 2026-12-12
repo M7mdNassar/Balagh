@@ -4,7 +4,7 @@ export type Staff = {
   role: 'EMPLOYEE' | 'HEAD' | 'ADMIN'
 }
 
-export type Identity = { staff: Staff; csrf_token: string }
+export type Identity = { staff: Staff; csrf_token: string; administration_enabled?: boolean }
 
 export type QueueReport = {
   id: string

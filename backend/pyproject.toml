@@ -21,6 +21,7 @@ dependencies = [
 [dependency-groups]
 dev = ["mypy>=1.15,<2", "pytest>=8.3,<10", "ruff>=0.11,<1"]
 migrations = ["alembic>=1.15,<2"]
+embeddings = ["onnxruntime==1.23.2", "tokenizers>=0.22,<0.24", "numpy>=2,<3"]
 
 [tool.uv]
 # FastAPI 0.165 passes positional scope arguments to the pre-1.46 logger API.

@@ -51,3 +51,22 @@ implementation and PostgreSQL CI are integrated through
 
 See the [backend guide](../backend/README.md) for test commands, the retry
 operator command, and staging checks. The [decision record](DECISIONS.md) covers authorization, durability and provider gates. D7–D8 starts only after its own approval.
+
+### Citizen lifecycle, Groq adapters and public knowledge (issue 21)
+
+The feature branch adds Telegram-issued citizen tracking, feedback and reopen
+requests, private before/after evidence and municipality-scoped staff
+administration. It also adds routed Arabic staff/citizen views and short-lived
+query caching. Citizen report commits and receipts remain independent of Groq.
+AI adapters default off. Public-only knowledge uses a separate durable question
+queue, a pinned local E5 encoder and versioned pgvector chunks. See the
+[production pilot runbook](PRODUCTION_PILOT.md#citizen-lifecycle-and-groq-rollout)
+for activation order, manifest rules, and live verification still to perform.
+
+Local verification used PostgreSQL 17.12 with pgvector 0.8.2 and restricted
+runtime logins. The 30-test regression run and subsequent targeted checks
+passed. The pinned encoder indexed synthetic Arabic Markdown into a
+384-dimensional vector, skipped unchanged content and withdrew the source.
+Frontend lint, TypeScript, the production bundle and the localhost desktop
+and mobile Chrome smoke checks passed. Issue 21 remains in progress for
+publication and the approved Production rollout.

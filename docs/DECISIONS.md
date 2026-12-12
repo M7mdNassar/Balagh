@@ -48,9 +48,23 @@ The owner approved a fresh baseline after a read-only PostgreSQL 17.12 inventory
 - Serve the built React app and FastAPI from the same Render Free web service. Run the separate worker on the operator's Mac through a manually started LaunchAgent. Staff cookies and CSRF keep the existing same-origin rules. Intake commits while the Mac is offline. References and other queued jobs may be delayed.
 - Keep the migration owner in the operator environment. Alembic creates passwordless API and worker groups with separate grants and RLS policies. Operators provision logins with one group each. Use separate server-only Storage keys for Render and the Mac.
 
+## Citizen tracking and knowledge retrieval decisions
+
+- Keep the citizen session separate from staff authentication. Mint a hashed,
+  short-lived, single-use exchange from the verified Telegram chat. Carry the
+  secret in a URL fragment and exchange it for an HTTPS-only cookie.
+- Keep the official report workflow, notifications and analysis queues.
+  Citizen Q&A has its own recoverable queue and approved public source versions.
+  Use exact cosine retrieval over the small pilot corpus plus lexical ranking.
+  Review retrieval quality before adopting a larger corpus or approximate index.
+- Run Groq transcription on the API while it prepares a voice draft for citizen
+  confirmation. Run image and report analysis and Q&A on the Mac. Load a single
+  pinned E5 encoder on the Mac and keep provider-dependent processing isolated
+  from receipt delivery. Staff own all official state changes.
+
 ## Pending decisions
 
 | Question | Impact and decision point |
 | --- | --- |
-| Which hosted ASR, vision and LLM providers can process pilot data? | Approve providers, data handling and usage caps before implementing production adapters and running the live staging gate. |
+| Which hosted capabilities can process pilot data? | Approve Groq data handling and usage caps before enabling the corresponding adapter in Production. |
 | Can the PDF be published? | Keep the exact privately supplied local copy ignored until the owner authorizes distribution. |

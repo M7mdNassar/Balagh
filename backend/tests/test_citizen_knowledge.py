@@ -1,0 +1,260 @@
+import asyncio
+import json
+from pathlib import Path
+from uuid import UUID
+
+import httpx2 as http
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from psycopg.conninfo import make_conninfo
+from test_database_baseline import new_id, run_migration
+from test_durable_processing import LocalAdapters, seed
+
+from balagh.citizen import issue_token
+from balagh.knowledge.service import Knowledge, enqueue, retrieve
+from balagh.main import app
+from balagh.processing.database import Database
+from balagh.processing.groq import ANSWER_MODEL, Groq
+from balagh.staff.auth import PASSWORDS
+
+ORIGIN = {"Origin": "https://testserver"}
+
+
+def test_citizen_tracking_with_restricted_api(
+    postgres: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_migration(postgres, "upgrade", "0007")
+    tenant = seed(postgres)
+    owner = make_conninfo(**postgres)
+    api = make_conninfo(owner, user="api_login")
+    with psycopg.connect(owner) as conn:
+        conn.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")
+        citizen = new_id(
+            conn,
+            """INSERT INTO citizen_accounts (municipality_id,telegram_user_id)
+                         VALUES (%s,41) RETURNING id""",
+            (tenant,),
+        )
+        other = new_id(
+            conn,
+            """INSERT INTO citizen_accounts (municipality_id,telegram_user_id)
+                         VALUES (%s,42) RETURNING id""",
+            (tenant,),
+        )
+        conn.execute(
+            """INSERT INTO staff_accounts
+            (municipality_id,username,password_hash,full_name,role)
+            VALUES (%s,'admin',%s,'Fixture','ADMIN')""",
+            (tenant, PASSWORDS.hash("fixture password")),
+        )
+
+        def report(person: UUID, reference: str) -> UUID:
+            return new_id(
+                conn,
+                """INSERT INTO reports (municipality_id,citizen_id,category_id,
+                       reference,description,input_method,status,latitude,longitude,location_confidence,client_nonce)
+                       SELECT %s,%s,id,%s,'Private data','TEXT','RESOLVED',32,35,'EXACT',
+                              gen_random_uuid()
+                       FROM issue_categories WHERE municipality_id=%s LIMIT 1 RETURNING id""",
+                (tenant, person, reference, tenant),
+            )
+
+        own_report = report(citizen, "BLG-FIXTURE-41")
+        other_report = report(other, "BLG-FIXTURE-42")
+        conn.execute(
+            """UPDATE reports SET public_resolution='ملخص عام', status='CLOSED',
+                     closure_type='VERIFIED',closed_at=now() WHERE id=%s""",
+            (own_report,),
+        )
+
+    async def mint() -> str:
+        async with Database(api).transaction() as conn:
+            return await issue_token(conn, tenant, citizen, 180)
+
+    token = asyncio.run(mint())
+    for name, value in {
+        "PROCESSING_DATABASE_URL": api,
+        "STAFF_REVIEW_ENABLED": "true",
+        "CITIZEN_LIFECYCLE_ENABLED": "true",
+        "REPORT_WORKFLOW_ENABLED": "true",
+        "ALLOWED_ORIGINS": "https://testserver",
+        "SESSION_SECRET": "x" * 32,
+    }.items():
+        monkeypatch.setenv(name, value)
+    with TestClient(app, base_url="https://testserver") as client:
+        path = f"/api/v1/citizen/reports/{own_report}"
+        assert client.get(path).status_code == 401
+        exchange = "/api/v1/citizen/exchange"
+        assert client.post(exchange, json={"token": token}).status_code == 403
+        assert client.post(exchange, json={"token": token}, headers=ORIGIN).status_code == 204
+        assert client.post(exchange, json={"token": token}, headers=ORIGIN).status_code == 409
+        assert client.get(f"/api/v1/citizen/reports/{other_report}").status_code == 404
+        detail = client.get(path)
+        assert detail.headers["Cache-Control"] == "no-store"
+        assert detail.json()["resolution"] == "ملخص عام"
+        assert "Private data" not in detail.text
+        assert (
+            client.post(path + "/feedback", json={"rating": 5}, headers=ORIGIN).status_code == 204
+        )
+        assert (
+            client.post(path + "/feedback", json={"rating": 5}, headers=ORIGIN).status_code == 409
+        )
+        assert (
+            client.post(
+                path + "/reopen", json={"reason": "المشكلة مستمرة"}, headers=ORIGIN
+            ).status_code
+            == 204
+        )
+        assert (
+            client.post(
+                path + "/reopen", json={"reason": "المشكلة مستمرة"}, headers=ORIGIN
+            ).status_code
+            == 409
+        )
+
+        login = client.post(
+            "/api/v1/auth/staff/login",
+            json={
+                "username": "admin",
+                "password": "fixture password",
+            },
+            headers=ORIGIN,
+        )
+        assert login.status_code == 200
+        staff_headers = {**ORIGIN, "X-CSRF-Token": login.json()["csrf_token"]}
+        admin = "/api/v1/staff/admin"
+        department = client.post(
+            admin + "/departments", json={"name": "Road Maintenance"}, headers=staff_headers
+        )
+        assert department.status_code == 201
+        employee = client.post(
+            admin + "/accounts",
+            json={
+                "username": "employee",
+                "full_name": "Employee",
+                "role": "EMPLOYEE",
+                "department_id": department.json()["id"],
+                "password": "fixture password",
+            },
+            headers=staff_headers,
+        )
+        assert employee.status_code == 201
+        assert "password" not in client.get(admin).text
+        workflow = client.get(f"/api/v1/staff/reports/{own_report}/workflow").json()
+        assert workflow["pending_reopen"]["reason"] == "المشكلة مستمرة"
+        decision = client.post(
+            f"/api/v1/staff/reports/{own_report}/reopen/{workflow['pending_reopen']['id']}",
+            json={"version": workflow["version"], "approve": False, "reason": "Internal reason"},
+            headers=staff_headers,
+        )
+        assert decision.status_code == 200
+        assert client.get(path).json()["reopen_status"] == "DECLINED"
+        assert "Internal reason" not in client.get(path).text
+        assert client.post("/api/v1/citizen/logout", headers=ORIGIN).status_code == 204
+        assert client.get(path).status_code == 401
+
+
+def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
+    run_migration(postgres, "upgrade", "0008")
+    run_migration(postgres, "downgrade", "0006")
+    run_migration(postgres, "upgrade", "0008")
+    tenant = seed(postgres)
+    owner = make_conninfo(**postgres)
+    vector = "[" + ",".join(["1", *(["0"] * 383)]) + "]"
+    with psycopg.connect(owner) as conn:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0008",)
+        conn.execute("SET LOCAL search_path=pg_catalog,public,extensions")
+        conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
+        conn.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")
+        citizen = new_id(
+            conn,
+            """INSERT INTO citizen_accounts(municipality_id,telegram_user_id)
+                         VALUES (%s,55) RETURNING id""",
+            (tenant,),
+        )
+        other = new_id(
+            conn, "INSERT INTO municipalities(name,code) VALUES ('Other','other') RETURNING id", ()
+        )
+        for index, (municipality, active) in enumerate(
+            ((tenant, True), (tenant, False), (other, True))
+        ):
+            identifier = new_id(
+                conn,
+                """INSERT INTO knowledge_documents
+                       (municipality_id,source_key,title,content_hash,embedding_version,active)
+                       VALUES (%s,%s,%s,%s,'fixture',%s) RETURNING id""",
+                (municipality, f"doc-{index}", f"Source {index}", "a" * 64, active),
+            )
+            conn.execute(
+                """INSERT INTO knowledge_chunks
+                       (municipality_id,document_id,ordinal,content,embedding)
+                       VALUES (%s,%s,0,'مواعيد البلدية',%s::vector)""",
+                (municipality, identifier, vector),
+            )
+
+    worker_db = Database(make_conninfo(owner, user="worker_login"))
+    web_db = Database(make_conninfo(owner, user="api_login"))
+
+    class Encoder:
+        def encode(self, text: str, *, query: bool) -> str:
+            assert query and text == "ما هي مواعيد البلدية؟"
+            return vector
+
+    inference_calls = 0
+
+    def completion(request: http.Request) -> http.Response:
+        nonlocal inference_calls
+        inference_calls += 1
+        body = json.loads(request.content)
+        assert body["model"] == ANSWER_MODEL
+        assert "Source 1" not in request.content.decode()
+        return http.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps({"answer": "تفتح البلدية صباحاً.", "sources": [1]})
+                        },
+                    }
+                ]
+            },
+        )
+
+    async def process() -> None:
+        rows = await retrieve(worker_db, tenant, "fixture", vector, "مواعيد البلدية")
+        assert len(rows) == 1 and rows[0]["title"] == "Source 0"
+        assert await retrieve(worker_db, tenant, "wrong", vector, "مواعيد البلدية") == []
+        async with web_db.transaction() as conn:
+            assert await enqueue(conn, tenant, citizen, 123, "ما هي مواعيد البلدية؟")
+            assert not await enqueue(conn, tenant, citizen, 124, "ما هي مواعيد البلدية؟")
+        # Simulate an earlier worker losing its lease. No question data is erased before retry.
+        async with Database(owner).transaction() as conn:
+            await conn.execute("""UPDATE knowledge_questions SET lease_owner=gen_random_uuid(),
+                               attempts=1,lease_until=now()-interval '1 second'""")
+        telegram = LocalAdapters()
+        async with http.AsyncClient(transport=http.MockTransport(completion)) as client:
+            knowledge = Knowledge(worker_db, telegram, Groq(client, "fixture-key"), Path("."))
+            telegram.send_failure = True
+            assert await knowledge.process_one(Encoder(), "fixture")
+            assert not await knowledge.process_one(Encoder(), "fixture")
+            async with Database(owner).transaction() as conn:
+                await conn.execute("UPDATE knowledge_questions SET due_at=now()")
+            telegram.send_failure = False
+            assert await knowledge.process_one(Encoder(), "fixture")
+            assert not await knowledge.process_one(Encoder(), "fixture")
+        assert inference_calls == 1
+        assert len(telegram.deliveries) == 1 and "Source 0" in telegram.deliveries[0][1]
+
+    asyncio.run(process())
+    with psycopg.connect(owner) as conn:
+        assert conn.execute("SELECT attempts,question FROM knowledge_questions").fetchone() == (
+            3,
+            "",
+        )
+    with psycopg.connect(make_conninfo(owner, user="api_login")) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT title FROM knowledge_documents")

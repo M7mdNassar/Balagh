@@ -1,3 +1,4 @@
+import asyncio
 import hmac
 import logging
 from collections import OrderedDict
@@ -47,6 +48,10 @@ class TelegramIngress:
         return False
 
 
+async def wait_for_callback(task: asyncio.Task[None]) -> None:
+    await task
+
+
 @router.post("/telegram/webhook", response_model=None)
 async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[str, object]:
     intake: Intake | None = getattr(request.app.state, "intake", None)
@@ -71,6 +76,11 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
     ingress: TelegramIngress = request.app.state.telegram_ingress
     if event is None or not ingress.admits(event):
         return {"ok": True}
+    callback_id = update.callback_query.id if update.callback_query else None
+    if callback_id:
+        # Acknowledge the tap independently of the database and the resulting message.
+        acknowledgement = asyncio.create_task(intake.acknowledge_callback(callback_id, request_id))
+        background_tasks.add_task(wait_for_callback, acknowledgement)
     if ingress.throttled(event, started):
         return Prompt(
             chat_id=event.sender.id,
@@ -116,8 +126,6 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
             }
         },
     )
-    if update.callback_query and update.callback_query.id:
-        background_tasks.add_task(intake.acknowledge_callback, update.callback_query.id, request_id)
     if report_id:
         background_tasks.add_task(intake.enqueue_report_images, report_id)
     if prompt is None:

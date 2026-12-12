@@ -1,14 +1,19 @@
 """Authorized municipal transitions and employee assignments."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, get_args
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 from pydantic import BaseModel, Field, StringConstraints
 
+from balagh.citizen import reopenable
+from balagh.processing.adapters import AdapterError, SupabaseStorage, image_media
+from balagh.processing.jobs import IMAGE_LIMIT
+from balagh.processing.runtime import service_url
 from balagh.report_lifecycle import audit_report, change_status, information_fields
 from balagh.staff.auth import Actor, Staff
 from balagh.staff.reports import authorized_report
@@ -81,6 +86,7 @@ class TransitionInput(BaseModel):
     version: int = Field(gt=0)
     reason: Reason | None = None
     department_id: UUID | None = None
+    public_summary: Reason | None = None
 
 
 class AssignmentInput(BaseModel):
@@ -155,8 +161,21 @@ async def workflow_options(report_id: UUID, request: Request, service: Staff) ->
                     (actor.municipality_id, report["current_department_id"]),
                 )
             ).fetchall()
+        lifecycle = request.app.state.settings.citizen_lifecycle_enabled
+        pending = None
+        if lifecycle and actor.role != "EMPLOYEE" and reopenable(report):
+            pending = await (
+                await connection.execute(
+                    """SELECT id,reason FROM report_reopen_requests WHERE municipality_id=%s
+                   AND report_id=%s AND decision IS NULL""",
+                    (actor.municipality_id, report_id),
+                )
+            ).fetchone()
         return {
             "version": report["version"],
+            "citizen_lifecycle": lifecycle,
+            "pending_reopen": pending,
+            "can_add_evidence": lifecycle and report["status"] == "IN_PROGRESS",
             "actions": actions,
             "departments": departments,
             "employees": employees,
@@ -219,7 +238,15 @@ async def transition(
                 )
             ).fetchone()
             if evidence and evidence["requires_evidence"]:
-                raise HTTPException(409, "Before and after evidence is required")
+                attachments = await (
+                    await connection.execute(
+                        """SELECT count(*) AS count FROM report_attachments WHERE municipality_id=%s
+                       AND report_id=%s AND media_type='EVIDENCE' AND display_order IN (1,2)""",
+                        (actor.municipality_id, report_id),
+                    )
+                ).fetchone()
+                if not attachments or attachments["count"] != 2:
+                    raise HTTPException(409, "Before and after evidence is required")
             fields["resolved_at"] = now
         elif action in {"verify", "administrative_close"}:
             fields.update(
@@ -231,6 +258,19 @@ async def transition(
             fields.update(
                 closed_at=None, closure_type=None, resolved_at=None, information_due_at=None
             )
+        if request.app.state.settings.citizen_lifecycle_enabled:
+            if action == "verify":
+                if not body.public_summary:
+                    raise HTTPException(422, "A citizen-facing summary is required")
+                fields["public_resolution"] = body.public_summary
+            elif action in {"return_to_work", "reopen_closed", "administrative_close"}:
+                fields["public_resolution"] = None
+                await connection.execute(
+                    """UPDATE report_reopen_requests
+                       SET decision='DECLINED',decided_by=%s,decided_at=now()
+                       WHERE municipality_id=%s AND report_id=%s AND decision IS NULL""",
+                    (actor.id, actor.municipality_id, report_id),
+                )
         if action == "accept":
             fields["current_employee_id"] = None
         version = await change_status(
@@ -320,3 +360,123 @@ async def assign(
             connection, actor, report, department, body.employee_id, body.reason
         )
         return {"version": body.version + 1}
+
+
+class ReopenDecision(BaseModel):
+    version: int = Field(gt=0)
+    approve: bool
+    reason: Reason
+
+
+@router.post("/{report_id}/reopen/{request_id}")
+async def decide_reopen(
+    report_id: UUID, request_id: UUID, body: ReopenDecision, request: Request, service: Staff
+) -> dict[str, int]:
+    require_enabled(request)
+    if not request.app.state.settings.citizen_lifecycle_enabled:
+        raise HTTPException(404, "Reopening unavailable")
+    async with service.database.transaction() as conn:
+        actor = await service.actor(request, conn, write=True)
+        report = await authorized_report(conn, actor, report_id, lock=True)
+        if actor.role == "EMPLOYEE":
+            raise HTTPException(403, "Reopening denied")
+        if not reopenable(report) or report["version"] != body.version:
+            raise HTTPException(409, "Report changed or reopening unavailable")
+        if body.approve and not report["current_employee_id"]:
+            raise HTTPException(409, "An employee must be assigned first")
+        result = await conn.execute(
+            """UPDATE report_reopen_requests SET decision=%s,decided_at=now(),decided_by=%s
+               WHERE municipality_id=%s AND report_id=%s AND id=%s AND decision IS NULL""",
+            (
+                "APPROVED" if body.approve else "DECLINED",
+                actor.id,
+                actor.municipality_id,
+                report_id,
+                request_id,
+            ),
+        )
+        if not result.rowcount:
+            raise HTTPException(409, "Reopening request unavailable")
+        if body.approve:
+            version = await change_status(
+                conn,
+                report,
+                "IN_PROGRESS",
+                action="REOPEN_APPROVED",
+                actor=actor.id,
+                reason=body.reason,
+                fields={
+                    "closed_at": None,
+                    "closure_type": None,
+                    "resolved_at": None,
+                    "public_resolution": None,
+                },
+            )
+        else:
+            await audit_report(
+                conn,
+                report,
+                "REOPEN_DECLINED",
+                actor.id,
+                {"request_id": str(request_id), "reason": body.reason},
+            )
+            version = report["version"]
+        return {"version": version}
+
+
+@router.post("/{report_id}/evidence/{position}", status_code=204)
+async def upload_evidence(
+    report_id: UUID, position: Literal["before", "after"], request: Request, service: Staff
+) -> None:
+    require_enabled(request)
+    settings = request.app.state.settings
+    if not settings.citizen_lifecycle_enabled:
+        raise HTTPException(404, "Evidence upload unavailable")
+    order = 1 if position == "before" else 2
+    async with service.database.transaction() as conn:
+        actor = await service.actor(request, conn, write=True)
+        report = await authorized_report(conn, actor, report_id)
+        if report["status"] != "IN_PROGRESS":
+            raise HTTPException(409, "Evidence is only accepted during work")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > IMAGE_LIMIT:
+            raise HTTPException(413, "Image too large")
+        data.extend(chunk)
+    try:
+        media = await asyncio.to_thread(image_media, bytes(data))
+    except AdapterError:
+        raise HTTPException(422, "Select a supported image") from None
+    if not (settings.supabase_url and settings.storage_key and settings.private_media_bucket):
+        raise HTTPException(503, "Media service unavailable")
+    storage = SupabaseStorage(
+        request.app.state.http,
+        service_url(settings.supabase_url),
+        settings.storage_key.get_secret_value(),
+        settings.private_media_bucket,
+    )
+    path = f"{actor.municipality_id}/evidence/{report_id}/{uuid4()}"
+    async with service.database.transaction() as conn:
+        await conn.execute(
+            "INSERT INTO draft_upload_intents (municipality_id,storage_path) VALUES (%s,%s)",
+            (actor.municipality_id, path),
+        )
+    try:
+        await storage.put(path, media)
+    except AdapterError:
+        raise HTTPException(503, "Media service unavailable") from None
+    async with service.database.transaction() as conn:
+        actor = await service.actor(request, conn, write=True)
+        report = await authorized_report(conn, actor, report_id, lock=True)
+        if report["status"] != "IN_PROGRESS":
+            raise HTTPException(409, "Report status changed")
+        result = await conn.execute(
+            """INSERT INTO report_attachments (municipality_id,report_id,storage_path,media_type,
+                       mime_type,file_size,display_order) VALUES (%s,%s,%s,'EVIDENCE',%s,%s,%s)
+               ON CONFLICT (report_id,media_type,display_order) DO NOTHING""",
+            (actor.municipality_id, report_id, path, media.mime_type, len(data), order),
+        )
+        if not result.rowcount:
+            raise HTTPException(409, "Evidence already added")
+        await conn.execute("DELETE FROM draft_upload_intents WHERE storage_path=%s", (path,))
+        await audit_report(conn, report, "EVIDENCE_ADDED", actor.id, {"position": position})

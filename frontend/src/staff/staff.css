@@ -42,3 +42,52 @@
   .staff-queue :is(th, td) { padding: 0.4rem 0.2rem; overflow-wrap: anywhere; }
   .staff-shell :is(a, button):focus-visible { outline-offset: 2px; }
 }
+
+.staff-shell { background: var(--canvas); color: var(--ink); }
+.staff-header { min-height: 4.5rem; max-width: 86rem; border-bottom: 1px solid var(--line); }
+.staff-header > .brand { font-size: 1.5rem; text-decoration: none; }
+.staff-layout { display: grid; grid-template-columns: 12rem minmax(0,1fr); align-items: start; max-width: 86rem; margin-inline: auto; }
+.staff-layout-login { display: block; }
+.staff-nav { display: grid; gap: .4rem; padding: 1.2rem 1rem; }
+.staff-nav a { color: var(--muted); font-weight: 650; text-decoration: none; padding: .65rem .85rem; border-radius: .6rem; }
+.staff-nav a[aria-current], .staff-nav a:hover { background: var(--mint); color: var(--teal); }
+.staff-main { width: 100%; min-width: 0; padding-block-start: 1.2rem; }
+.staff-card { background: var(--paper); border-color: var(--line); border-radius: 1.15rem; padding: clamp(1rem,3vw,1.7rem); }
+.staff-card h1 { font-size: clamp(1.45rem,3.5vw,2rem); margin-block-end: .45rem; line-height: 1.25; }
+.staff-card h2 { color: var(--ink); }
+.staff-muted { color: var(--muted); margin-block-end: 1rem; }
+.staff-card a:not(.cta), .staff-shell a { color: var(--teal); }
+.staff-shell :is(input, select, textarea, button), .tracking-main :is(input, select, textarea, button), .public-nav button {
+  border: 1px solid #9ab4b0; border-radius: .55rem; background: white; color: var(--ink); padding: .5rem .75rem; min-height: 2.5rem;
+}
+.staff-shell button:not(:disabled):hover, .tracking-main button:not(:disabled):hover { background: var(--mint); }
+.staff-shell .staff-primary, .tracking-main .staff-primary { background: var(--teal); color: white; border-color: var(--teal); font-weight: 700; }
+.staff-shell .staff-primary:not(:disabled):hover, .tracking-main .staff-primary:not(:disabled):hover { background: var(--teal-hover); }
+.staff-login { max-width: 32rem; margin: clamp(1rem,7vw,5rem) auto; }
+.staff-login form { margin-block-start: 1.1rem; gap: .65rem; }
+.staff-reason label:not(.check-label) { display: grid; gap: .3rem; }
+.staff-reason > button { justify-self: start; }
+.staff-shell th { background: #edf6f3; }
+.staff-shell td { border-color: var(--line); }
+.staff-shell tbody tr:hover { background: #f6faf9; }
+.staff-shell table { table-layout: auto; font-size: .94rem; }
+.staff-queue { min-width: 35rem; }
+.staff-suggestion, .staff-media { background: #f8fbfa; }
+.staff-actions { margin-block-start: .3rem; }
+.status-pill { display: inline-block; padding: .18rem .65rem; border-radius: 100px; background: var(--mint); color: var(--teal); font-weight: 700; white-space: nowrap; }
+.status-pill[data-status="NEEDS_INFORMATION"] { background: #fff1db; color: #71480b; }
+.status-pill[data-status="CLOSED"] { background: #e9efee; color: #344b4b; }
+.admin-grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 1.3rem; }
+.admin-list { list-style: none; margin: 0; padding: 0; }
+.admin-list li { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding-block: .5rem; border-block-end: 1px solid var(--line); }
+.admin-list small { display: block; color: var(--muted); }
+.check-label { display: flex; align-items: center; gap: .55rem; }
+@media (max-width: 48rem) {
+  .staff-layout { grid-template-columns: minmax(0,1fr); }
+  .staff-nav { display: flex; padding-block-end: 0; }
+  .admin-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 38rem) {
+  .staff-queue :is(th, td) { padding: .65rem; }
+  .staff-header > .brand { font-size: 1.25rem; }
+}

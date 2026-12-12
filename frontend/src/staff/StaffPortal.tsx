@@ -1,3 +1,6 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useLocation, useMatch } from 'react-router'
+import Admin from './Admin'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
@@ -5,7 +8,6 @@ import {
   type AnalysisList, type Attachment, type Identity, type QueueReport,
   type Report, type Suggestion,
 } from './api'
-import './staff.css'
 
 const labels: Record<string, string> = {
   ADMIN: 'مسؤول البلدية', HEAD: 'رئيس القسم', EMPLOYEE: 'موظف',
@@ -26,30 +28,27 @@ const date = (value: string) => new Intl.DateTimeFormat('ar-PS', {
   dateStyle: 'medium', timeStyle: 'short',
 }).format(new Date(value))
 
-function useResource<T>(path: string | null, revision = 0) {
-  const [data, setData] = useState<T>()
-  const [failure, setFailure] = useState<unknown>()
-  const [retryCount, setRetryCount] = useState(0)
+export function useResource<T>(path: string | null, revision = 0) {
+  const client = useQueryClient()
+  const previous = useRef(revision)
+  const query = useQuery({
+    queryKey: ['staff', path],
+    queryFn: ({ signal }) => api<T>(path!, { signal }),
+    enabled: path !== null,
+  })
   useEffect(() => {
-    if (!path) return
-    const controller = new AbortController()
-    api<T>(path, { signal: controller.signal }).then((value) => {
-      setData(value)
-      setFailure(undefined)
-    }).catch((failure: unknown) => {
-      if (!controller.signal.aborted) setFailure(failure)
-    })
-    return () => controller.abort()
-  }, [path, revision, retryCount])
-  function retry() {
-    setFailure(undefined)
-    setRetryCount((count) => count + 1)
-  }
-  return { data, error: failure ? message(failure) : undefined, failure, retry }
+    if (previous.current !== revision && path) {
+      void client.invalidateQueries({ queryKey: ['staff', path], exact: true })
+      previous.current = revision
+    }
+  }, [client, path, revision])
+  return { data: query.data, error: query.error ? message(query.error) : undefined,
+    failure: query.error, retry: () => { void query.refetch() } }
 }
 
-function queueOffset() {
-  const value = Number(new URLSearchParams(location.search).get('offset'))
+function useQueueOffset() {
+  const { search } = useLocation()
+  const value = Number(new URLSearchParams(search).get('offset'))
   return Number.isSafeInteger(value) ? Math.max(0, Math.min(10000, value)) : 0
 }
 
@@ -103,30 +102,31 @@ function Login({ onLogin }: { onLogin: (identity: Identity) => void }) {
 }
 
 function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => void }) {
-  const offset = queueOffset()
+  const offset = useQueueOffset()
   const { data, error, failure, retry } = useResource<QueueReport[]>(`/staff/reports?offset=${offset}`)
   return <section className="staff-card">
     <h1>قائمة البلاغات</h1>
+    <p className="staff-muted">راجع البلاغات الواردة وتابع حالتها.</p>
     {error && <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />}
     {!error && !data && <p role="status">جارٍ تحميل البلاغات…</p>}
     {data?.length === 0 && <p>لا توجد بلاغات في هذه الصفحة.</p>}
     {!error && !!data?.length && <div className="staff-table-scroll"><table className="staff-queue" role="table">
       <thead><tr><th>الرقم المرجعي</th><th>التصنيف</th><th>الحالة</th><th>الأولوية</th><th>تاريخ البلاغ</th></tr></thead>
       <tbody>{data.map((entry) => <tr key={entry.id}>
-        <td><a href={`/staff/reports/${entry.id}${offset ? `?offset=${offset}` : ''}`}
+        <td><Link to={`/staff/reports/${entry.id}${offset ? `?offset=${offset}` : ''}`}
           title={entry.reference} aria-label={`البلاغ ${entry.reference}`}>
           <bdi dir="ltr">{entry.reference.length > 20 ? `…${entry.reference.slice(-10)}` : entry.reference}</bdi>
-        </a></td>
+        </Link></td>
         <td><bdi>{entry.category}</bdi></td>
-        <td>{label(entry.status)} {entry.overdue && <span className="staff-warning">متأخر</span>}</td>
+        <td><span className="status-pill" data-status={entry.status}>{label(entry.status)}</span> {entry.overdue && <span className="staff-warning">متأخر</span>}</td>
         <td>{label(entry.priority)} {entry.priority === 'CRITICAL' && identity.staff.role !== 'EMPLOYEE'
           && <span className="staff-warning">تصعيد</span>}</td>
         <td>{date(entry.received_at)}</td>
       </tr>)}</tbody>
     </table></div>}
     <nav className="staff-actions" aria-label="صفحات البلاغات">
-      {offset > 0 && <a href={queueLink(Math.max(0, offset - 50))}>الصفحة السابقة</a>}
-      {data?.length === 50 && offset < 10000 && <a href={queueLink(offset + 50)}>الصفحة التالية</a>}
+      {offset > 0 && <Link to={queueLink(Math.max(0, offset - 50))}>الصفحة السابقة</Link>}
+      {data?.length === 50 && offset < 10000 && <Link to={queueLink(offset + 50)}>الصفحة التالية</Link>}
     </nav>
   </section>
 }
@@ -175,7 +175,7 @@ function Review({
   const findings = useResource<Suggestion[]>(
     selected ? `${base}/suggestions?version=${selected.analysis_version}` : null, revision,
   )
-  const poll = analysis.data?.enabled && (!latest || latest.status === 'PENDING')
+  const poll = analysis.data?.enabled && (!latest || ['PENDING', 'RUNNING', 'RETRY_PENDING'].includes(latest.job_status))
   useEffect(() => {
     if (!poll || analysis.error) return
     const timer = setInterval(() => setRevision((current) => current + 1), 4000)
@@ -287,6 +287,9 @@ const workflowLabels = {
 }
 type WorkflowAction = keyof typeof workflowLabels
 type WorkflowOptions = {
+  citizen_lifecycle?: boolean
+  can_add_evidence?: boolean
+  pending_reopen?: { id: string; reason: string } | null
   version: number
   actions: WorkflowAction[]
   departments: { id: string; name: string }[]
@@ -312,7 +315,8 @@ function Workflow({ reportId, identity, onChange, onExpired }: {
     const reason = String(form.get('reason') ?? '').trim() || null
     const values = assignment
       ? { employee_id: form.get('employee'), reason }
-      : { action: selected, reason, department_id: form.get('department') || null }
+      : { action: selected, reason, department_id: form.get('department') || null,
+          public_summary: form.get('public_summary') || null }
     setSaving(true)
     setNotice('')
     setSaveError('')
@@ -331,6 +335,39 @@ function Workflow({ reportId, identity, onChange, onExpired }: {
         retry()
         onChange()
       }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function extra(event: FormEvent<HTMLFormElement>, type: 'reopen' | 'evidence') {
+    event.preventDefault()
+    if (!data || saving) return
+    const form = new FormData(event.currentTarget)
+    setSaving(true)
+    setNotice('')
+    setSaveError('')
+    try {
+      if (type === 'reopen' && data.pending_reopen) {
+        await api(`${base}/reopen/${data.pending_reopen.id}`, write(identity, {
+          version: data.version, reason: form.get('reason'), approve: form.get('decision') === 'approve',
+        }))
+      } else {
+        const file = form.get('file')
+        if (!(file instanceof File) || !file.size || file.size > 5 * 1024 * 1024) {
+          setSaveError('اختر صورة لا تتجاوز ٥ ميغابايت.')
+          return
+        }
+        await api(`${base}/evidence/${form.get('position')}`, {
+          method: 'POST', headers: { 'X-CSRF-Token': identity.csrf_token }, body: file,
+        })
+      }
+      setNotice('تم الحفظ.')
+      retry()
+      onChange()
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setSaveError(message(failure))
     } finally {
       setSaving(false)
     }
@@ -359,6 +396,9 @@ function Workflow({ reportId, identity, onChange, onExpired }: {
         {selected === 'ask_information' || selected === 'reject' ? 'الرسالة التي ستصل إلى المواطن' : 'الملاحظة أو سبب الإجراء'}
         <textarea name="reason" maxLength={600} required={!['review', 'accept', 'start_work'].includes(selected)} />
       </label>}
+      {selected === 'verify' && data.citizen_lifecycle && <label>ملخص الحل الذي سيظهر للمواطن
+        <textarea name="public_summary" required maxLength={600} />
+      </label>}
       <button className="staff-primary" disabled={saving || !selected}>حفظ الإجراء</button>
     </form> : null}
     {!error && data?.employees.length ? <form className="staff-reason" onSubmit={(event) => { void submit(event, true) }}>
@@ -370,17 +410,40 @@ function Workflow({ reportId, identity, onChange, onExpired }: {
       <label>سبب إعادة الإسناد<textarea name="reason" maxLength={600} /></label>
       <button disabled={saving}>حفظ الإسناد</button>
     </form> : null}
-    {!error && data && data.actions.length === 0 && data.employees.length === 0 && <p>لا توجد إجراءات متاحة.</p>}
+    {!error && data?.can_add_evidence && <form className="staff-reason" onSubmit={(e) => { void extra(e,'evidence') }}>
+      <h3>توثيق العمل</h3>
+      <label>مرحلة التوثيق<select name="position">
+        <option value="before">قبل التنفيذ</option><option value="after">بعد التنفيذ</option>
+      </select></label>
+      <label>صورة التوثيق<input name="file" type="file" accept="image/jpeg,image/png,image/webp" required /></label>
+      <button disabled={saving}>إرفاق الصورة</button>
+    </form>}
+    {!error && data?.pending_reopen && <form className="staff-reason" onSubmit={(e) => { void extra(e,'reopen') }}>
+      <h3>طلب المواطن إعادة الفتح</h3><p>{data.pending_reopen.reason}</p>
+      <label>القرار<select name="decision"><option value="approve">الموافقة</option><option value="decline">الرفض</option></select></label>
+      <label>سبب القرار الداخلي<textarea name="reason" required maxLength={600} /></label>
+      <button disabled={saving}>حفظ القرار</button>
+    </form>}
+    {!error && data && data.actions.length === 0 && data.employees.length === 0
+      && !data.pending_reopen && !data.can_add_evidence && <p>لا توجد إجراءات متاحة.</p>}
   </section>
 }
 
 function Detail({ reportId, identity, onExpired }: {
   reportId: string; identity: Identity; onExpired: () => void
 }) {
-  const [revision, setRevision] = useState(0)
   const [copyStatus, setCopyStatus] = useState('')
-  const { data, error, failure, retry } = useResource<Report>(`/staff/reports/${reportId}`, revision)
-  const back = <a href={queueLink(queueOffset())}>العودة إلى قائمة البلاغات</a>
+  const { data, error, failure, retry } = useResource<Report>(`/staff/reports/${reportId}`)
+  const offset = useQueueOffset()
+  const queryClient = useQueryClient()
+  function changed() {
+    retry()
+    void queryClient.invalidateQueries({
+      predicate: ({ queryKey }) => queryKey[0] === 'staff' &&
+        typeof queryKey[1] === 'string' && queryKey[1].startsWith('/staff/reports?'),
+    })
+  }
+  const back = <Link to={queueLink(offset)}>العودة إلى قائمة البلاغات</Link>
   if (error || !data) return <section className="staff-card">
     {back}
     <h1>تفاصيل البلاغ</h1>
@@ -427,15 +490,22 @@ function Detail({ reportId, identity, onExpired }: {
       )}</ul></>}
     </section>
     {data.workflow_enabled && <Workflow reportId={reportId} identity={identity} onExpired={onExpired}
-      onChange={() => setRevision((value) => value + 1)} />}
-    <Review reportId={reportId} identity={identity} attachments={data.attachments} onDecision={() => setRevision((value) => value + 1)} />
+      onChange={changed} />}
+    <Review reportId={reportId} identity={identity} attachments={data.attachments} onDecision={changed} />
   </>
 }
 
 export default function StaffPortal() {
   const [identity, setIdentity] = useState<Identity | null>()
   const [error, setError] = useState('')
-  const reportId = /^\/staff\/reports\/([a-fA-F0-9-]{36})\/?$/.exec(location.pathname)?.[1]
+  const client = useQueryClient()
+  const reportId = useMatch('/staff/reports/:reportId')?.params.reportId
+  const admin = useMatch('/staff/admin')
+  function expire() {
+    void client.cancelQueries({ queryKey: ['staff'] })
+    client.removeQueries({ queryKey: ['staff'] })
+    setIdentity(null)
+  }
   useEffect(() => {
     const controller = new AbortController()
     api<Identity>('/auth/me', { signal: controller.signal }).then(setIdentity).catch((failure: unknown) => {
@@ -451,27 +521,35 @@ export default function StaffPortal() {
     setError('')
     try {
       await api('/auth/logout', write(identity))
-      setIdentity(null)
+      expire()
     } catch (failure) {
-      if (failure instanceof ApiError && failure.status === 401) setIdentity(null)
+      if (failure instanceof ApiError && failure.status === 401) expire()
       else setError(message(failure))
     }
   }
 
   return <div className="staff-shell" dir="rtl" lang="ar">
-    <header className="staff-header"><a href="/staff">بلاغ · لوحة الموظفين</a>
+    <header className="staff-header"><Link to="/staff" className="brand">بلاغ <small>لوحة الموظفين</small></Link>
       {identity && <div className="staff-actions">
         <span>{identity.staff.full_name} · {label(identity.staff.role)}</span>
         <button type="button" onClick={logout}>تسجيل الخروج</button>
       </div>}
     </header>
-    <main className="staff-main">
-      {error && <p role="alert" className="staff-error">{error}</p>}
-      {identity === undefined && <p role="status">جارٍ التحقق من الجلسة…</p>}
-      {identity === null && <Login onLogin={(value) => { setError(''); setIdentity(value) }} />}
-      {identity && (reportId
-        ? <Detail reportId={reportId} identity={identity} onExpired={() => setIdentity(null)} />
-        : <Queue identity={identity} onExpired={() => setIdentity(null)} />)}
-    </main>
+    <div className={identity ? 'staff-layout' : 'staff-layout staff-layout-login'}>
+      {identity && <nav className="staff-nav" aria-label="تنقل الموظفين">
+        <Link to="/staff" aria-current={!admin ? 'page' : undefined}>البلاغات</Link>
+        {identity.administration_enabled && <Link to="/staff/admin" aria-current={admin ? 'page' : undefined}>إدارة البلدية</Link>}
+      </nav>}
+      <main className="staff-main">
+        {error && <p role="alert" className="staff-error">{error}</p>}
+        {identity === undefined && <p role="status">جارٍ التحقق من الجلسة…</p>}
+        {identity === null && <Login onLogin={(value) => { setError(''); setIdentity(value) }} />}
+        {identity && (reportId
+          ? <Detail key={reportId} reportId={reportId} identity={identity} onExpired={expire} />
+          : admin && identity.administration_enabled
+            ? <Admin identity={identity} onExpired={expire} />
+            : <Queue identity={identity} onExpired={expire} />)}
+      </main>
+    </div>
   </div>
 }

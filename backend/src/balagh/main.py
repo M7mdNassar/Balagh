@@ -15,12 +15,14 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 
+from balagh.citizen import router as citizen_router
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
 from balagh.processing.database import Database
 from balagh.processing.runtime import build_runtime
 from balagh.processing.webhook import TelegramIngress
 from balagh.processing.webhook import router as telegram_router
+from balagh.staff.admin import router as staff_admin_router
 from balagh.staff.auth import build_staff
 from balagh.staff.auth import router as staff_auth_router
 from balagh.staff.reports import media_router
@@ -57,22 +59,24 @@ app = FastAPI(title="Balagh", lifespan=lifespan, docs_url=None, redoc_url=None, 
 
 
 app.include_router(telegram_router)
+app.include_router(citizen_router, prefix="/api/v1")
 app.include_router(staff_auth_router, prefix="/api/v1")
+app.include_router(staff_admin_router, prefix="/api/v1")
 app.include_router(staff_reports_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
 app.include_router(staff_review_router, prefix="/api/v1")
 app.include_router(staff_workflow_router, prefix="/api/v1")
 
 
-STAFF_PATHS = ("/api/v1/auth/", "/api/v1/staff/", "/api/v1/reports/")
-SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005", "0006"}
+PRIVATE_PATHS = ("/api/v1/auth/", "/api/v1/staff/", "/api/v1/reports/", "/api/v1/citizen/")
+SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005", "0006", "0007", "0008"}
 
 
 @app.middleware("http")
 async def prevent_staff_response_caching(
     request: Request, call_next: RequestResponseEndpoint
 ) -> Response:
-    if not request.url.path.startswith(STAFF_PATHS):
+    if not request.url.path.startswith(PRIVATE_PATHS):
         return await call_next(request)
     request_id = uuid4().hex
     try:
@@ -100,8 +104,13 @@ async def prevent_staff_response_caching(
 async def suppress_sensitive_validation_inputs(
     request: Request, error: RequestValidationError
 ) -> Response:
-    if request.url.path.startswith(STAFF_PATHS):
-        return JSONResponse({"detail": "Invalid staff request"}, status_code=422)
+    if request.url.path.startswith(PRIVATE_PATHS):
+        detail = (
+            "Invalid request"
+            if request.url.path.startswith("/api/v1/citizen/")
+            else ("Invalid staff request")
+        )
+        return JSONResponse({"detail": detail}, status_code=422)
     return await request_validation_exception_handler(request, error)
 
 
@@ -127,13 +136,23 @@ async def readiness(request: Request) -> Health:
             ).fetchall()
     except (DatabaseError, TimeoutError):
         raise HTTPException(503, "Service unavailable") from None
-    revisions = {"0006"} if settings.report_workflow_enabled else SUPPORTED_SCHEMA_REVISIONS
+    minimum = "0004"
+    if settings.report_workflow_enabled:
+        minimum = "0006"
+    if settings.citizen_lifecycle_enabled:
+        minimum = "0007"
+    if settings.citizen_rag_enabled:
+        minimum = "0008"
+    revisions = {revision for revision in SUPPORTED_SCHEMA_REVISIONS if revision >= minimum}
     if len(rows) != 1 or rows[0]["version_num"] not in revisions:
         raise HTTPException(503, "Service unavailable")
     return Health()
 
 
 @app.get("/", include_in_schema=False)
+@app.get("/track", include_in_schema=False)
+@app.get("/track/{report_id}", include_in_schema=False)
+@app.get("/staff/admin", include_in_schema=False)
 @app.get("/staff", include_in_schema=False)
 @app.get("/staff/reports/{report_id}", include_in_schema=False)
 def web_index(request: Request, report_id: str | None = None) -> FileResponse:

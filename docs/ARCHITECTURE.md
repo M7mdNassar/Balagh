@@ -26,4 +26,9 @@ flowchart LR
 
 **AI and data access.** LangGraph fans out triage, priority, and deterministic location checks on a committed report snapshot. PostgreSQL agent runs resume successful branches after retries, and publishing stores suggestions separately from official report fields. Staff decisions go through the scoped FastAPI service in an audited transaction. Replaceable ASR, vision, LLM and embedding adapters own provider I/O. Humans approve operational decisions and duplicate links. Embedding outages retain deterministic duplicate retrieval. In citizen Q&A, filter to the municipality's active approved PUBLIC sources before retrieval; cite the source or state that verified information is unavailable. Keep INTERNAL documents, report details and operational tools outside this path. Staff RAG and analytics use the caller's permissions. The citizen Q&A state is separate from the report draft.
 
-**Storage and deployment.** Supabase PostgreSQL stores reports, jobs, and audit history. Private Storage holds media. Alembic owns schema evolution. The approved [pilot layout](PRODUCTION_PILOT.md) serves React and FastAPI from one Render Free web service. The worker runs on the operator's Mac with its own login and resumes due work from PostgreSQL when the Mac comes back online. Retrieval and vector storage belong to a later phase.
+**Storage and deployment.** Supabase PostgreSQL stores reports, jobs, and audit history. Private Storage holds media. Alembic owns schema evolution. The approved [pilot layout](PRODUCTION_PILOT.md) serves React and FastAPI from one Render Free web service. The worker runs on the operator's Mac with its own login and resumes due work from PostgreSQL when the Mac comes back online. Public
+knowledge uses pgvector with pinned, locally generated 384-dimensional
+embeddings. The separate citizen question queue persists attempts and leases.
+A cached answer is reused for delivery retries while its sources remain active.
+The web runtime can enqueue questions; the worker can read public active
+knowledge; indexing uses an explicitly authorized operator connection.
