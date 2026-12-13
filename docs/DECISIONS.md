@@ -65,6 +65,32 @@ The owner approved a fresh baseline after a read-only PostgreSQL 17.12 inventory
   pinned E5 encoder on the Mac and keep provider-dependent processing isolated
   from receipt delivery. Staff own all official state changes.
 
+## Integrated release candidate decisions
+
+Implemented locally pending release review, SRS §§4.7–4.8 and 8.10–8.12.
+
+- Store immutable managed versions and durable indexing state together in
+  `knowledge_editions`. The edition is the job. An explicit administrator
+  approval releases it for worker indexing. Reuse the existing chunk index
+  and keep registry-based publications independent. Withdrawal immediately
+  excludes an edition. Removal archives it for audit. Permanent erasure needs
+  an approved retention policy. Only the latest retired version can reactivate.
+- Keep one replaceable ten-minute search per staff account. Return cited
+  source excerpts and abstain on insufficient evidence. Recheck current
+  scope on delivery. A replacement invalidates older claims. No staff query
+  or internal content goes to hosted generation.
+- Keep deterministic duplicate ranking available while the Mac sleeps.
+  The report embedding row records queued work and the last scan. Recompute
+  visible candidates under current permissions before a human decision.
+  Store rejected pairs in the existing suggestion decision history.
+- Select from seven fixed bilingual analytics tools. Limit requests to one
+  year and compare with an equal preceding cohort. Use SQL in an isolated
+  read-only transaction. Audit requests and summary counts separately from
+  query execution. Omit named employee rows from CSV. Restrict feedback
+  analysis to aggregate counts, ratings and simple keyword mentions.
+- Keep the current web stack. Bundle two pinned font packages so the
+  bilingual site can render without a third-party font request.
+
 ## Pending decisions
 
 | Question | Impact and decision point |

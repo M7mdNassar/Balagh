@@ -1,6 +1,6 @@
 # Two-week implementation roadmap
 
-SRS §16 defines ten working days for a small team building a demonstration pilot. This scaffold completes the repository and CI portion of D1–D2. M1 is still ahead. Each milestone needs scenario tests, code review, migration review and mentor sign-off.
+SRS §16 defines ten working days for a small team building a demonstration pilot. The table records the original sequence. See [progress](PROGRESS.md) for implemented batches and remaining live acceptance checks. Each milestone needs scenario tests, code review, migration review and mentor sign-off.
 
 | Days and milestone | Work in dependency order | Demonstration and external dependencies |
 | --- | --- | --- |

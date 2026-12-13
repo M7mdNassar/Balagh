@@ -32,3 +32,37 @@ embeddings. The separate citizen question queue persists attempts and leases.
 A cached answer is reused for delivery retries while its sources remain active.
 The web runtime can enqueue questions; the worker can read public active
 knowledge; indexing uses an explicitly authorized operator connection.
+
+## Integrated release candidate
+
+The API serves React at the root, tracking routes and staff routes. Language
+preference is stored in the browser for the web and on the Telegram
+conversation for the bot. A ten-minute question window coexists with the
+draft. Confirmation, history, creation audit and notification scheduling share
+one database transaction. Q&A retries recheck public source eligibility before
+delivery. Telegram transport remains at least once.
+
+The manual Mac worker shares a verified E5 instance across citizen questions,
+managed editions, staff search and optional duplicate embeddings. The
+original publication registry stays authoritative for the existing corpus.
+New versions are reviewed through the staff library. The indexer uses a
+fenced lease and atomic version change. Staff search stores ranked references
+for at most one request per account and filters the referenced passages again
+on each read. Retired versions are unavailable to both audiences.
+
+Submission and reanalysis schedule duplicate scanning. The worker records a
+bounded scan, and staff requests re-rank authorized, earlier reports against
+current data. The default 90-day window, 150 m radius and 55 percent review
+cutoff can be overridden with the municipal duplicate_detection keys days,
+radius_m and threshold_percent. This cutoff applies only to duplicate review.
+Available category, time, lexical, geographic and same-model semantic signals
+are weighted independently. Both report locks are taken in UUID order before
+a human decision. No linked citizen details are sent to the other reporter.
+
+Analytics uses a dedicated read-only SQL role selected by FastAPI. Heads see
+reports currently assigned to their department. Unassigned mapped reports
+can still appear in the separate triage queue. Each tool uses a bounded
+received-date cohort in Asia/Hebron. Geographic cells require at least three
+reports. The staff browser can export the returned aggregates without a
+background export service. Only the backend can authorize the tool and
+record its audit entry.

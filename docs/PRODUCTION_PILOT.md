@@ -6,7 +6,71 @@ from approval for remote inspection, GitHub publication, database changes, Rende
 deployment, webhook cutover, or hosted AI. Use synthetic reports for the first
 live rehearsal.
 
-**Current rollout, 7 December 2026.** Production is at `0006` with both
+## Release candidate after 0008
+
+Use this section for the stacked release ending at `0017`. Earlier release
+instructions below describe individual pilot versions. Skip their migration,
+initialization, ingestion and webhook commands on an initialized pilot.
+
+1. Obtain release and target approval. Check the merged SHA, the live ledger,
+   historical migration audit, PostgreSQL 17, vector and pg_trgm availability
+   in public or extensions, and the operator's ability to create and grant
+   a NOLOGIN role. Stop on any unexpected revision, partial state or conflicting
+   role. Verify the approved recovery procedure and the maintenance window.
+2. Prepare the web build and the Mac checkout at the **same reviewed SHA**.
+   Keep the webhook URL, pending updates, role-specific logins and bucket.
+   The existing web image may reject newer heads. Stop the Mac worker,
+   coordinate the web cutover and preserve inbound retries. The candidate's
+   readiness requires 0017 when intake, workflow, tracking or Q&A is enabled.
+3. For an approved upgrade from 0008, use the verified operator environment
+   from the repository root. Never use either runtime login for migration.
+
+   ```sh
+   cd backend
+   uv sync --locked --group migrations --group embeddings
+   uv run --no-sync alembic -c ../supabase/alembic.ini current
+   uv run --no-sync alembic -c ../supabase/alembic.ini -x deployer=YOUR_OPERATOR_ID upgrade 0017
+   uv run --no-sync alembic -c ../supabase/alembic.ini current
+   ```
+
+   Verify a single 0017 row and upgrade audit entries 0009 through 0017,
+   role grants, RLS and unchanged legacy source hashes. Do not rebuild the
+   existing seven-document index. Use forward repair for populated revisions.
+   On failure, stop, preserve the ledger and keep all pending jobs intact.
+4. Deploy the reviewed image manually to the existing web service. Check
+   `/api/v1/health` and its `X-Balagh-Release` header against the full
+   Render commit, then `/api/v1/ready`. Confirm cookie login, scoped queue,
+   detail and sign-out over HTTPS. The existing Docker build supplies React.
+5. In the Mac's private `~/.local/share/balagh/production-runtime.env`, use
+   `BALAGH_EMBEDDING_MODEL_DIR` for the pinned cached model. Match the
+   approved `CITIZEN_LIFECYCLE_ENABLED` setting on both runtimes for managed
+   ingestion and staff search. The Mac's `--enable-workflow` launcher argument
+   corresponds to Render's `REPORT_WORKFLOW_ENABLED`. It also enables
+   background duplicate scans. Without E5, scoped deterministic ranking
+   remains available. Keep RunAtLoad and KeepAlive false. Start manually
+   with `balagh-worker start`, check `balagh-worker status` and verify
+   a fresh sample in staff administration. Stop with `balagh-worker stop`.
+6. Verify the normal report path with an approved synthetic report and
+   confirm immediate receipt, queue visibility, review and worker notification.
+   Check an interruption, a repeated confirmation and sign-out. Record warm
+   webhook p95 separately from cold start and client-visible delivery latency.
+7. Gate each provider separately. Report analysis requires an approved
+   timezone-aware ISO 8601 `REPORT_ANALYSIS_FROM` on both runtimes,
+   `REPORT_ANALYSIS_ENABLED=true` on both, and the administrator's municipal
+   setting. The cutoff applies to report analysis only. Review historical
+   media and outstanding Q&A jobs before enabling any other consumer.
+   Keep the Groq key on the Mac except for independently approved Render ASR.
+   Review public content, English answer instructions, provider terms and limits
+   before activating citizen answers. Run approved synthetic question, missing
+   evidence, retired source and provider failure scenarios before public use.
+
+The Telegram command menu can include `start`, `report`, `language`, `help`
+and `cancel`. Add `track` only with tracking and `ask` only with Q&A.
+Use `/info REFERENCE` from an information request notification. No webhook
+registration is required for these commands. Confirm the configured public
+bot still matches the website's Telegram links at cutover.
+
+**Historical rollout, 7 December 2026.** Production is at `0006` with both
 upgrade audit records verified. The owner approved these two migrations without
 a fresh backup. Deploy the reviewed `fix/17-pilot-reliability` commit manually on
 the existing Render web service. Keep `REPORT_WORKFLOW_ENABLED=false` there and
@@ -257,7 +321,7 @@ policy. Database changes, infrastructure actions, and live verification results
 belong in the private release record. Public GitHub records should omit credentials,
 test user IDs, signed URLs, report content, and copies of the private SRS.
 
-## Citizen lifecycle and Groq rollout
+## Historical rollout to 0008 and Groq configuration
 
 [Issue #21](https://github.com/M7mdNassar/Balagh/issues/21) adds revisions 0007
 and 0008. Keep both web and Mac Worker on the reviewed release before enabling
