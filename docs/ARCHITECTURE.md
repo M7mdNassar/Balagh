@@ -50,6 +50,15 @@ fenced lease and atomic version change. Staff search stores ranked references
 for at most one request per account and filters the referenced passages again
 on each read. Retired versions are unavailable to both audiences.
 
+Revision 0018 adds an operator-approved internal scope for unofficial
+municipality-wide guidance. The staff worker verifies current membership
+and role, retrieves only authorized INTERNAL chunks, and optionally sends
+the question and approved guidance to Groq. Department editions remain
+local excerpts. Answers require literal evidence and are withheld if any
+reference is no longer eligible. The authenticated API rechecks actor,
+tenant, department, version and validity. Telegram uses only the PUBLIC
+query path. Neither assistant can perform municipal actions.
+
 Submission and reanalysis schedule duplicate scanning. The worker records a
 bounded scan, and staff requests re-rank authorized, earlier reports against
 current data. The default 90-day window, 150 m radius and 55 percent review

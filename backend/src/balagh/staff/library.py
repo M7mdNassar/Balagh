@@ -1,4 +1,4 @@
-"""Staff-only extractive search and explicit publication of reviewed editions."""
+"""Staff-only grounded answers and explicit publication of reviewed editions."""
 
 from datetime import date
 from typing import Literal
@@ -7,8 +7,8 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from balagh.knowledge.publication import PUBLICATION_FILTER, REGISTRY_KEY
-from balagh.knowledge.search import PUBLICATION_JOIN
+from balagh.knowledge.model import VERSION
+from balagh.knowledge.search import INTERNAL_FILTER
 from balagh.staff.admin import administrator, audit, department_exists
 from balagh.staff.auth import Staff
 
@@ -25,6 +25,7 @@ class Draft(BaseModel):
 
 
 class Search(BaseModel):
+    locale: Literal["ar", "en"] = "ar"
     question: str = Field(min_length=2, max_length=400)
 
 
@@ -39,12 +40,13 @@ async def search(request: Request, service: Staff, body: Search) -> dict[str, UU
         query = uuid4()
         await conn.execute(
             """INSERT INTO staff_searches
-             (staff_id,municipality_id,department_id,admin,request_id,question)
-             VALUES (%s,%s,%s,%s,%s,%s)
+             (staff_id,municipality_id,department_id,admin,request_id,question,staff_role,locale)
+             VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
              ON CONFLICT(staff_id) DO UPDATE SET question=excluded.question,
              request_id=excluded.request_id,department_id=excluded.department_id,
              admin=excluded.admin,expires_at=excluded.expires_at,due_at=now(),
-             matches=NULL,token=NULL,attempts=0""",
+             matches=NULL,token=NULL,attempts=0,answer=NULL,
+             staff_role=excluded.staff_role,locale=excluded.locale""",
             (
                 actor.id,
                 actor.municipality_id,
@@ -52,6 +54,8 @@ async def search(request: Request, service: Staff, body: Search) -> dict[str, UU
                 actor.role == "ADMIN",
                 query,
                 body.question,
+                actor.role,
+                body.locale,
             ),
         )
         await audit(conn, actor, "LIBRARY_SEARCH", "STAFF_SEARCH", query)
@@ -66,14 +70,16 @@ async def results(query: UUID, request: Request, service: Staff) -> dict[str, ob
         actor = await service.actor(request, conn)
         job = await (
             await conn.execute(
-                """SELECT matches,
+                """SELECT matches,answer,
             attempts>=3 AND due_at<=now() AS failed FROM staff_searches
             WHERE request_id=%s AND municipality_id=%s AND staff_id=%s
-            AND admin=%s AND department_id IS NOT DISTINCT FROM %s AND expires_at>now()""",
+            AND staff_role=%s AND admin=%s AND expires_at>now()
+            AND department_id IS NOT DISTINCT FROM %s""",
                 (
                     query,
                     actor.municipality_id,
                     actor.id,
+                    actor.role,
                     actor.role == "ADMIN",
                     actor.department_id,
                 ),
@@ -86,33 +92,31 @@ async def results(query: UUID, request: Request, service: Staff) -> dict[str, ob
         rows = await (
             await conn.execute(
                 f"""
-          SELECT d.id,c.ordinal,c.content,d.content_hash,
-          coalesce(m.entry->>'title',e.title||' v'||e.number) AS title,d.visibility
+          SELECT d.id,c.ordinal,c.content,d.content_hash,e.title||' v'||e.number AS title,
+            d.visibility,e.operator_guidance IS NOT NULL AS guidance,hit.item->>'quote' AS quote,
+            hit.item->>'section' AS section
           FROM knowledge_documents d JOIN knowledge_chunks c
           ON (d.municipality_id,d.id)=(c.municipality_id,c.document_id)
-          {PUBLICATION_JOIN}
+          JOIN knowledge_editions e ON e.id=d.edition_id AND e.municipality_id=d.municipality_id
           JOIN staff_searches s ON s.request_id=%(query)s AND s.staff_id=%(actor)s
-            AND s.expires_at>now()
+            AND s.expires_at>now() AND s.municipality_id=d.municipality_id
           JOIN LATERAL jsonb_array_elements(s.matches) WITH ORDINALITY hit(item,pos)
             ON d.id=(hit.item->>'doc')::uuid AND c.ordinal=(hit.item->>'ordinal')::int
-          WHERE d.municipality_id=%(tenant)s AND d.active AND d.approved_at<=now()
-          AND ((d.visibility='PUBLIC' AND ({PUBLICATION_FILTER}))
-            OR (d.visibility='INTERNAL' AND e.visibility='INTERNAL' AND e.state='ACTIVE'
-              AND (e.valid_until IS NULL OR e.valid_until>(now() AT TIME ZONE 'Asia/Hebron')::date)
-              AND (%(admin)s OR e.department_id=%(department)s)))
-          ORDER BY hit.pos
-              LIMIT 8""",
+          WHERE d.municipality_id=%(tenant)s AND d.embedding_version=%(version)s
+          AND ({INTERNAL_FILTER}) ORDER BY hit.pos LIMIT 8""",
                 dict(
                     query=query,
                     actor=actor.id,
-                    registry=REGISTRY_KEY,
+                    version=VERSION,
                     tenant=actor.municipality_id,
                     admin=actor.role == "ADMIN",
-                    department=actor.department_id,
+                    dept=actor.department_id,
                 ),
             )
         ).fetchall()
-        return {"state": "READY", "hits": rows}
+        # Suppress the entire generated answer if even one source lost eligibility.
+        answer = job["answer"] if rows and len(rows) == len(job["matches"]) else None
+        return {"state": "READY", "hits": rows, "answer": answer}
 
 
 @router.get("")
@@ -122,7 +126,8 @@ async def catalog(request: Request, service: Staff) -> list[dict[str, object]]:
         return await (
             await conn.execute(
                 """SELECT id,title,visibility,department_id,
-            number,state,valid_until,series FROM knowledge_editions WHERE municipality_id=%s
+            number,state,valid_until,series,operator_guidance IS NOT NULL AS guidance
+            FROM knowledge_editions WHERE municipality_id=%s
             AND state<>'ARCHIVED' ORDER BY due_at DESC,id LIMIT 100""",
                 (actor.municipality_id,),
             )

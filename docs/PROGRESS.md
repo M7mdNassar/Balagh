@@ -1,5 +1,19 @@
 # Progress
 
+**13 December 2026 · [#30](https://github.com/M7mdNassar/Balagh/issues/30)**
+Production Alembic 0018 and its upgrade audit are verified. Published nine
+owner-authorized unofficial staff editions with 118 local E5 vectors.
+The checksum covering seven public documents and 27 embeddings was unchanged.
+An Arabic query with the restricted worker role returned separate public
+and internal results. The Jenin analysis setting and private Mac flags are
+enabled. The worker is stopped pending manual web deployment and startup.
+
+Focused PostgreSQL tests covered publication, scoped staff answers, withdrawal,
+public Q&A recovery, voice confirmation and correction. Synthetic Groq checks
+covered staff and public answers, analysis, vision and speech. A local Chrome
+fixture verified bilingual staff navigation and cited results. Live Render,
+Telegram and signed-in staff acceptance remain with the owner.
+
 **Production rollout, 7 December 2026** — Supabase is at Alembic `0006` with
 `0005` and `0006` upgrade audit records verified. The owner approved these two
 migrations without a fresh backup. The Mac worker uses a manual LaunchAgent and

@@ -6,7 +6,40 @@ from approval for remote inspection, GitHub publication, database changes, Rende
 deployment, webhook cutover, or hosted AI. Use synthetic reports for the first
 live rehearsal.
 
-## Release candidate after 0008
+## Staff assistant release (0018)
+
+Production has already advanced from 0017 to 0018. Do not repeat the upgrade
+or citizen import. The previous web image rejects 0018 at `/api/v1/ready`.
+Keep the existing `/api/v1/health` probe and deploy the matching API before
+starting the manual Mac worker. Check the release header and readiness.
+
+- On Render retain the existing Groq key for speech. Set `GROQ_ASR_ENABLED`,
+  `CITIZEN_LIFECYCLE_ENABLED`, `CITIZEN_RAG_ENABLED` and `REPORT_ANALYSIS_ENABLED`
+  to `true`. Use the exact Mac `REPORT_ANALYSIS_FROM` UTC value. Keep durable
+  processing and staff review on, fixtures off and the workflow flag unchanged.
+- On the Mac use the same lifecycle, citizen Q&A and analysis settings plus
+  `EMPLOYEE_RAG_ENABLED=true`, `GROQ_VISION_ENABLED=true`, the existing key,
+  E5 directory and private citizen prompt. The audited Jenin analysis switch
+  is enabled. The cutoff excludes older reports from analysis. Check pending
+  media and questions separately before starting. Sync the locked groups
+  with `cd backend && uv sync --locked --group migrations --group embeddings`.
+  Run `balagh-worker start`, `balagh-worker status` and `balagh-worker stop`
+  as needed. No new web service, embedding runtime on Render or webhook change.
+- Test with synthetic inputs. Open `/staff/library` as staff, verify the
+  unofficial label and citations, then check Telegram `/ask` returns only
+  public material. Review a voice transcript and try both correction and
+  acceptance. Verify staff retain control over report decisions.
+- For a **future approved change** only, run
+  `backend/.venv/bin/python -m balagh.knowledge.employee_import` at the
+  repository root to fingerprint the private 01–09 allowlist. After review,
+  repeat with `--approved-sha256 REVIEWED_DIGEST --project-ref PROJECT_REF`.
+  Changed content requires renewed authorization including hosted use.
+  The importer skips unchanged versions and atomically publishes new ones
+  after local embedding. Withdraw through the library. Never force a schema
+  downgrade over published material. To suspend hosted staff answers, set
+  `EMPLOYEE_RAG_ENABLED=false` on the Mac and restart the worker manually.
+
+## Historical release candidate after 0008
 
 Use this section for the stacked release ending at `0017`. Earlier release
 instructions below describe individual pilot versions. Skip their migration,

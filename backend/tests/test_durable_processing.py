@@ -252,6 +252,19 @@ def test_durable_revision_round_trip(postgres: dict[str, str]) -> None:
             ).fetchone() == ("fixture",)
 
 
+def test_voice_confirmation_advances_to_media_without_submission(
+    postgres: dict[str, str], services: tuple[Runtime, LocalAdapters]
+) -> None:
+    with TestClient(app) as client:
+        open_draft(client)
+        transcript = post(client, 4, voice={"file_id": "voice", "duration": 2})
+        assert "حفرة" in transcript["text"]
+        media = post(client, 5, button=action(transcript, "voice:"))
+        assert "ثلاث صور" in media["text"]
+        with psycopg.connect(make_conninfo(**postgres)) as connection:
+            assert connection.execute("SELECT count(*) FROM reports").fetchone() == (0,)
+
+
 def test_voice_images_and_atomic_submission(
     postgres: dict[str, str],
     services: tuple[Runtime, LocalAdapters],

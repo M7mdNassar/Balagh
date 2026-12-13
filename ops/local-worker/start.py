@@ -91,6 +91,7 @@ def main() -> None:
         "REPORT_ANALYSIS_ENABLED",
         "CITIZEN_LIFECYCLE_ENABLED",
         "CITIZEN_RAG_ENABLED",
+        "EMPLOYEE_RAG_ENABLED",
         "BALAGH_EMBEDDING_MODEL_DIR",
     ):
         if runtime.get(name):

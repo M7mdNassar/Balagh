@@ -20,7 +20,9 @@ class Indexer(Protocol):
     def encode_many(self, texts: list[str], *, query: bool = False) -> list[str]: ...
 
 
-def prepare(job: DictRow, encoder: Indexer) -> list[tuple[str, str]]:
+def prepare(
+    job: DictRow, encoder: Indexer, *, separate_sections: bool = False
+) -> list[tuple[str, str]]:
     key = "edition-" + str(job["series"])
     title = job["title"]
     # Only text is stored here. Publication scope is independently enforced by SQL.
@@ -29,7 +31,12 @@ def prepare(job: DictRow, encoder: Indexer) -> list[tuple[str, str]]:
     blocks = [Block(title, parts[0], label)]
     for i in range(1, len(parts), 2):
         blocks.append(Block(title + " › " + parts[i], parts[i + 1], label))
-    texts = [text for text, _ in passages(Document(key, title, blocks), encoder.passage_tokens)]
+    groups = [[block] for block in blocks] if separate_sections else [blocks]
+    texts = [
+        text
+        for group in groups
+        for text, _ in passages(Document(key, title, group), encoder.passage_tokens)
+    ]
     if not texts or len(texts) > 128:
         raise ValueError("Unsupported document size")
     return list(zip(texts, encoder.encode_many(texts), strict=True))

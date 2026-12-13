@@ -112,7 +112,9 @@ async def run_analysis(analysis: Analysis, stopped: asyncio.Event) -> None:
                 pass
 
 
-async def run_library(database: Database, settings: Settings, stopped: asyncio.Event) -> None:
+async def run_library(
+    database: Database, settings: Settings, stopped: asyncio.Event, client: http.AsyncClient
+) -> None:
     try:
         from balagh.knowledge.editions import run_editions
         from balagh.knowledge.embeddings import VERSION, shared
@@ -123,7 +125,12 @@ async def run_library(database: Database, settings: Settings, stopped: asyncio.E
             async with asyncio.TaskGroup() as tasks:
                 if settings.citizen_lifecycle_enabled:
                     tasks.create_task(run_editions(database, encoder, VERSION, stopped))
-                    tasks.create_task(run_searches(database, encoder, VERSION, stopped))
+                    generator = (
+                        Groq(client, settings.groq_api_key.get_secret_value())
+                        if settings.employee_rag_enabled and settings.groq_api_key
+                        else None
+                    )
+                    tasks.create_task(run_searches(database, encoder, VERSION, stopped, generator))
                 if settings.report_workflow_enabled:
                     tasks.create_task(run_scans(database, stopped, encoder))
     except Exception as exc:
@@ -187,7 +194,9 @@ async def main() -> None:
                     if (
                         settings.citizen_lifecycle_enabled or settings.report_workflow_enabled
                     ) and not settings.use_fixture_adapters:
-                        tasks.create_task(run_library(consumer.jobs.database, settings, stopped))
+                        tasks.create_task(
+                            run_library(consumer.jobs.database, settings, stopped, client)
+                        )
                     separate_images = settings.groq_vision_enabled and bool(settings.groq_api_key)
                     if separate_images:
                         tasks.create_task(run_images(consumer, stopped))
