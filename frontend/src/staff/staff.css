@@ -91,3 +91,28 @@
   .staff-queue :is(th, td) { padding: .65rem; }
   .staff-header > .brand { font-size: 1.25rem; }
 }
+.filters,.metrics{margin-block:1.3rem}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1rem}
+.metrics>a,.metrics>div{padding-inline-start:1rem;border-inline-start:3px solid #69bdab;text-decoration:none}
+.metrics strong{display:block;font-size:1.7rem;color:#064e49}
+.report-workspace{display:grid;gap:1.2rem;grid-template-columns:minmax(0,1fr) minmax(17rem,34%);align-items:start}
+.report-workspace>aside{grid-column:2;grid-row:1/4;position:sticky;top:1rem;max-height:calc(100dvh - 2rem);overflow:auto}
+.report-workspace:has(aside:empty){display:block}
+.report-workspace>section{min-width:0;overflow-wrap:anywhere}
+.staff-login{margin-block:clamp(1rem,8vh,6rem);max-width:28rem;margin-inline:auto}
+.staff-actions>*{max-width:100%}
+.staff-nav{position:sticky;top:1rem}
+@media(max-width:64rem){
+ .report-workspace{display:flex;flex-direction:column}
+ .report-workspace>*{width:100%}
+ .report-workspace>aside{position:static;max-height:none}
+ .staff-nav{position:static;flex-wrap:wrap}
+}
+@media(max-width:38rem){
+ .staff-queue,.staff-queue tbody,.staff-queue tr{display:block}
+ .staff-queue thead{position:absolute;clip-path:inset(100%);width:1px;height:1px}
+ .staff-queue tr{display:flex;flex-wrap:wrap;gap:.45rem;padding-block:.75rem;border-bottom:1px solid var(--line)}
+ .staff-queue tr td{border:none;display:block}
+ .staff-queue tr td:first-child{width:100%;font-weight:700}
+ .staff-queue tr td:last-child{color:var(--muted)}
+}

@@ -1,6 +1,6 @@
 import { t,pick, useLanguage, locale, LanguageSwitch, catalogName } from '../i18n'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useLocation, useMatch } from 'react-router'
+import { Link, useNavigate, useLocation, useMatch } from 'react-router'
 import Admin from './Admin'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -36,6 +36,7 @@ export function useResource<T>(path: string | null, revision = 0) {
     queryKey: ['staff', path],
     queryFn: ({ signal }) => api<T>(path!, { signal }),
     enabled: path !== null,
+    staleTime:path?.startsWith('/staff/reports?')||path?.endsWith('/overview')?30000:15000,
   })
   useEffect(() => {
     if (previous.current !== revision && path) {
@@ -54,7 +55,10 @@ function useQueueOffset() {
 }
 
 function queueLink(offset: number) {
-  return offset ? `/staff?offset=${offset}` : '/staff'
+  const params=new URLSearchParams(location.search)
+  if(offset) params.set('offset',String(offset))
+  else params.delete('offset')
+  return '/staff'+(params.size?'?'+params:'')
 }
 
 function ReadError({ error, failure, retry, onExpired }: {
@@ -102,11 +106,54 @@ function Login({ onLogin }: { onLogin: (identity: Identity) => void }) {
   </section>
 }
 
+function views(){
+  return {all:pick('الكل','All'),overdue:t('متأخر'),verification:pick('للتحقق','Verification'),
+    critical:t('حرج'),unassigned:pick('بانتظار الإسناد','Unassigned')}
+}
+
+function Overview() {
+  const {data,error,retry}=useResource<{open:number;overdue:number;critical:number;unassigned:number;verification:number;alerts:QueueReport[]|null}>('/staff/reports/overview')
+  return <section className="staff-card"><h1>{pick('نظرة عامة','Work overview')}</h1>
+    {error?<button onClick={retry}>{error} · {t('إعادة المحاولة')}</button>:!data?<p role="status">…</p>:<>
+      <div className="metrics">{(['open','overdue','critical','verification','unassigned'] as const).map(k=>
+        <Link key={k} to={'/staff?view='+k}>
+          <strong>{data[k].toLocaleString(locale())}</strong>{k==='open'?pick('مفتوحة','Open'):views()[k]}
+        </Link>)}</div>
+      <h2>{pick('تحتاج انتباهك','Needs your attention')}</h2>
+      <ul className="tracking-list">{data.alerts?.map(a=><li key={a.id}><Link to={'/staff/reports/'+a.id}>
+        <bdi>{a.reference}</bdi><span>{label(a.status)} · {label(a.priority)} {a.overdue&&t('متأخر')}</span>
+      </Link></li>)}</ul>
+      {!data.alerts?.length&&<p>{pick('لا تنبيهات حالياً','No alerts right now')}</p>}
+    </>}
+  </section>
+}
+
 function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => void }) {
   const offset = useQueueOffset()
-  const { data, error, failure, retry } = useResource<QueueReport[]>(`/staff/reports?offset=${offset}`)
+  const location=useLocation()
+  const params=new URLSearchParams(location.search)
+  const navigate=useNavigate()
+  const { data, error, failure, retry } = useResource<QueueReport[]>('/staff/reports?'+(params.toString()||'offset=0'))
   return <section className="staff-card">
     <h1>{t("قائمة البلاغات")}</h1>
+    <form key={location.search} className="staff-actions filters" onSubmit={e=>{
+      e.preventDefault()
+      const values=new URLSearchParams()
+      new FormData(e.currentTarget).forEach((v,k)=>{if(v) values.set(k,String(v))})
+      navigate('/staff?'+values.toString())
+    }}>
+      <input type="search" name="q" maxLength={80} placeholder={pick('مرجع أو تصنيف','Reference or category')} aria-label={pick('بحث','Search')} defaultValue={params.get('q')||''}/>
+      <select aria-label={t("الحالة")} name="state" defaultValue={params.get("state")||""}>
+        <option value="">{t('الحالة')}</option>{['SUBMITTED','NEEDS_INFORMATION','UNDER_REVIEW','ACCEPTED','REJECTED','IN_PROGRESS','RESOLVED','CLOSED'].map(s=><option key={s} value={s}>{label(s)}</option>)}
+      </select>
+      <select aria-label={pick('عرض','View')} name="view" defaultValue={params.get('view')||'all'}>
+        {Object.entries({...views(),open:pick('مفتوحة','Open')}).map(([key,value])=><option key={key} value={key}>{value}</option>)}
+      </select>
+      <select name="order" aria-label={pick("الترتيب","Order")} defaultValue={params.get('order')||'new'}>
+        <option value="new">{pick("الأحدث","Newest")}</option><option value="old">{pick("الأقدم","Oldest")}</option>
+      </select>
+      <button className="staff-primary">{pick('بحث','Search')}</button><Link to="/staff">{pick('مسح','Clear')}</Link>
+    </form>
     <p className="staff-muted">{t("راجع البلاغات الواردة وتابع حالتها.")}</p>
     {error && <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />}
     {!error && !data && <p role="status">{t("جارٍ تحميل البلاغات…")}</p>}
@@ -114,7 +161,7 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
     {!error && !!data?.length && <div className="staff-table-scroll"><table className="staff-queue" role="table">
       <thead><tr><th>{t("الرقم المرجعي")}</th><th>{t("التصنيف")}</th><th>{t("الحالة")}</th><th>{t("الأولوية")}</th><th>{t("تاريخ البلاغ")}</th></tr></thead>
       <tbody>{data.map((entry) => <tr key={entry.id}>
-        <td><Link to={`/staff/reports/${entry.id}${offset ? `?offset=${offset}` : ''}`}
+        <td><Link to={`/staff/reports/${entry.id}${location.search}`}
           title={entry.reference} aria-label={`${pick("البلاغ","Report")} ${entry.reference}`}>
           <bdi dir="ltr">{entry.reference.length > 20 ? `…${entry.reference.slice(-10)}` : entry.reference}</bdi>
         </Link></td>
@@ -437,9 +484,10 @@ function Detail({ reportId, identity, onExpired }: {
     retry()
     void queryClient.invalidateQueries({
       predicate: ({ queryKey }) => queryKey[0] === 'staff' &&
-        typeof queryKey[1] === 'string' && queryKey[1].startsWith('/staff/reports?'),
+        typeof queryKey[1] === 'string' && (queryKey[1].startsWith('/staff/reports?')||queryKey[1].endsWith('/overview')),
     })
   }
+  const [note,setNote]=useState("")
   const back = <Link to={queueLink(offset)}>{t("العودة إلى قائمة البلاغات")}</Link>
   if (error || !data) return <section className="staff-card">
     {back}
@@ -455,7 +503,9 @@ function Detail({ reportId, identity, onExpired }: {
       setCopyStatus(t("تعذّر النسخ التلقائي. حدّد الرقم المرجعي لنسخه."))
     }
   }
-  return <>
+  return <div className="report-workspace">
+    <aside>{data.workflow_enabled && <Workflow reportId={reportId} identity={identity} onExpired={onExpired}
+      onChange={changed} />}</aside>
     <section className="staff-card">
       {back}
       <h1>{t("تفاصيل البلاغ")}</h1>
@@ -464,6 +514,7 @@ function Detail({ reportId, identity, onExpired }: {
         <button type="button" onClick={() => { void copyReference(data.reference) }}>{t("نسخ الرقم المرجعي")}</button>
         {copyStatus && <span role="status">{copyStatus}</span>}
       </div>
+      {data.assignment&&<p>{data.assignment.department} · {data.assignment.employee||pick('غير مسند','Unassigned')}</p>}
       <dl className="staff-facts">
         <div><dt>{t("الحالة الرسمية")}</dt><dd>{label(data.status)}</dd></div>
         <div><dt>{t("الأولوية الرسمية")}</dt><dd>{label(data.priority)}</dd></div>
@@ -485,11 +536,19 @@ function Detail({ reportId, identity, onExpired }: {
       {data.notes.length > 0 && <><h2>{t("ملاحظات داخلية")}</h2><ul>{data.notes.map((item, index) =>
         <li key={`${item.created_at}-${index}`}>{item.body} · {date(item.created_at)}</li>,
       )}</ul></>}
+      {data.workflow_enabled&&<form className="staff-reason" onSubmit={async e=>{
+        e.preventDefault()
+        const form=e.currentTarget
+        try{ await api('/staff/reports/'+reportId+'/notes',write(identity,{body:new FormData(form).get('note')}))
+          form.reset();setNote(t('تم الحفظ.'));changed()
+        }catch(err){setNote(message(err))}
+      }}>
+        <label>{pick('ملاحظة داخلية للموظفين فقط','Internal staff note')}<textarea required name="note" maxLength={1500}/></label>
+        <button>{pick('إضافة ملاحظة','Add note')}</button><p role="status">{note}</p>
+      </form>}
     </section>
-    {data.workflow_enabled && <Workflow reportId={reportId} identity={identity} onExpired={onExpired}
-      onChange={changed} />}
     <Review reportId={reportId} identity={identity} attachments={data.attachments} onDecision={changed} />
-  </>
+  </div>
 }
 
 export default function StaffPortal() {
@@ -498,6 +557,7 @@ export default function StaffPortal() {
   const [error, setError] = useState('')
   const client = useQueryClient()
   const reportId = useMatch('/staff/reports/:reportId')?.params.reportId
+  const overview=useMatch("/staff/overview")
   const admin = useMatch('/staff/admin')
   function expire() {
     void client.cancelQueries({ queryKey: ['staff'] })
@@ -536,14 +596,15 @@ export default function StaffPortal() {
     </header>
     <div className={identity ? 'staff-layout' : 'staff-layout staff-layout-login'}>
       {identity && <nav className="staff-nav" aria-label={t("تنقل الموظفين")}>
-        <Link to="/staff" aria-current={!admin ? 'page' : undefined}>{t("البلاغات")}</Link>
+        <Link to="/staff/overview" aria-current={overview?'page':undefined}>{pick("نظرة عامة","Overview")}</Link>
+        <Link to="/staff" aria-current={!overview&&!admin ? 'page' : undefined}>{t("البلاغات")}</Link>
         {identity.administration_enabled && <Link to="/staff/admin" aria-current={admin ? 'page' : undefined}>{t("إدارة البلدية")}</Link>}
       </nav>}
       <main className="staff-main">
         {error && <p role="alert" className="staff-error">{error}</p>}
         {identity === undefined && <p role="status">{t("جارٍ التحقق من الجلسة…")}</p>}
         {identity === null && <Login onLogin={(value) => { setError(''); setIdentity(value) }} />}
-        {identity && (reportId
+        {identity && (overview?<Overview/>:reportId
           ? <Detail key={reportId} reportId={reportId} identity={identity} onExpired={expire} />
           : admin && identity.administration_enabled
             ? <Admin identity={identity} onExpired={expire} />

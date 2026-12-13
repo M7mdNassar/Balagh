@@ -86,7 +86,17 @@ app.include_router(staff_workflow_router, prefix="/api/v1")
 
 
 PRIVATE_PATHS = ("/api/v1/auth/", "/api/v1/staff/", "/api/v1/reports/", "/api/v1/citizen/")
-SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"}
+SUPPORTED_SCHEMA_REVISIONS = {
+    "0004",
+    "0005",
+    "0006",
+    "0007",
+    "0008",
+    "0009",
+    "0010",
+    "0011",
+    "0012",
+}
 
 
 @app.middleware("http")
@@ -182,6 +192,7 @@ async def readiness(request: Request) -> Health:
 @app.get("/", include_in_schema=False)
 @app.get("/track", include_in_schema=False)
 @app.get("/track/{report_id}", include_in_schema=False)
+@app.get("/staff/overview", include_in_schema=False)
 @app.get("/staff/admin", include_in_schema=False)
 @app.get("/staff", include_in_schema=False)
 @app.get("/staff/reports/{report_id}", include_in_schema=False)

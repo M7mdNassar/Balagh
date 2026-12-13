@@ -101,3 +101,7 @@ selection (0011), reusable web language switching and translated catalog labels.
 Issue 27 adds a bilingual service landing page, an original neighbourhood
 illustration, self-hosted Arabic and Latin type, service-aware Telegram deep
 links and improved personal tracking.
+
+Issue 28 adds role-scoped work summaries, live attention queues, mapped
+pre-assignment review, filters, sorting, assignment details and internal
+notes (0012). The alert list is derived from current report state.
