@@ -167,7 +167,7 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
     owner = make_conninfo(**postgres)
     vector = "[" + ",".join(["1", *(["0"] * 383)]) + "]"
     with psycopg.connect(owner) as conn:
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0016",)
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0017",)
         conn.execute("SET LOCAL search_path=pg_catalog,public,extensions")
         conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
         conn.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")

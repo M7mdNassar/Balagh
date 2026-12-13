@@ -22,6 +22,9 @@ VECTOR = "[" + ",".join(["1"] + ["0"] * 383) + "]"
 
 
 class Model:
+    def encode(self, text: str, *, query: bool) -> str:
+        return VECTOR
+
     def passage_tokens(self, text: str) -> int:
         return len(text.split()) + 2
 
@@ -92,10 +95,20 @@ def test_editions(release: Release) -> None:
         assert asyncio.run(index_one(db, Model(), "fixture"))
         return doc
 
-    publish("INTERNAL")
+    from balagh.knowledge.staff_search import search_one
+
+    internal = publish("INTERNAL")
     assert not lookup()
     result = client.post(path + "/search", json={"question": "المياه"})
-    assert result.status_code == 200 and len(result.json()) == 1, result.text
+    assert result.status_code == 202
+    query = path + "/search/" + result.json()["id"]
+    assert client.get(query).json()["state"] == "PENDING"
+    assert asyncio.run(search_one(db, Model(), "fixture"))
+    assert len(client.get(query).json()["hits"]) == 1
+    assert client.post(f"{path}/{internal}/retire").status_code == 204
+    assert not client.get(query).json()["hits"]
+    assert client.post(f"{path}/{internal}/reactivate").status_code == 204
+    assert not lookup()
     doc = publish("PUBLIC")
     assert len(lookup()) == 1
     assert asyncio.run(sources_active(db, tenant, [UUID(doc)]))

@@ -116,12 +116,14 @@ async def run_library(database: Database, settings: Settings, stopped: asyncio.E
     try:
         from balagh.knowledge.editions import run_editions
         from balagh.knowledge.embeddings import VERSION, shared
+        from balagh.knowledge.staff_search import run_searches
 
         if settings.balagh_embedding_model_dir:
             encoder = await asyncio.to_thread(shared, settings.balagh_embedding_model_dir)
             async with asyncio.TaskGroup() as tasks:
                 if settings.citizen_lifecycle_enabled:
                     tasks.create_task(run_editions(database, encoder, VERSION, stopped))
+                    tasks.create_task(run_searches(database, encoder, VERSION, stopped))
                 if settings.report_workflow_enabled:
                     tasks.create_task(run_scans(database, stopped, encoder))
     except Exception as exc:

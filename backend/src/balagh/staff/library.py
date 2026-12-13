@@ -28,30 +28,83 @@ class Search(BaseModel):
     question: str = Field(min_length=2, max_length=400)
 
 
-@router.post("/search")
-async def search(request: Request, service: Staff, body: Search) -> list[dict[str, object]]:
+@router.post("/search", status_code=202)
+async def search(request: Request, service: Staff, body: Search) -> dict[str, UUID]:
+    if not request.app.state.settings.citizen_lifecycle_enabled:
+        raise HTTPException(404)
+    if len(body.question.strip()) < 2 or "\x00" in body.question:
+        raise HTTPException(422)
+    async with service.database.transaction() as conn:
+        actor = await service.actor(request, conn, write=True)
+        query = uuid4()
+        await conn.execute(
+            """INSERT INTO staff_searches
+             (staff_id,municipality_id,department_id,admin,request_id,question)
+             VALUES (%s,%s,%s,%s,%s,%s)
+             ON CONFLICT(staff_id) DO UPDATE SET question=excluded.question,
+             request_id=excluded.request_id,department_id=excluded.department_id,
+             admin=excluded.admin,expires_at=excluded.expires_at,due_at=now(),
+             matches=NULL,token=NULL,attempts=0""",
+            (
+                actor.id,
+                actor.municipality_id,
+                actor.department_id,
+                actor.role == "ADMIN",
+                query,
+                body.question,
+            ),
+        )
+        await audit(conn, actor, "LIBRARY_SEARCH", "STAFF_SEARCH", query)
+        return {"id": query}
+
+
+@router.get("/search/{query}")
+async def results(query: UUID, request: Request, service: Staff) -> dict[str, object]:
     if not request.app.state.settings.citizen_lifecycle_enabled:
         raise HTTPException(404)
     async with service.database.transaction() as conn:
-        actor = await service.actor(request, conn, write=True)
+        actor = await service.actor(request, conn)
+        job = await (
+            await conn.execute(
+                """SELECT matches,
+            attempts>=3 AND due_at<=now() AS failed FROM staff_searches
+            WHERE request_id=%s AND municipality_id=%s AND staff_id=%s
+            AND admin=%s AND department_id IS NOT DISTINCT FROM %s AND expires_at>now()""",
+                (
+                    query,
+                    actor.municipality_id,
+                    actor.id,
+                    actor.role == "ADMIN",
+                    actor.department_id,
+                ),
+            )
+        ).fetchone()
+        if not job:
+            raise HTTPException(404)
+        if job["matches"] is None:
+            return {"state": "FAILED" if job["failed"] else "PENDING", "hits": []}
         rows = await (
             await conn.execute(
-                f"""WITH q AS (
-          SELECT plainto_tsquery('simple',%(question)s) AS terms)
+                f"""
           SELECT d.id,c.ordinal,c.content,d.content_hash,
           coalesce(m.entry->>'title',e.title||' v'||e.number) AS title,d.visibility
           FROM knowledge_documents d JOIN knowledge_chunks c
           ON (d.municipality_id,d.id)=(c.municipality_id,c.document_id)
-          {PUBLICATION_JOIN} CROSS JOIN q
+          {PUBLICATION_JOIN}
+          JOIN staff_searches s ON s.request_id=%(query)s AND s.staff_id=%(actor)s
+            AND s.expires_at>now()
+          JOIN LATERAL jsonb_array_elements(s.matches) WITH ORDINALITY hit(item,pos)
+            ON d.id=(hit.item->>'doc')::uuid AND c.ordinal=(hit.item->>'ordinal')::int
           WHERE d.municipality_id=%(tenant)s AND d.active AND d.approved_at<=now()
           AND ((d.visibility='PUBLIC' AND ({PUBLICATION_FILTER}))
             OR (d.visibility='INTERNAL' AND e.visibility='INTERNAL' AND e.state='ACTIVE'
               AND (e.valid_until IS NULL OR e.valid_until>(now() AT TIME ZONE 'Asia/Hebron')::date)
               AND (%(admin)s OR e.department_id=%(department)s)))
-          AND c.lexical @@ q.terms ORDER BY ts_rank(c.lexical,q.terms) DESC,d.id,c.ordinal
+          ORDER BY hit.pos
               LIMIT 8""",
                 dict(
-                    question=body.question,
+                    query=query,
+                    actor=actor.id,
                     registry=REGISTRY_KEY,
                     tenant=actor.municipality_id,
                     admin=actor.role == "ADMIN",
@@ -59,8 +112,7 @@ async def search(request: Request, service: Staff, body: Search) -> list[dict[st
                 ),
             )
         ).fetchall()
-        await audit(conn, actor, "LIBRARY_SEARCH", "STAFF", actor.id)
-        return rows
+        return {"state": "READY", "hits": rows}
 
 
 @router.get("")
@@ -71,7 +123,7 @@ async def catalog(request: Request, service: Staff) -> list[dict[str, object]]:
             await conn.execute(
                 """SELECT id,title,visibility,department_id,
             number,state,valid_until,series FROM knowledge_editions WHERE municipality_id=%s
-            ORDER BY due_at DESC,id LIMIT 100""",
+            AND state<>'ARCHIVED' ORDER BY due_at DESC,id LIMIT 100""",
                 (actor.municipality_id,),
             )
         ).fetchall()
@@ -147,7 +199,10 @@ async def draft(request: Request, service: Staff, body: Draft) -> dict[str, UUID
 
 @router.post("/{doc}/{action}", status_code=204)
 async def transition(
-    doc: UUID, action: Literal["approve", "retire", "archive"], request: Request, service: Staff
+    doc: UUID,
+    action: Literal["approve", "retire", "archive", "reactivate"],
+    request: Request,
+    service: Staff,
 ) -> None:
     async with service.database.transaction() as conn:
         actor = await administrator(request, service, conn, write=True)
@@ -155,7 +210,17 @@ async def transition(
         await conn.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("library:" + str(tenant),)
         )
-        if action == "approve":
+        if action == "reactivate":
+            result = await conn.execute(
+                """UPDATE knowledge_editions e SET state='ACTIVE',
+                approved_by=%s,approved_at=now() WHERE id=%s AND municipality_id=%s
+                AND state='RETIRED' AND (valid_until IS NULL OR
+                    valid_until>(now() AT TIME ZONE 'Asia/Hebron')::date)
+                AND NOT EXISTS(SELECT FROM knowledge_editions v WHERE v.series=e.series
+                AND v.municipality_id=e.municipality_id AND v.number>e.number)""",
+                (actor.id, doc, tenant),
+            )
+        elif action == "approve":
             result = await conn.execute(
                 """UPDATE knowledge_editions e SET state='QUEUED',
                 approved_by=%s,approved_at=now(),attempts=0,due_at=now()

@@ -133,6 +133,9 @@ class Knowledge:
                     continue
             except DatabaseError as error:
                 logger.warning("knowledge_database_unavailable error=%s", type(error).__name__)
+            except Exception as error:
+                # Leave the lease recoverable even if an optional native runtime fails.
+                logger.error("knowledge_attempt_interrupted error=%s", type(error).__name__)
             try:
                 await asyncio.wait_for(stopped.wait(), timeout=3)
             except TimeoutError:
@@ -245,6 +248,8 @@ class Knowledge:
             embedding = await asyncio.to_thread(encoder.encode, job["question"], query=True)
         except ValueError:
             return unavailable(), []
+        except Exception as exc:
+            raise AdapterError("embedding_runtime", transient=True) from exc
         rows = await retrieve(self.db, job["municipality_id"], version, embedding, job["question"])
         if not rows or not self.prompt:
             return unavailable(), []
