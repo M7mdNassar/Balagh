@@ -722,7 +722,29 @@ class Intake:
                     inline_keyboard=[[Button(text=choose("رجوع", "Back"), callback_data="home")]]
                 ),
             ), None
-        if self.tracking_origin and (text == "/track" or event.callback == "track"):
+        if not self.citizen_rag_enabled and (
+            text == "/ask" or text.startswith("/ask ") or event.callback == "ask"
+        ):
+            if draft["question_until"]:
+                await self._question_mode(connection, draft, False)
+            return Prompt(
+                chat_id=recipient,
+                text=choose(
+                    "خدمة الأسئلة غير متاحة الآن. أرسل /start للمتابعة.",
+                    "Questions are unavailable. Send /start to continue.",
+                ),
+            ), None
+        if text == "/track" or event.callback == "track":
+            if draft["question_until"]:
+                await self._question_mode(connection, draft, False)
+            if not self.tracking_origin:
+                return Prompt(
+                    chat_id=recipient,
+                    text=choose(
+                        "التتبع غير متاح الآن. أرسل /start للمتابعة.",
+                        "Tracking is unavailable. Send /start to continue.",
+                    ),
+                ), None
             token = await issue_token(
                 connection, self.municipality_id, draft["citizen_id"], self.tracking_ttl
             )

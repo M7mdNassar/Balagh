@@ -624,6 +624,10 @@ def test_question_preserves_draft(
         assert conn.execute("SELECT question FROM knowledge_questions").fetchall() == [
             ("كيف أتابع بلاغي؟",)
         ]
+        runtime.intake.citizen_rag_enabled = False
+        assert "غير متاحة" in post(client, 9, text="/start ask")["text"]
+        assert "التتبع" in post(client, 10, text="/track")["text"]
+        assert conn.execute("SELECT description FROM report_drafts").fetchone() == (None,)
         assert conn.execute("SELECT id,client_nonce FROM report_drafts").fetchone() == before
 
 

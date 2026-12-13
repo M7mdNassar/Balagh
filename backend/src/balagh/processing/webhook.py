@@ -85,7 +85,7 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
     if ingress.throttled(event, started):
         return Prompt(
             chat_id=event.sender.id,
-            text="أرسلت عدة طلبات خلال وقت قصير. انتظر دقيقة ثم حاول مجدداً.",
+            text="انتظر دقيقة ثم حاول مجدداً.\nPlease wait a minute and try again.",
         ).model_dump(exclude_none=True)
     timings = DatabaseTimings()
     token = database_timings.set(timings)
