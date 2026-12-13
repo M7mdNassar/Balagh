@@ -7,11 +7,10 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from balagh.pilot_preflight import target_dsn
 from dotenv import dotenv_values
 from psycopg import Error as DatabaseError
 from psycopg.conninfo import conninfo_to_dict
-
-from balagh.pilot_preflight import target_dsn
 
 
 def main() -> None:
@@ -29,7 +28,9 @@ def main() -> None:
             raise ValueError
         runtime = dotenv_values(runtime_file, interpolate=False)
         local = dotenv_values(root / ".env", interpolate=False)
-        dsn = target_dsn(runtime.get("BALAGH_WORKER_DATABASE_URL") or "", args.project_ref)
+        dsn = target_dsn(
+            runtime.get("BALAGH_WORKER_DATABASE_URL") or "", args.project_ref
+        )
         info = conninfo_to_dict(dsn)
         project = urlsplit(local.get("SUPABASE_URL") or "")
         origin = urlsplit(args.origin)
@@ -66,7 +67,9 @@ def main() -> None:
         parser.exit(1, "The local Balagh worker is already running.\n")
     os.set_inheritable(lock.fileno(), True)
     environment = {
-        key: value for key, value in os.environ.items() if key in {"HOME", "LANG", "PATH", "TMPDIR"}
+        key: value
+        for key, value in os.environ.items()
+        if key in {"HOME", "LANG", "PATH", "TMPDIR"}
     }
     environment.update(
         PROCESSING_DATABASE_URL=dsn,
@@ -82,13 +85,19 @@ def main() -> None:
         WORKER_LOG_FILE=str(private / "worker.jsonl"),
     )
     for name in (
-        "GROQ_API_KEY", "GROQ_VISION_ENABLED", "REPORT_ANALYSIS_ENABLED",
-        "CITIZEN_RAG_ENABLED", "BALAGH_EMBEDDING_MODEL_DIR",
+        "REPORT_ANALYSIS_FROM",
+        "GROQ_API_KEY",
+        "GROQ_VISION_ENABLED",
+        "REPORT_ANALYSIS_ENABLED",
+        "CITIZEN_RAG_ENABLED",
+        "BALAGH_EMBEDDING_MODEL_DIR",
     ):
         if runtime.get(name):
             environment[name] = runtime[name]
     os.chdir(root / "backend")
-    os.execve(sys.executable, [sys.executable, "-B", "-m", "balagh.worker"], environment)
+    os.execve(
+        sys.executable, [sys.executable, "-B", "-m", "balagh.worker"], environment
+    )
 
 
 if __name__ == "__main__":

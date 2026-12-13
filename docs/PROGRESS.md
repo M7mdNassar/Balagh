@@ -82,3 +82,11 @@ the unavailable community guide and hypothetical report statuses. The focused
 disposable PostgreSQL check covers source scope, expiry, answer citations and
 queue recovery using a mocked provider. Live Groq and Render verification
 remain owner-operated.
+
+### Incremental release after PR 24
+
+Local work starts from merged 0721ae7. Issue 17 adds a release header, private
+startup hints, report creation auditing (0009), notification wording, disabled
+vision cancellation and session cache cleanup. Issue 18 requires an explicit
+timezone-aware REPORT_ANALYSIS_FROM on both runtimes before hosted analysis.
+These are candidate changes, separate from the last observed live revision 0008.

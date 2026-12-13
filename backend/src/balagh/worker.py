@@ -133,10 +133,11 @@ async def main() -> None:
                 dsn = settings.processing_database_url
                 if dsn and settings.use_fixture_adapters:
                     analysis = Analysis(Jobs(Database(dsn.get_secret_value())))
-                elif dsn and settings.groq_api_key:
+                elif dsn and settings.groq_api_key and settings.report_analysis_from:
                     analysis = Analysis(
                         Jobs(Database(dsn.get_secret_value())),
                         GroqReview(Groq(client, settings.groq_api_key.get_secret_value())),
+                        eligible_from=settings.report_analysis_from,
                     )
                 else:
                     logger.warning("analysis_disabled_missing_configuration")

@@ -6,9 +6,11 @@ from balagh.core.config import Settings
 from balagh.main import app
 
 
-def test_health() -> None:
+def test_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "a" * 40)
     with TestClient(app) as client:
         response = client.get("/api/v1/health")
+    assert response.headers["X-Balagh-Release"] == "a" * 40
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 

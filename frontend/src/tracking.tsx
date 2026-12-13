@@ -87,6 +87,17 @@ export default function CitizenPortal() {
   const navigate = useNavigate()
   const client = useQueryClient()
   const report = useMatch('/track/:reportId')?.params.reportId
+  const [expired, setExpired] = useState(false)
+  useEffect(() => {
+    function expire() {
+      setExpired(true)
+      void client.cancelQueries({queryKey:['citizen']})
+      client.removeQueries({queryKey:['citizen']})
+      void navigate('/track',{replace:true})
+    }
+    window.addEventListener('citizen-expired',expire)
+    return () => window.removeEventListener('citizen-expired',expire)
+  },[client,navigate])
   const initial = useRef(false)
   const [exchanging, setExchanging] = useState(() => new URLSearchParams(location.hash.slice(1)).has('t'))
   const [notice, setNotice] = useState('')
@@ -106,7 +117,7 @@ export default function CitizenPortal() {
   }, [client])
 
   const query = useQuery({
-    queryKey: ['citizen','reports'], enabled: !exchanging && !report,
+    queryKey: ['citizen','reports'], enabled: !expired && !exchanging && !report,
     queryFn: ({ signal }) => api<Summary[]>('/citizen/reports', { signal }),
   })
   const logout = useMutation({
@@ -119,7 +130,7 @@ export default function CitizenPortal() {
       await client.invalidateQueries({ queryKey: ['citizen'] })
     },
   })
-  const needsLink = query.error instanceof ApiError && [401, 404].includes(query.error.status)
+  const needsLink = expired || (query.error instanceof ApiError && [401, 404].includes(query.error.status))
   return <div className="public-shell" dir="rtl" lang="ar">
     <header className="public-nav">
       <Link to="/" className="brand">بلاغ</Link>
@@ -132,13 +143,13 @@ export default function CitizenPortal() {
         <Report key={report} reportId={report} /> :
         <section className="staff-card tracking-card">
           <h1>بلاغاتي</h1>
-          {query.isPending && <p role="status">جارٍ تحميل البلاغات…</p>}
+          {!expired && query.isPending && <p role="status">جارٍ تحميل البلاغات…</p>}
           {needsLink && <><p>اطلب رابط متابعة خاصاً من البوت باستخدام <bdi>/track</bdi>.</p>
             <a href="https://t.me/BalaghPS_Bot" className="cta">افتح البوت</a></>}
           {query.error && !needsLink && <><p role="alert" className="staff-error">{message(query.error)}</p>
             <button onClick={() => void query.refetch()}>إعادة المحاولة</button></>}
           {!query.error && query.data?.length === 0 && <p>ليس لديك بلاغات مسجّلة بعد.</p>}
-          {!!query.data?.length && !query.error && <ul className="tracking-list">
+          {!expired && !!query.data?.length && !query.error && <ul className="tracking-list">
             {query.data.map((entry) => <li key={entry.id}><Link to={`/track/${entry.id}`}>
               <span><strong>{entry.category}</strong><small>{date(entry.received_at)}</small></span>
               <span><strong>{status(entry.status)}</strong><small><bdi>{entry.reference}</bdi></small></span>

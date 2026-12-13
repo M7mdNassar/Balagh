@@ -507,13 +507,14 @@ export default function StaffPortal() {
     setIdentity(null)
   }
   useEffect(() => {
+    window.addEventListener('staff-expired', expire)
     const controller = new AbortController()
     api<Identity>('/auth/me', { signal: controller.signal }).then(setIdentity).catch((failure: unknown) => {
       if (controller.signal.aborted) return
       if (!(failure instanceof ApiError) || failure.status !== 401) setError(message(failure))
       setIdentity(null)
     })
-    return () => controller.abort()
+    return () => { controller.abort(); window.removeEventListener('staff-expired', expire) }
   }, [])
 
   async function logout() {

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -36,7 +37,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
     app.state.settings = settings
     configure_logging()
-    logging.getLogger(__name__).info("API started")
+    logging.getLogger(__name__).info(
+        "API started",
+        extra={
+            "fields": {
+                "intake": settings.durable_processing_enabled,
+                "staff": settings.staff_review_enabled,
+                "workflow": settings.report_workflow_enabled,
+                "tracking": settings.citizen_lifecycle_enabled,
+                "questions": settings.citizen_rag_enabled,
+                "asr": bool(
+                    settings.groq_asr_enabled
+                    and settings.groq_api_key
+                    and not settings.use_fixture_adapters
+                ),
+            }
+        },
+    )
     app.state.web_assets = None
     if settings.web_dist_dir:
         if not (settings.web_dist_dir / "index.html").is_file():
@@ -69,7 +86,7 @@ app.include_router(staff_workflow_router, prefix="/api/v1")
 
 
 PRIVATE_PATHS = ("/api/v1/auth/", "/api/v1/staff/", "/api/v1/reports/", "/api/v1/citizen/")
-SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005", "0006", "0007", "0008"}
+SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005", "0006", "0007", "0008", "0009"}
 
 
 @app.middleware("http")
@@ -119,7 +136,11 @@ class Health(BaseModel):
 
 
 @app.get("/api/v1/health")
-def health() -> Health:
+def health(request: Request, response: Response) -> Health:
+    commit = request.app.state.settings.render_git_commit
+    if re.fullmatch("[a-f0-9]{40}", commit):
+        response.headers["X-Balagh-Release"] = commit
+    response.headers["Cache-Control"] = "no-store"
     return Health()
 
 

@@ -21,16 +21,22 @@ class DecisionInput(BaseModel):
     reason: str | None = Field(default=None, max_length=800, pattern=r"^[^\x00]*$")
 
 
-def runtime_enabled(request: Request) -> bool:
+def runtime_enabled(request: Request, report: DictRow) -> bool:
     settings: Settings = request.app.state.settings
-    return settings.report_analysis_enabled and settings.use_fixture_adapters
+    return settings.report_analysis_enabled and (
+        settings.use_fixture_adapters
+        or (
+            settings.report_analysis_from is not None
+            and report["received_at"] >= settings.report_analysis_from
+        )
+    )
 
 
 @router.get("/reports/{report_id}/analysis")
 async def analyses(report_id: UUID, request: Request, service: Staff) -> DictRow:
     async with service.database.transaction() as connection:
         actor = await service.actor(request, connection)
-        await authorized_report(connection, actor, report_id)
+        report = await authorized_report(connection, actor, report_id)
         rows = await (
             await connection.execute(
                 """
@@ -48,7 +54,9 @@ async def analyses(report_id: UUID, request: Request, service: Staff) -> DictRow
                 (report_id, actor.municipality_id),
             )
         ).fetchall()
-        is_enabled = runtime_enabled(request) and await enabled(connection, actor.municipality_id)
+        is_enabled = runtime_enabled(request, report) and await enabled(
+            connection, actor.municipality_id
+        )
     return {"enabled": is_enabled, "analyses": rows}
 
 
@@ -61,7 +69,7 @@ async def reanalyze(
 ) -> DictRow:
     async with service.database.transaction() as connection:
         actor = await service.actor(request, connection, write=True)
-        await authorized_report(connection, actor, report_id, lock=True)
+        report = await authorized_report(connection, actor, report_id, lock=True)
         replay = await (
             await connection.execute(
                 """
@@ -73,7 +81,9 @@ async def reanalyze(
         ).fetchone()
         if replay:
             return replay
-        if not runtime_enabled(request) or not await enabled(connection, actor.municipality_id):
+        if not runtime_enabled(request, report) or not await enabled(
+            connection, actor.municipality_id
+        ):
             raise HTTPException(409, "Report analysis is disabled")
         latest = await (
             await connection.execute(

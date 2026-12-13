@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import datetime
 from time import monotonic
 from typing import TypedDict
 from uuid import UUID
@@ -94,7 +95,10 @@ async def add_analysis(
 
 
 class Analysis:
-    def __init__(self, jobs: Jobs, model: Model | None = None) -> None:
+    def __init__(
+        self, jobs: Jobs, model: Model | None = None, *, eligible_from: datetime | None = None
+    ) -> None:
+        self.eligible_from = eligible_from
         self.jobs = jobs
         self.database = jobs.database
         self.model = model if model is not None else FixtureModel()
@@ -115,7 +119,7 @@ class Analysis:
                 await connection.execute(
                     f"""
                     SELECT r.id,r.municipality_id FROM reports r
-                    WHERE {ENABLED}
+                    WHERE {ENABLED} AND r.received_at >= coalesce(%s::timestamptz, '-infinity')
                       AND NOT EXISTS (SELECT FROM ai_analyses a WHERE a.report_id=r.id)
                       AND NOT EXISTS (
                         SELECT FROM report_attachments a LEFT JOIN ai_jobs j ON j.attachment_id=a.id
@@ -123,7 +127,8 @@ class Analysis:
                           AND (j.id IS NULL OR j.status NOT IN ('SUCCEEDED','FAILED','CANCELLED'))
                       )
                     ORDER BY r.received_at,r.id LIMIT 25 FOR UPDATE OF r SKIP LOCKED
-                    """
+                    """,
+                    (self.eligible_from,),
                 )
             ).fetchall()
             for report in candidates:
@@ -166,10 +171,10 @@ class Analysis:
                     f"""
                 SELECT r.id AS report_id,r.municipality_id,r.description,r.category_id,r.priority,
                        r.area,r.location_text,r.location_confidence,r.latitude,r.longitude,
-                       {ENABLED} AS enabled FROM reports r
+                       ({ENABLED} AND r.received_at >= coalesce(%s::timestamptz, '-infinity')) AS enabled FROM reports r
                 WHERE r.id=%s AND r.municipality_id=%s
                 """,
-                    (job["report_id"], job["municipality_id"]),
+                    (self.eligible_from, job["report_id"], job["municipality_id"]),
                 )
             ).fetchone()
             assert report is not None

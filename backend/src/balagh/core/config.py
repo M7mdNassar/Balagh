@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import AfterValidator, Field, HttpUrl, SecretStr
+from pydantic import AfterValidator, AwareDatetime, Field, HttpUrl, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Local commands run from backend/. Installed processes can use environment variables.
@@ -27,6 +27,7 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    render_git_commit: str = ""
     app_base_url: HttpUrl | None = None
     web_dist_dir: Path | None = None
     worker_mode: bool = False
@@ -48,6 +49,7 @@ class Settings(BaseSettings):
     staff_review_enabled: bool = False
     session_secret: SecretStr | None = None
     allowed_origins: str = ""
+    report_analysis_from: AwareDatetime | None = None
     report_analysis_enabled: bool = False
     report_workflow_enabled: bool = False
     citizen_lifecycle_enabled: bool = False

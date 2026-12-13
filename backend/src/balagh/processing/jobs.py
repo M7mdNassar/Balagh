@@ -281,6 +281,8 @@ class Jobs:
                 )
             else:
                 status = ("RETRY_PENDING" if retry else "FAILED") if error else "SUCCEEDED"
+                if error_code == "vlm_unconfigured":
+                    status = "CANCELLED"
                 if image:
                     await connection.execute(
                         """
@@ -397,7 +399,7 @@ class Consumer:
                 if row["notification_type"] == "REPORT_STATUS":
                     text = report_status_message(row["reference"], row["payload"])
                 else:
-                    text = f"تم تسجيل البلاغ. الرقم المرجعي: {row['reference']}"
+                    text = f"متابعة بلاغك لدى البلدية · الرقم المرجعي: {row['reference']}"
                     if row["payload"].get("needs_location") is True:
                         text += f"\nلتحديد الموقع، أرسل:\n/info {row['reference']}"
                     if self.app_url:

@@ -95,6 +95,9 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     cache: 'no-store',
     headers: { Accept: 'application/json', ...options.headers },
   })
+  if (response.status === 401 && !path.endsWith('/login')) {
+    window.dispatchEvent(new Event(path.startsWith('/citizen/') ? 'citizen-expired' : 'staff-expired'))
+  }
   if (!response.ok) throw new ApiError(response.status)
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
