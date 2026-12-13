@@ -1,7 +1,9 @@
 """Pinned E5 encoder shared by the indexing command and the query worker."""
 
+from functools import lru_cache
 from hashlib import file_digest
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from onnxruntime import InferenceSession, SessionOptions  # type: ignore[import-untyped]
@@ -74,3 +76,12 @@ class Encoder:
                     "[" + ",".join(str(float(value / norm)) for value in embedding) + "]"
                 )
         return embeddings
+
+
+_model_lock = Lock()
+_cached = lru_cache(maxsize=1)(Encoder)
+
+
+def shared(directory: Path) -> Encoder:
+    with _model_lock:
+        return _cached(directory)

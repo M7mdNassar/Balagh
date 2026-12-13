@@ -14,9 +14,14 @@ MARKS = r"[ً-ْٰـ]"
 STOP_WORDS = ["ما", "هل", "من", "في", "عن", "علي", "الي", "كيف", "متي", "هو", "هي", "هذا", "هذه"]
 
 PUBLICATION_JOIN = """
-    JOIN app_config AS cfg ON cfg.municipality_id=d.municipality_id AND cfg.key=%(registry)s
+    LEFT JOIN knowledge_editions e ON e.id=d.edition_id AND e.municipality_id=d.municipality_id
+    LEFT JOIN app_config AS cfg ON cfg.municipality_id=d.municipality_id AND cfg.key=%(registry)s
     CROSS JOIN LATERAL (
-        SELECT cfg.value->'documents'->(d.id::text)->c.ordinal AS entry
+        SELECT CASE WHEN d.edition_id IS NULL THEN cfg.value->'documents'->(d.id::text)->c.ordinal
+         WHEN e.state='ACTIVE' AND e.visibility='PUBLIC' AND e.approved_at<=now()
+         THEN jsonb_build_object('source_id',d.source_key,'title',e.title||' v'||e.number,
+           'approval','APPROVED','verification','GENERAL_GUIDANCE','visibility','PUBLIC',
+           'audience','CITIZEN','status','ACTIVE','valid_until',e.valid_until) END AS entry
     ) AS m
 """
 

@@ -112,7 +112,7 @@ class Knowledge:
         self.prompt = prompt
 
     async def run(self, stopped: asyncio.Event) -> None:
-        from balagh.knowledge.embeddings import VERSION, Encoder
+        from balagh.knowledge.embeddings import VERSION, shared
 
         try:
             if not self.prompt:
@@ -122,7 +122,7 @@ class Knowledge:
                 self.prompt = path.read_text(encoding="utf-8").strip()
             if not self.prompt:
                 raise ValueError("The Jenin system prompt is empty.")
-            encoder = await asyncio.to_thread(Encoder, self.model_dir)
+            encoder = await asyncio.to_thread(shared, self.model_dir)
         except Exception as error:
             logger.error("knowledge_model_unavailable error=%s", type(error).__name__)
             return
