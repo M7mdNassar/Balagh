@@ -28,7 +28,7 @@ function Report({ reportId }: { reportId: string }) {
   const client = useQueryClient()
   const queryKey = ['citizen', 'report', reportId]
   const path = `/citizen/reports/${reportId}`
-  const query = useQuery({ queryKey, queryFn: ({ signal }) => api<Tracking>(path, { signal }) })
+  const query = useQuery({ queryKey, staleTime:15000, queryFn: ({ signal }) => api<Tracking>(path, { signal }) })
   const update = useMutation({
     mutationFn: ({ action, values }: { action: 'feedback' | 'reopen'; values: object }) =>
       api(`${path}/${action}`, json(values)),
@@ -51,7 +51,7 @@ function Report({ reportId }: { reportId: string }) {
     {query.error && <p role="alert" className="staff-error">{message(query.error)}</p>}
     {!query.error && query.data && <section className="staff-card tracking-card">
       <h1>{status(query.data.status)}</h1>
-      <p><bdi>{query.data.reference}</bdi></p>
+      <p><time>{date(query.data.received_at)}</time> · <bdi>{query.data.reference}</bdi></p>
       {query.data.information_prompt && <aside className="tracking-notice">
         <h2>{t("تحتاج البلدية إلى معلومات")}</h2><p>{query.data.information_prompt}</p>
         <p>{t("تابع في تيليغرام عبر إرسال")} <code dir="ltr">/info {query.data.reference}</code></p>
@@ -119,7 +119,7 @@ export default function CitizenPortal() {
   }, [client])
 
   const query = useQuery({
-    queryKey: ['citizen','reports'], enabled: !expired && !exchanging && !report,
+    queryKey: ['citizen','reports'], staleTime:30000, enabled: !expired && !exchanging && !report,
     queryFn: ({ signal }) => api<Summary[]>('/citizen/reports', { signal }),
   })
   const logout = useMutation({
@@ -136,7 +136,7 @@ export default function CitizenPortal() {
   return <div className="public-shell">
     <header className="public-nav"><LanguageSwitch/>
       <Link to="/" className="brand">{t("بلاغ")}</Link>
-      {query.isSuccess && !needsLink && <button onClick={() => logout.mutate()} disabled={logout.isPending}>{t("تسجيل الخروج")}</button>}
+      {(query.isSuccess||report) && !needsLink && <button onClick={() => logout.mutate()} disabled={logout.isPending}>{t("تسجيل الخروج")}</button>}
     </header>
     <main className="tracking-main">
       {notice && <p role="status">{notice}</p>}
@@ -147,7 +147,7 @@ export default function CitizenPortal() {
           <h1>{t("بلاغاتي")}</h1>
           {!expired && query.isPending && <p role="status">{t("جارٍ تحميل البلاغات…")}</p>}
           {needsLink && <><p>{t("اطلب رابط متابعة خاصاً من البوت باستخدام")} <bdi>/track</bdi>.</p>
-            <a href="https://t.me/BalaghPS_Bot" className="cta">{t("افتح البوت")}</a></>}
+            <a href="https://t.me/BalaghPS_Bot?start=track" className="cta">{t("افتح البوت")}</a></>}
           {query.error && !needsLink && <><p role="alert" className="staff-error">{message(query.error)}</p>
             <button onClick={() => void query.refetch()}>{t("إعادة المحاولة")}</button></>}
           {!query.error && query.data?.length === 0 && <p>{t("ليس لديك بلاغات مسجّلة بعد.")}</p>}

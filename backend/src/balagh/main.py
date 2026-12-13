@@ -144,6 +144,15 @@ def health(request: Request, response: Response) -> Health:
     return Health()
 
 
+@app.get("/api/v1/services")
+def services(request: Request) -> dict[str, bool]:
+    settings: Settings = request.app.state.settings
+    return {
+        "questions": settings.durable_processing_enabled and settings.citizen_rag_enabled,
+        "tracking": settings.durable_processing_enabled and settings.citizen_lifecycle_enabled,
+    }
+
+
 @app.get("/api/v1/ready")
 async def readiness(request: Request) -> Health:
     settings: Settings = request.app.state.settings

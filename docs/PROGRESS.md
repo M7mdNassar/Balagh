@@ -97,3 +97,7 @@ source section/version citations and expiry checks. The new worker requires
 
 Issue 26 adds Arabic and English message resources, explicit Telegram language
 selection (0011), reusable web language switching and translated catalog labels.
+
+Issue 27 adds a bilingual service landing page, an original neighbourhood
+illustration, self-hosted Arabic and Latin type, service-aware Telegram deep
+links and improved personal tracking.

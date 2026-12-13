@@ -154,7 +154,12 @@ class Intake:
     async def _conversation(
         self, connection: AsyncConnection[DictRow], event: Input
     ) -> DictRow | None:
-        if event.text and event.text.strip() == "/start":
+        if event.text and event.text.strip() in {
+            "/start",
+            "/start ask",
+            "/start report",
+            "/start track",
+        }:
             row = await (
                 await connection.execute(
                     """
@@ -683,6 +688,8 @@ class Intake:
         action = self._action(event, draft)
         raw = event.text or ""
         text = raw.strip()
+        if text in {"/start ask", "/start report", "/start track"}:
+            text = "/" + text.split()[1]
         if event.callback in {"lang:ar", "lang:en"}:
             locale = event.callback[-2:]
             await connection.execute(
