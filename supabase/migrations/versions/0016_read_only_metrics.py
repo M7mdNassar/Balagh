@@ -51,16 +51,12 @@ def upgrade() -> None:
     op.execute(
         """CREATE POLICY metrics ON public.departments FOR SELECT TO balagh_analytics USING(true)"""
     )
-    op.execute(
-        """GRANT SELECT(id,name) ON public.issue_categories TO balagh_analytics"""
-    )
+    op.execute("""GRANT SELECT(id,name) ON public.issue_categories TO balagh_analytics""")
     op.execute(
         """CREATE POLICY metrics ON public.issue_categories FOR SELECT TO balagh_analytics
             USING(true)"""
     )
-    op.execute(
-        """GRANT SELECT(id,full_name) ON public.staff_accounts TO balagh_analytics"""
-    )
+    op.execute("""GRANT SELECT(id,full_name) ON public.staff_accounts TO balagh_analytics""")
     op.execute(
         """CREATE POLICY metrics ON public.staff_accounts FOR SELECT TO balagh_analytics
             USING(true)"""
@@ -88,9 +84,7 @@ def upgrade() -> None:
         """CREATE POLICY metrics ON public.report_feedback FOR SELECT TO balagh_analytics
             USING(true)"""
     )
-    op.execute(
-        """GRANT SELECT(report_id) ON public.report_reopen_requests TO balagh_analytics"""
-    )
+    op.execute("""GRANT SELECT(report_id) ON public.report_reopen_requests TO balagh_analytics""")
     op.execute(
         """CREATE POLICY metrics ON public.report_reopen_requests FOR SELECT TO
             balagh_analytics USING(true)"""
@@ -103,9 +97,7 @@ def upgrade() -> None:
         """CREATE POLICY metrics ON public.ai_agent_runs FOR SELECT TO balagh_analytics
             USING(true)"""
     )
-    op.execute(
-        """GRANT SELECT(report_id,status) ON public.ai_suggestions TO balagh_analytics"""
-    )
+    op.execute("""GRANT SELECT(report_id,status) ON public.ai_suggestions TO balagh_analytics""")
     op.execute(
         """CREATE POLICY metrics ON public.ai_suggestions FOR SELECT TO balagh_analytics
             USING(true)"""
@@ -123,13 +115,9 @@ def downgrade() -> None:
     op.execute("""DROP POLICY metrics ON public.departments""")
     op.execute("""REVOKE SELECT(id,name) ON public.departments FROM balagh_analytics""")
     op.execute("""DROP POLICY metrics ON public.issue_categories""")
-    op.execute(
-        """REVOKE SELECT(id,name) ON public.issue_categories FROM balagh_analytics"""
-    )
+    op.execute("""REVOKE SELECT(id,name) ON public.issue_categories FROM balagh_analytics""")
     op.execute("""DROP POLICY metrics ON public.staff_accounts""")
-    op.execute(
-        """REVOKE SELECT(id,full_name) ON public.staff_accounts FROM balagh_analytics"""
-    )
+    op.execute("""REVOKE SELECT(id,full_name) ON public.staff_accounts FROM balagh_analytics""")
     op.execute("""DROP POLICY metrics ON public.report_assignments""")
     op.execute(
         """REVOKE SELECT(report_id,previous_employee_id,previous_department_id,
@@ -155,9 +143,7 @@ def downgrade() -> None:
             FROM balagh_analytics"""
     )
     op.execute("""DROP POLICY metrics ON public.ai_suggestions""")
-    op.execute(
-        """REVOKE SELECT(report_id,status) ON public.ai_suggestions FROM balagh_analytics"""
-    )
+    op.execute("""REVOKE SELECT(report_id,status) ON public.ai_suggestions FROM balagh_analytics""")
     op.execute("""REVOKE balagh_analytics FROM balagh_api""")
     op.execute("""REVOKE USAGE ON SCHEMA public FROM balagh_analytics""")
     op.execute("""DROP ROLE balagh_analytics""")

@@ -42,9 +42,7 @@ def upgrade() -> None:
     op.execute("""ALTER TABLE public.knowledge_questions ADD COLUMN outcome text
  CHECK(outcome IN ('ANSWERED','ABSTAINED','INELIGIBLE','DELIVERY_FAILED',
         'GENERATION_FAILED','INTERRUPTED'))""")
-    op.execute(
-        """GRANT UPDATE(outcome) ON public.knowledge_questions TO balagh_worker"""
-    )
+    op.execute("""GRANT UPDATE(outcome) ON public.knowledge_questions TO balagh_worker""")
 
 
 def downgrade() -> None:
@@ -54,6 +52,4 @@ def downgrade() -> None:
  OR EXISTS(SELECT FROM public.telegram_conversations WHERE question_until>now())
  THEN RAISE EXCEPTION 'Question history exists'; END IF; END $$""")
     op.execute("""ALTER TABLE public.knowledge_questions DROP COLUMN outcome""")
-    op.execute(
-        """ALTER TABLE public.telegram_conversations DROP COLUMN question_until"""
-    )
+    op.execute("""ALTER TABLE public.telegram_conversations DROP COLUMN question_until""")

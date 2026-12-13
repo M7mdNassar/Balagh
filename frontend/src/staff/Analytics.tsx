@@ -1,99 +1,277 @@
-import {useState} from 'react'
-import {useQuery} from '@tanstack/react-query'
-import {pick,locale,catalogName} from '../i18n'
-import {api,write,message,type Identity} from './api'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { pick, locale, catalogName } from '../i18n'
+import { api, write, message, type Identity } from './api'
 
-type Filter={start:string;end:string;department:string|null;category:string|null;question:string}
-type Value=number|string|null
-type Row=Record<string,Value>
-type Output={filters:Filter;results:Record<string,Row[]>;refused:boolean}
-type Option={id:string;name:string}
-const labels:Record<string,[string,string]>={
-report_statistics:['حالات البلاغات','Report statistics'],department_workload:['عبء الأقسام','Department workload'],
-date_range_comparison:['الفترة السابقة','Period comparison'],overdue_reports:['البلاغات المتأخرة','Overdue reports'],
-geographic_aggregation:['تجمعات البلاغات','Report clusters'],category_distribution:['توزيع التصنيفات','Category distribution'],
-feedback_analysis:['رضا المواطنين','Citizen feedback'],employee_load:['عبء العمل المفتوح حسب الموظف','Open workload by employee'],
-agents:['معالجة الذكاء الاصطناعي','AI processing'],suggestions:['المقترحات','Suggestions'],timing:['الأوقات والأهداف','Times and targets'],
-label:['المجموعة','Group'],reports:['البلاغات','Reports'],previous:['السابق','Previous'],active:['مفتوح','Open'],assigned:['مسند','Assigned'],overdue:['متأخر','Overdue'],
-mean_hours_overdue:['متوسط ساعات التأخر','Mean hours overdue'],share_pct:['الحصة ٪','Share %'],ratings:['التقييمات','Ratings'],
-mean_rating:['متوسط التقييم','Average rating'],delay_mentions:['ذكر التأخير','Delay mentions'],thanks_mentions:['ذكر الشكر','Thanks mentions'],
-runs:['المرات','Runs'],mean_ms:['المتوسط بالمللي ثانية','Mean ms'],failed_pct:['الفشل ٪','Failed %'],
-review_mean_h:['متوسط ساعات المراجعة','Mean review hours'],review_median_h:['وسيط ساعات المراجعة','Median review hours'],
-resolution_mean_h:['متوسط ساعات الحل','Mean resolution hours'],resolution_median_h:['وسيط ساعات الحل','Median resolution hours'],
-review_met_pct:['المراجعة في الوقت ٪','Review on time %'],resolution_met_pct:['الحل في الوقت ٪','Resolution on time %'],
-reassigned_pct:['تغيير الإسناد ٪','Reassigned %'],reopen_requested:['طلبات إعادة الفتح','Reopen requests'],
-SUBMITTED:['جديد','Submitted'],UNDER_REVIEW:['قيد المراجعة','Under review'],ACCEPTED:['مقبول','Accepted'],
-NEEDS_INFORMATION:['بانتظار المعلومات','Needs information'],IN_PROGRESS:['قيد التنفيذ','In progress'],RESOLVED:['تم الحل','Resolved'],
-REJECTED:['مرفوض','Rejected'],CLOSED:['مغلق','Closed'],PENDING:['معلق','Pending'],APPLIED:['مطبّق','Applied'],DISMISSED:['مستبعد','Dismissed'],
-triage:['التصنيف','Triage'],location:['الموقع','Location'],priority:['الأولوية','Priority']
+type Filter = {
+  start: string
+  end: string
+  department: string | null
+  category: string | null
+  question: string
 }
-const name=(k:string)=>labels[k]?pick(...labels[k]):catalogName(k)
-const asDate=(before:number)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Hebron'}).format(Date.now()-before*86400000)
-function exportFile(data:Output){
- const cell=(value:Value)=>{
-  const raw=String(value??'')
-  return '"'+(/^[\s\uFEFF]*[=+@-]/.test(raw)?"'":"")+raw.replaceAll('"','""')+'"'
- }
- const rows:Value[][]=[['start','end','department','category','metric','group','field','value']]
- const {start,end,department,category}=data.filters
- for(const [metric,groups] of Object.entries(data.results)){
-   if(metric==='employee_load')continue
-   for(const row of groups)for(const [field,value] of Object.entries(row)){
-     if(field!=='label')rows.push([start,end,department,category,metric,row.label,field,value])
-   }
- }
- const link=document.createElement('a')
- link.href=URL.createObjectURL(new Blob(['\uFEFF'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
- link.download='balagh-'+start+'-'+end+'.csv'
- link.click()
- setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+type Value = number | string | null
+type Row = Record<string, Value>
+type Output = { filters: Filter; results: Record<string, Row[]>; refused: boolean }
+type Option = { id: string; name: string }
+const labels: Record<string, [string, string]> = {
+  report_statistics: ['حالات البلاغات', 'Report statistics'],
+  department_workload: ['عبء الأقسام', 'Department workload'],
+  date_range_comparison: ['الفترة السابقة', 'Period comparison'],
+  overdue_reports: ['البلاغات المتأخرة', 'Overdue reports'],
+  geographic_aggregation: ['تجمعات البلاغات', 'Report clusters'],
+  category_distribution: ['توزيع التصنيفات', 'Category distribution'],
+  feedback_analysis: ['رضا المواطنين', 'Citizen feedback'],
+  employee_load: ['عبء العمل المفتوح حسب الموظف', 'Open workload by employee'],
+  agents: ['معالجة الذكاء الاصطناعي', 'AI processing'],
+  suggestions: ['المقترحات', 'Suggestions'],
+  timing: ['الأوقات والأهداف', 'Times and targets'],
+  label: ['المجموعة', 'Group'],
+  reports: ['البلاغات', 'Reports'],
+  previous: ['السابق', 'Previous'],
+  active: ['مفتوح', 'Open'],
+  assigned: ['مسند', 'Assigned'],
+  overdue: ['متأخر', 'Overdue'],
+  mean_hours_overdue: ['متوسط ساعات التأخر', 'Mean hours overdue'],
+  share_pct: ['الحصة ٪', 'Share %'],
+  ratings: ['التقييمات', 'Ratings'],
+  mean_rating: ['متوسط التقييم', 'Average rating'],
+  delay_mentions: ['ذكر التأخير', 'Delay mentions'],
+  thanks_mentions: ['ذكر الشكر', 'Thanks mentions'],
+  runs: ['المرات', 'Runs'],
+  mean_ms: ['المتوسط بالمللي ثانية', 'Mean ms'],
+  failed_pct: ['الفشل ٪', 'Failed %'],
+  review_mean_h: ['متوسط ساعات المراجعة', 'Mean review hours'],
+  review_median_h: ['وسيط ساعات المراجعة', 'Median review hours'],
+  resolution_mean_h: ['متوسط ساعات الحل', 'Mean resolution hours'],
+  resolution_median_h: ['وسيط ساعات الحل', 'Median resolution hours'],
+  review_met_pct: ['المراجعة في الوقت ٪', 'Review on time %'],
+  resolution_met_pct: ['الحل في الوقت ٪', 'Resolution on time %'],
+  reassigned_pct: ['تغيير الإسناد ٪', 'Reassigned %'],
+  reopen_requested: ['طلبات إعادة الفتح', 'Reopen requests'],
+  SUBMITTED: ['جديد', 'Submitted'],
+  UNDER_REVIEW: ['قيد المراجعة', 'Under review'],
+  ACCEPTED: ['مقبول', 'Accepted'],
+  NEEDS_INFORMATION: ['بانتظار المعلومات', 'Needs information'],
+  IN_PROGRESS: ['قيد التنفيذ', 'In progress'],
+  RESOLVED: ['تم الحل', 'Resolved'],
+  REJECTED: ['مرفوض', 'Rejected'],
+  CLOSED: ['مغلق', 'Closed'],
+  PENDING: ['معلق', 'Pending'],
+  APPLIED: ['مطبّق', 'Applied'],
+  DISMISSED: ['مستبعد', 'Dismissed'],
+  triage: ['التصنيف', 'Triage'],
+  location: ['الموقع', 'Location'],
+  priority: ['الأولوية', 'Priority'],
+}
+const name = (k: string) => (labels[k] ? pick(...labels[k]) : catalogName(k))
+const asDate = (before: number) =>
+  new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Hebron' }).format(Date.now() - before * 86400000)
+function exportFile(data: Output) {
+  const cell = (value: Value) => {
+    const raw = String(value ?? '')
+    return '"' + (/^[\s\uFEFF]*[=+@-]/.test(raw) ? "'" : '') + raw.replaceAll('"', '""') + '"'
+  }
+  const rows: Value[][] = [['start', 'end', 'department', 'category', 'metric', 'group', 'field', 'value']]
+  const { start, end, department, category } = data.filters
+  for (const [metric, groups] of Object.entries(data.results)) {
+    if (metric === 'employee_load') continue
+    for (const row of groups)
+      for (const [field, value] of Object.entries(row)) {
+        if (field !== 'label') rows.push([start, end, department, category, metric, row.label, field, value])
+      }
+  }
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(
+    new Blob(['\uFEFF' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], {
+      type: 'text/csv;charset=utf-8',
+    }),
+  )
+  link.download = 'balagh-' + start + '-' + end + '.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
-export default function Analytics({identity}:{identity:Identity}){
- const [filters,apply]=useState<Filter>({start:asDate(29),end:asDate(0),department:null,category:null,question:''})
- const options=useQuery({queryKey:['staff','metrics-filters'],queryFn:()=>api<{departments:Option[];categories:Option[]}>('/staff/analytics/filters')})
- const dashboard=useQuery({queryKey:['staff','metrics',filters],queryFn:({signal})=>api<Output>('/staff/analytics',{...write(identity,filters),signal}),retry:false})
- const data=dashboard.data
- const questions=[
- pick('كم عدد البلاغات','How many reports'),pick('عبء الأقسام','Department workload'),pick('قارن الفترات','Compare periods'),
- pick('كم عدد البلاغات المتأخرة','Overdue reports'),pick('أين تتركز البلاغات','Hotspots'),pick('البلاغات حسب التصنيف','Reports by category'),pick('متوسط التقييم','Average rating')]
- return <div className="metrics"><section className="staff-card">
- <h1>{pick('إحصاءات الخدمة','Service analytics')}</h1>
- <form onSubmit={e=>{
-   e.preventDefault();const fields=new FormData(e.currentTarget)
-   const value=(key:string)=>String(fields.get(key)??'')
-   const next={start:value('start'),end:value('end'),department:value('department')||null,category:value('category')||null,question:value('question')}
-   if(JSON.stringify(next)===JSON.stringify(filters))void dashboard.refetch()
-   else apply(next)
- }}>
- <label>{pick('من','From')}<input type="date" required name="start" defaultValue={filters.start}/></label>
- <label>{pick('إلى','To')}<input type="date" required name="end" defaultValue={filters.end}/></label>
- <label>{pick('القسم','Department')}<select name="department">
- {identity.staff.role==='ADMIN'&&<option value="">{pick('الكل','All')}</option>}
- {options.data?.departments.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
- <label>{pick('التصنيف','Category')}<select name="category"><option value="">{pick('الكل','All')}</option>
- {options.data?.categories.map(o=><option key={o.id} value={o.id}>{catalogName(o.name)}</option>)}</select></label>
- <label>{pick('سؤال اختياري من القائمة','Optional question from list')}<input name="question" list="tools" maxLength={160}/></label>
- <datalist id="tools">{questions.map(q=><option value={q} key={q}/>)}</datalist>
- <button disabled={dashboard.isFetching}>{pick('عرض النتائج','Show results')}</button>
- </form>
- <p>{pick('تُسجّل الأسئلة للتدقيق. لا تكتب بيانات شخصية.','Questions are audited. Omit personal information.')}</p>
- {dashboard.isFetching&&<p role="status">{pick('جارٍ الحساب…','Calculating…')}</p>}
- {(dashboard.error||options.error)&&<p role="alert">{message(dashboard.error||options.error)}</p>}
- {data?.refused&&<p role="status">{pick('هذا السؤال غير مدعوم. اختر من القائمة.','Unsupported question. Choose a listed question.')}</p>}
- {data&&!data.refused&&<>
- <h2>{data.filters.question||pick('النتائج','Results')}</h2>
- <p><bdi>{data.filters.start} – {data.filters.end}</bdi> · {options.data?.departments.find(x=>x.id===data.filters.department)?.name??pick('النطاق المصرح','Authorized scope')} · {options.data?.categories.find(x=>x.id===data.filters.category)?.name??pick('كل التصنيفات','All categories')}</p>
- <p>{pick('حسب تاريخ الاستلام المحلي والحالة الحالية. الفترة السابقة مساوية في الطول. الأوقات بالساعات من الاستلام حتى أول مراجعة أو الحل المسجل، والالتزام بين الحالات ذات المواعيد المعروفة والمنجزة.','Reports received on these local dates, grouped by current status. Previous means the preceding equal interval. Times run from receipt to first review or recorded resolution. Compliance includes completed events with known targets.')}</p>
- <p>{pick('التأخر عن الهدف الحالي. التقييم من ٥ والإشارات بالكلمات. الخلايا الجغرافية ٠٫٠١ درجة بثلاثة بلاغات فأكثر. حتى ٦٠ مجموعة لكل جدول. عبء العمل ليس تقييماً للموظف.','Overdue uses current targets. Ratings use a 5-point scale and mentions use keywords. Grid cells span 0.01° and require three reports. Up to 60 groups per table. Workload counts describe assignments only.')}</p>
- <button onClick={()=>exportFile(data)}>{pick('تنزيل الجداول','Download tables')} · CSV</button></>}
- </section>
- {data&&!dashboard.error&&Object.entries(data.results).map(([tool,rows])=><section key={tool} className="staff-card"><h2>{name(tool)}</h2>
- {rows.length===0?<p>{pick('لا توجد بيانات','No data')}</p>:<div style={{overflowX:'auto'}} tabIndex={0}><table>
- <thead><tr>{Object.keys(rows[0]).map(k=><th key={k} scope="col">{name(k)}</th>)}</tr></thead>
- <tbody>{rows.map((r,i)=><tr key={i}>{Object.entries(r).map(([k,v])=><td key={k}>
- {typeof v==='number'?v.toLocaleString(locale()):v?name(v):'—'}
- {k==='reports'&&typeof v==='number'&&<meter style={{display:'block',accentColor:'#08736c'}} aria-label={name(k)} min={0} max={Math.max(1,...rows.map(x=>Number(x.reports)))} value={v}/>}
- </td>)}</tr>)}</tbody></table></div>}</section>)}
- </div>
+export default function Analytics({ identity }: { identity: Identity }) {
+  const [filters, apply] = useState<Filter>({
+    start: asDate(29),
+    end: asDate(0),
+    department: null,
+    category: null,
+    question: '',
+  })
+  const options = useQuery({
+    queryKey: ['staff', 'metrics-filters'],
+    queryFn: () => api<{ departments: Option[]; categories: Option[] }>('/staff/analytics/filters'),
+  })
+  const dashboard = useQuery({
+    queryKey: ['staff', 'metrics', filters],
+    queryFn: ({ signal }) => api<Output>('/staff/analytics', { ...write(identity, filters), signal }),
+    retry: false,
+  })
+  const data = dashboard.data
+  const questions = [
+    pick('كم عدد البلاغات', 'How many reports'),
+    pick('عبء الأقسام', 'Department workload'),
+    pick('قارن الفترات', 'Compare periods'),
+    pick('كم عدد البلاغات المتأخرة', 'Overdue reports'),
+    pick('أين تتركز البلاغات', 'Hotspots'),
+    pick('البلاغات حسب التصنيف', 'Reports by category'),
+    pick('متوسط التقييم', 'Average rating'),
+  ]
+  return (
+    <div className="metrics">
+      <section className="staff-card">
+        <h1>{pick('إحصاءات الخدمة', 'Service analytics')}</h1>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const fields = new FormData(e.currentTarget)
+            const value = (key: string) => String(fields.get(key) ?? '')
+            const next = {
+              start: value('start'),
+              end: value('end'),
+              department: value('department') || null,
+              category: value('category') || null,
+              question: value('question'),
+            }
+            if (JSON.stringify(next) === JSON.stringify(filters)) void dashboard.refetch()
+            else apply(next)
+          }}
+        >
+          <label>
+            {pick('من', 'From')}
+            <input type="date" required name="start" defaultValue={filters.start} />
+          </label>
+          <label>
+            {pick('إلى', 'To')}
+            <input type="date" required name="end" defaultValue={filters.end} />
+          </label>
+          <label>
+            {pick('القسم', 'Department')}
+            <select name="department">
+              {identity.staff.role === 'ADMIN' && <option value="">{pick('الكل', 'All')}</option>}
+              {options.data?.departments.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {pick('التصنيف', 'Category')}
+            <select name="category">
+              <option value="">{pick('الكل', 'All')}</option>
+              {options.data?.categories.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {catalogName(o.name)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {pick('سؤال اختياري من القائمة', 'Optional question from list')}
+            <input name="question" list="tools" maxLength={160} />
+          </label>
+          <datalist id="tools">
+            {questions.map((q) => (
+              <option value={q} key={q} />
+            ))}
+          </datalist>
+          <button disabled={dashboard.isFetching}>{pick('عرض النتائج', 'Show results')}</button>
+        </form>
+        <p>
+          {pick(
+            'تُسجّل الأسئلة للتدقيق. لا تكتب بيانات شخصية.',
+            'Questions are audited. Omit personal information.',
+          )}
+        </p>
+        {dashboard.isFetching && <p role="status">{pick('جارٍ الحساب…', 'Calculating…')}</p>}
+        {(dashboard.error || options.error) && (
+          <p role="alert">{message(dashboard.error || options.error)}</p>
+        )}
+        {data?.refused && (
+          <p role="status">
+            {pick(
+              'هذا السؤال غير مدعوم. اختر من القائمة.',
+              'Unsupported question. Choose a listed question.',
+            )}
+          </p>
+        )}
+        {data && !data.refused && (
+          <>
+            <h2>{data.filters.question || pick('النتائج', 'Results')}</h2>
+            <p>
+              <bdi>
+                {data.filters.start} – {data.filters.end}
+              </bdi>{' '}
+              ·{' '}
+              {options.data?.departments.find((x) => x.id === data.filters.department)?.name ??
+                pick('النطاق المصرح', 'Authorized scope')}{' '}
+              ·{' '}
+              {options.data?.categories.find((x) => x.id === data.filters.category)?.name ??
+                pick('كل التصنيفات', 'All categories')}
+            </p>
+            <p>
+              {pick(
+                'حسب تاريخ الاستلام المحلي والحالة الحالية. الفترة السابقة مساوية في الطول. الأوقات بالساعات من الاستلام حتى أول مراجعة أو الحل المسجل، والالتزام بين الحالات ذات المواعيد المعروفة والمنجزة.',
+                'Reports received on these local dates, grouped by current status. Previous means the preceding equal interval. Times run from receipt to first review or recorded resolution. Compliance includes completed events with known targets.',
+              )}
+            </p>
+            <p>
+              {pick(
+                'التأخر عن الهدف الحالي. التقييم من ٥ والإشارات بالكلمات. الخلايا الجغرافية ٠٫٠١ درجة بثلاثة بلاغات فأكثر. حتى ٦٠ مجموعة لكل جدول. عبء العمل ليس تقييماً للموظف.',
+                'Overdue uses current targets. Ratings use a 5-point scale and mentions use keywords. Grid cells span 0.01° and require three reports. Up to 60 groups per table. Workload counts describe assignments only.',
+              )}
+            </p>
+            <button onClick={() => exportFile(data)}>{pick('تنزيل الجداول', 'Download tables')} · CSV</button>
+          </>
+        )}
+      </section>
+      {data &&
+        !dashboard.error &&
+        Object.entries(data.results).map(([tool, rows]) => (
+          <section key={tool} className="staff-card">
+            <h2>{name(tool)}</h2>
+            {rows.length === 0 ? (
+              <p>{pick('لا توجد بيانات', 'No data')}</p>
+            ) : (
+              <div style={{ overflowX: 'auto' }} tabIndex={0}>
+                <table>
+                  <thead>
+                    <tr>
+                      {Object.keys(rows[0]).map((k) => (
+                        <th key={k} scope="col">
+                          {name(k)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((r, i) => (
+                      <tr key={i}>
+                        {Object.entries(r).map(([k, v]) => (
+                          <td key={k}>
+                            {typeof v === 'number' ? v.toLocaleString(locale()) : v ? name(v) : '—'}
+                            {k === 'reports' && typeof v === 'number' && (
+                              <meter
+                                style={{ display: 'block', accentColor: '#08736c' }}
+                                aria-label={name(k)}
+                                min={0}
+                                max={Math.max(1, ...rows.map((x) => Number(x.reports)))}
+                                value={v}
+                              />
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        ))}
+    </div>
+  )
 }

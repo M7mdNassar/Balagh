@@ -53,9 +53,7 @@ def upgrade() -> None:
         """CREATE POLICY edit_category ON public.issue_categories FOR UPDATE TO balagh_api
             USING(true)"""
     )
-    op.execute(
-        """GRANT INSERT,DELETE ON public.category_department_mappings TO balagh_api"""
-    )
+    op.execute("""GRANT INSERT,DELETE ON public.category_department_mappings TO balagh_api""")
     op.execute(
         """CREATE POLICY map_insert ON public.category_department_mappings FOR INSERT TO
             balagh_api WITH CHECK(true)"""
@@ -91,9 +89,7 @@ def upgrade() -> None:
         ARRAY['anon','authenticated','service_role'] LOOP
  IF EXISTS(SELECT FROM pg_roles WHERE rolname=r) THEN
  EXECUTE format('REVOKE ALL ON public.worker_health FROM %I',r); END IF; END LOOP; END $$""")
-    op.execute(
-        """GRANT SELECT,INSERT,UPDATE ON public.worker_health TO balagh_worker"""
-    )
+    op.execute("""GRANT SELECT,INSERT,UPDATE ON public.worker_health TO balagh_worker""")
     op.execute("""GRANT SELECT ON public.worker_health TO balagh_api""")
     op.execute(
         """CREATE POLICY read_health ON public.worker_health FOR SELECT TO balagh_api USING(true)"""
@@ -114,15 +110,11 @@ def downgrade() -> None:
     op.execute("""REVOKE SELECT ON public.audit_logs FROM balagh_api""")
     op.execute("""DROP POLICY map_delete ON public.category_department_mappings""")
     op.execute("""DROP POLICY map_insert ON public.category_department_mappings""")
-    op.execute(
-        """REVOKE INSERT,DELETE ON public.category_department_mappings FROM balagh_api"""
-    )
+    op.execute("""REVOKE INSERT,DELETE ON public.category_department_mappings FROM balagh_api""")
     op.execute("""DROP POLICY edit_category ON public.issue_categories""")
     op.execute("""DROP POLICY add_category ON public.issue_categories""")
     op.execute("""REVOKE INSERT,UPDATE(name,review_target_hours,resolution_target_hours,
  requires_evidence,is_active) ON public.issue_categories FROM balagh_api""")
     op.execute("""DROP POLICY edit_dept ON public.departments""")
-    op.execute(
-        """REVOKE UPDATE(name,is_active) ON public.departments FROM balagh_api"""
-    )
+    op.execute("""REVOKE UPDATE(name,is_active) ON public.departments FROM balagh_api""")
     op.execute("""REVOKE UPDATE(role) ON public.staff_accounts FROM balagh_api""")
