@@ -12,6 +12,7 @@ from test_database_baseline import run_migration
 from test_durable_processing import seed
 
 from balagh.knowledge.editions import index_one
+from balagh.knowledge.model import VERSION
 from balagh.knowledge.search import retrieve, sources_active
 from balagh.main import app
 from balagh.processing.database import Database
@@ -75,7 +76,7 @@ def test_editions(release: Release) -> None:
     dept = client.post("/api/v1/staff/admin/departments", json={"name": "Water"}).json()["id"]
 
     def lookup() -> list[object]:
-        return list(asyncio.run(retrieve(db, tenant, "fixture", VECTOR, "المياه")))
+        return list(asyncio.run(retrieve(db, tenant, VERSION, VECTOR, "المياه")))
 
     def publish(scope: str, prev: str | None = None, content: str = "المياه") -> str:
         result = client.post(
@@ -92,7 +93,7 @@ def test_editions(release: Release) -> None:
         doc = str(result.json()["id"])
         assert client.post(f"{path}/{doc}/approve").status_code == 204
         assert client.post(f"{path}/{doc}/approve").status_code == 409
-        assert asyncio.run(index_one(db, Model(), "fixture"))
+        assert asyncio.run(index_one(db, Model(), VERSION))
         return doc
 
     from balagh.knowledge.staff_search import search_one
@@ -103,7 +104,7 @@ def test_editions(release: Release) -> None:
     assert result.status_code == 202
     query = path + "/search/" + result.json()["id"]
     assert client.get(query).json()["state"] == "PENDING"
-    assert asyncio.run(search_one(db, Model(), "fixture"))
+    assert asyncio.run(search_one(db, Model(), VERSION))
     assert len(client.get(query).json()["hits"]) == 1
     assert client.post(f"{path}/{internal}/retire").status_code == 204
     assert not client.get(query).json()["hits"]
@@ -258,3 +259,105 @@ def test_catalog_and_scope(release: Release) -> None:
     assert len(client.get(reports_path).json()) == 3
     detail = client.get(reports_path + "/" + keys[0])
     assert detail.status_code == 200 and detail.json()["notes"][0]["body"] == "Internal only"
+
+
+def test_employee_guidance(release: Release) -> None:
+    import json
+
+    import httpx2 as http
+
+    from balagh.knowledge.employee_import import fingerprint, publish
+    from balagh.knowledge.search import StaffScope
+    from balagh.knowledge.staff_search import search_one
+    from balagh.processing.groq import ANSWER_MODEL, Groq
+
+    client, db, tenant, owner = release
+    admin = "/api/v1/staff/admin"
+    path = "/api/v1/staff/library"
+    dept = client.post(admin + "/departments", json={"name": "Water"}).json()["id"]
+    other = client.post(admin + "/departments", json={"name": "Roads"}).json()["id"]
+    for username, role, d in [("operator", "EMPLOYEE", other), ("supervisor", "HEAD", dept)]:
+        assert (
+            client.post(
+                admin + "/accounts",
+                json=dict(
+                    role=role,
+                    department_id=d,
+                    full_name=username,
+                    username=username,
+                    password="fixture password",
+                ),
+            ).status_code
+            == 201
+        )
+    restricted = client.post(
+        path,
+        json=dict(
+            title="Restricted",
+            markdown="معلومات المياه الخاصة",
+            visibility="INTERNAL",
+            department_id=dept,
+        ),
+    ).json()["id"]
+    assert client.post(f"{path}/{restricted}/approve").status_code == 204
+    assert asyncio.run(index_one(db, Model(), VERSION))
+    with psycopg.connect(owner) as conn:
+        conn.execute("UPDATE municipalities SET code='jenin-municipality' WHERE id=%s", (tenant,))
+    pack = {"01_demo": "# دليل\n## السلامة\nتجنب الاقتراب من تسرب المياه"}
+    data = Database(owner)
+    for expected in [1, 0]:
+        assert asyncio.run(publish(data, pack, fingerprint(pack), Model())) == expected
+    assert not asyncio.run(retrieve(db, tenant, VERSION, VECTOR, "المياه"))
+    assert (
+        len(
+            asyncio.run(
+                retrieve(db, tenant, VERSION, VECTOR, "المياه", staff=StaffScope(False, UUID(dept)))
+            )
+        )
+        == 2
+    )
+    sign_in(client, "operator")
+    assert client.get(path).status_code == 403
+    assert client.post(f"{path}/{restricted}/retire").status_code == 403
+
+    def answer(request: http.Request) -> http.Response:
+        body = json.loads(request.content)
+        assert body["model"] == ANSWER_MODEL
+        sources = json.loads(body["messages"][1]["content"][0]["text"])["sources"]
+        assert len(sources) == 1 and "الخاصة" not in sources[0]["text"]
+        payload = dict(
+            answer="ابتعد عن التسرب",
+            evidence=[dict(source=1, quote="تجنب الاقتراب من تسرب المياه")],
+        )
+        return http.Response(
+            200,
+            json={
+                "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(payload)}}]
+            },
+        )
+
+    async def process() -> None:
+        async with http.AsyncClient(transport=http.MockTransport(answer)) as c:
+            assert await search_one(db, Model(), VERSION, Groq(c, "fixture"))
+
+    def ask() -> str:
+        return (
+            path
+            + "/search/"
+            + str(client.post(path + "/search", json={"question": "المياه"}).json()["id"])
+        )
+
+    url = ask()
+    asyncio.run(process())
+    result = client.get(url).json()
+    assert result["answer"] == "ابتعد عن التسرب"
+    assert result["hits"][0]["section"] == "السلامة"
+    sign_in(client, "supervisor")
+    assert client.get(url).status_code == 404
+    url = ask()
+    asyncio.run(process())
+    with psycopg.connect(owner) as conn:
+        conn.execute(
+            "UPDATE knowledge_editions SET state='RETIRED' WHERE operator_guidance IS NOT NULL"
+        )
+    assert client.get(url).json() == {"state": "READY", "hits": [], "answer": None}

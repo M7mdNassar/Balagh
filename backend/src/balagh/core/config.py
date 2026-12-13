@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     report_analysis_enabled: bool = False
     report_workflow_enabled: bool = False
     citizen_lifecycle_enabled: bool = False
+    employee_rag_enabled: bool = False
     citizen_rag_enabled: bool = False
     groq_api_key: SecretStr | None = None
     groq_asr_enabled: bool = False

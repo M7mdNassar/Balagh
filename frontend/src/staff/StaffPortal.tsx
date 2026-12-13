@@ -1222,7 +1222,7 @@ export default function StaffPortal() {
             )}
             {identity.library_enabled && (
               <Link to="/staff/library" aria-current={library ? 'page' : undefined}>
-                {pick('المعرفة', 'Knowledge')}
+                {pick('مساعد الموظفين', 'Staff assistant')}
               </Link>
             )}
             {identity.administration_enabled && (

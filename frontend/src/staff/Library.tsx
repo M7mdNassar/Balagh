@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { pick } from '../i18n'
+import { locale, pick } from '../i18n'
 import { api, write, message, type Identity } from './api'
 
 type Doc = {
@@ -8,6 +8,7 @@ type Doc = {
   number: number
   title: string
   visibility: string
+  guidance: boolean
   department_id: string | null
   valid_until: string | null
   state: string
@@ -15,7 +16,9 @@ type Doc = {
 type Excerpt = Pick<Doc, 'id' | 'title' | 'visibility'> & {
   content: string
   ordinal: number
-  content_hash: string
+  quote: string | null
+  section: string | null
+  guidance: boolean
 }
 const path = '/staff/library'
 
@@ -24,13 +27,16 @@ export default function Library({ identity }: { identity: Identity }) {
   const search = useQuery({
     queryKey: ['staff', 'excerpts', request],
     enabled: !!request,
-    queryFn: ({ signal }) => api<{ state: string; hits: Excerpt[] }>(path + '/search/' + request, { signal }),
+    queryFn: ({ signal }) =>
+      api<{ state: string; hits: Excerpt[]; answer?: string | null }>(path + '/search/' + request, {
+        signal,
+      }),
     refetchInterval: (q) =>
-      q.state.data?.state === 'PENDING' && !q.state.error && q.state.dataUpdateCount < 12 ? 3000 : false,
+      q.state.data?.state === 'PENDING' && !q.state.error && q.state.dataUpdateCount < 60 ? 3000 : false,
     gcTime: 0,
     staleTime: 0,
   })
-  const hits = search.data?.state === 'READY' ? search.data.hits : undefined
+  const hits = !search.error && search.data?.state === 'READY' ? search.data.hits : undefined
   const [error, fail] = useState('')
   const [preview, select] = useState<Doc & { markdown: string }>()
   const [busy, lock] = useState(false)
@@ -71,6 +77,8 @@ export default function Library({ identity }: { identity: Identity }) {
     ARCHIVED: pick('مؤرشف', 'Archived'),
   }
   function scope(doc: Doc) {
+    if (doc.guidance)
+      return pick('إرشادات غير رسمية لكل موظفي البلدية', 'Unofficial guidance for all municipal staff')
     return doc.visibility === 'PUBLIC'
       ? pick('عام للمواطنين', 'Public to citizens')
       : pick('داخلي', 'Internal') +
@@ -79,22 +87,38 @@ export default function Library({ identity }: { identity: Identity }) {
   }
   return (
     <section className="staff-card">
-      <h1>{pick('مكتبة البلدية', 'Municipal library')}</h1>
+      <h1>{pick('مساعد الموظفين', 'Staff assistant')}</h1>
+      <p>
+        {pick(
+          'للاطلاع فقط. قد يُرسَل سؤالك مع مقتطفات من الإرشادات غير الرسمية إلى Groq. لا تكتب بيانات شخصية أو تفاصيل بلاغ.',
+          'Read only. Your question and excerpts of unofficial guidance may be sent to Groq. Omit personal information and case details.',
+        )}
+      </p>
       <form
         onSubmit={(e) => {
           e.preventDefault()
           const question = new FormData(e.currentTarget).get('question')
           show(undefined)
           void perform(async () =>
-            show((await api<{ id: string }>(path + '/search', write(identity, { question }))).id),
+            show(
+              (
+                await api<{ id: string }>(
+                  path + '/search',
+                  write(identity, { question, locale: locale().startsWith('ar') ? 'ar' : 'en' }),
+                )
+              ).id,
+            ),
           )
         }}
       >
         <label>
-          {pick('ابحث بكلمات من المصدر', 'Search by source keywords')}
-          <input required name="question" minLength={2} maxLength={400} />
+          {pick(
+            'ما الذي تريد معرفته عن إجراءات العمل؟',
+            'What would you like to know about staff procedures?',
+          )}
+          <input dir="auto" required name="question" minLength={2} maxLength={400} />
         </label>
-        <button disabled={busy}>{pick('بحث', 'Search')}</button>
+        <button disabled={busy}>{pick('اسأل المساعد', 'Ask assistant')}</button>
       </form>
       {error && <p role="alert">{error}</p>}
       {search.data?.state === 'PENDING' && (
@@ -107,14 +131,43 @@ export default function Library({ identity }: { identity: Identity }) {
         <p role="alert">{pick('تعذر البحث. حاول مجدداً.', 'Search failed. Please retry.')}</p>
       )}
       {search.error && <p role="alert">{message(search.error)}</p>}
-      {hits?.length === 0 && <p role="status">{pick('لا توجد مقاطع مطابقة', 'No matching passages')}</p>}
+      {hits?.length === 0 && (
+        <p role="status">
+          {pick(
+            'لم أجد في المصادر المتاحة ما يكفي للإجابة. راجع المسؤول المختص.',
+            'The available sources are insufficient. Check with your supervisor.',
+          )}
+        </p>
+      )}
+      {!!hits?.length && (
+        <div aria-live="polite">
+          {hits.some((hit) => hit.guidance) && (
+            <strong>
+              {pick(
+                'إرشادات غير رسمية · راجع المسؤول قبل اتخاذ أي إجراء',
+                'Unofficial guidance · Check with your supervisor before acting',
+              )}
+            </strong>
+          )}
+          {search.data?.answer && (
+            <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
+              {search.data.answer}
+            </p>
+          )}
+          <h2>
+            {search.data?.answer
+              ? pick('المصادر', 'Sources')
+              : pick('مقاطع ذات صلة فقط', 'Related excerpts only')}
+          </h2>
+        </div>
+      )}
       {hits?.map((hit) => (
         <blockquote key={hit.id + hit.ordinal}>
           <strong>
-            {hit.title} · {hit.content_hash.slice(0, 8)} · §{hit.ordinal + 1}
+            <bdi>{hit.title}</bdi> · <bdi>{hit.section || '§' + (hit.ordinal + 1)}</bdi>
           </strong>
           <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
-            {hit.content}
+            {hit.quote || hit.content}
           </p>
         </blockquote>
       ))}
@@ -194,103 +247,109 @@ export default function Library({ identity }: { identity: Identity }) {
               <button onClick={() => select(undefined)}>{pick('إغلاق', 'Close')}</button>
             </article>
           )}
-          <h2>{preview ? pick('نسخة جديدة', 'New version') : pick('مسودة جديدة', 'New draft')}</h2>
-          <form
-            key={preview?.id ?? 'new'}
-            onSubmit={(e) => {
-              e.preventDefault()
-              const form = e.currentTarget,
-                fields = new FormData(form)
-              const department_id = preview
-                ? preview.department_id
-                : fields.get('scope') === 'public'
-                  ? null
-                  : fields.get('scope')
-              void perform(async () => {
-                const doc = await api<{ id: string }>(
-                  path,
-                  write(identity, {
-                    title: fields.get('title'),
-                    markdown: fields.get('markdown'),
-                    previous: preview?.id,
-                    department_id,
-                    visibility: department_id ? 'INTERNAL' : 'PUBLIC',
-                    valid_until: fields.get('until') || null,
-                  }),
-                )
-                form.reset()
-                const list = await docs.refetch()
-                const saved = list.data?.find((d) => d.id === doc.id)
-                if (saved) select({ ...saved, ...(await api<{ markdown: string }>(path + '/' + doc.id)) })
-              })
-            }}
-          >
-            <label>
-              {pick('العنوان', 'Title')}
-              <input name="title" required maxLength={100} defaultValue={preview?.title} />
-            </label>
-            {!preview && (
-              <label>
-                {pick('نطاق النشر', 'Audience')}
-                <select name="scope" required defaultValue="">
-                  <option value="" disabled>
-                    {pick('اختر النطاق', 'Choose scope')}
-                  </option>
-                  {departments.data?.departments
-                    .filter((d) => d.is_active)
-                    .map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                  <option value="public">{pick('عام للمواطنين', 'Public to citizens')}</option>
-                </select>
-              </label>
-            )}
-            <label>
-              {pick('نهاية الصلاحية (اختياري)', 'Expiry (optional)')}
-              <input type="date" name="until" defaultValue={preview?.valid_until ?? ''} />
-            </label>
-            <label>
-              {pick('استيراد ملف نصي', 'Import Markdown or text')}
-              <input
-                type="file"
-                accept=".md,.txt"
-                onChange={async (event) => {
-                  const input = event.currentTarget,
-                    file = input.files?.[0],
-                    area = input.form?.elements.namedItem('markdown')
-                  if (!file || !(area instanceof HTMLTextAreaElement)) return
-                  try {
-                    if (!/\.(txt|md)$/i.test(file.name) || file.size > 128000) throw Error()
-                    const body = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
-                    if (!body.trim() || body.length > 32000 || body.includes('\0')) throw Error()
-                    area.value = body
-                    fail('')
-                  } catch {
-                    input.value = ''
-                    fail(
-                      pick(
-                        'اختر ملفاً نصياً صالحاً حتى ٣٢٠٠٠ حرف.',
-                        'Choose valid UTF-8 text up to 32,000 characters.',
-                      ),
+          {!preview?.guidance && (
+            <>
+              <h2>{preview ? pick('نسخة جديدة', 'New version') : pick('مسودة جديدة', 'New draft')}</h2>
+              <form
+                key={preview?.id ?? 'new'}
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const form = e.currentTarget,
+                    fields = new FormData(form)
+                  const department_id = preview
+                    ? preview.department_id
+                    : fields.get('scope') === 'public'
+                      ? null
+                      : fields.get('scope')
+                  void perform(async () => {
+                    const doc = await api<{ id: string }>(
+                      path,
+                      write(identity, {
+                        title: fields.get('title'),
+                        markdown: fields.get('markdown'),
+                        previous: preview?.id,
+                        department_id,
+                        visibility: department_id ? 'INTERNAL' : 'PUBLIC',
+                        valid_until: fields.get('until') || null,
+                      }),
                     )
-                  }
+                    form.reset()
+                    const list = await docs.refetch()
+                    const saved = list.data?.find((d) => d.id === doc.id)
+                    if (saved) select({ ...saved, ...(await api<{ markdown: string }>(path + '/' + doc.id)) })
+                  })
                 }}
-              />
-            </label>
-            <label>
-              {pick('نص المستند', 'Markdown text')}
-              <textarea
-                name="markdown"
-                rows={9}
-                maxLength={32000}
-                required
-                defaultValue={preview?.markdown}
-              />
-            </label>
-            <button disabled={busy}>{pick('حفظ مسودة للمراجعة', 'Save for review')}</button>
-          </form>
+              >
+                <label>
+                  {pick('العنوان', 'Title')}
+                  <input name="title" required maxLength={100} defaultValue={preview?.title} />
+                </label>
+                {!preview && (
+                  <label>
+                    {pick('نطاق النشر', 'Audience')}
+                    <select name="scope" required defaultValue="">
+                      <option value="" disabled>
+                        {pick('اختر النطاق', 'Choose scope')}
+                      </option>
+                      {departments.data?.departments
+                        .filter((d) => d.is_active)
+                        .map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}
+                          </option>
+                        ))}
+                      <option value="public">{pick('عام للمواطنين', 'Public to citizens')}</option>
+                    </select>
+                  </label>
+                )}
+                <label>
+                  {pick('نهاية الصلاحية (اختياري)', 'Expiry (optional)')}
+                  <input type="date" name="until" defaultValue={preview?.valid_until ?? ''} />
+                </label>
+                <label>
+                  {pick('استيراد ملف نصي', 'Import Markdown or text')}
+                  <input
+                    type="file"
+                    accept=".md,.txt"
+                    onChange={async (event) => {
+                      const input = event.currentTarget,
+                        file = input.files?.[0],
+                        area = input.form?.elements.namedItem('markdown')
+                      if (!file || !(area instanceof HTMLTextAreaElement)) return
+                      try {
+                        if (!/\.(txt|md)$/i.test(file.name) || file.size > 128000) throw Error()
+                        const body = new TextDecoder('utf-8', { fatal: true }).decode(
+                          await file.arrayBuffer(),
+                        )
+                        if (!body.trim() || body.length > 32000 || body.includes('\0')) throw Error()
+                        area.value = body
+                        fail('')
+                      } catch {
+                        input.value = ''
+                        fail(
+                          pick(
+                            'اختر ملفاً نصياً صالحاً حتى ٣٢٠٠٠ حرف.',
+                            'Choose valid UTF-8 text up to 32,000 characters.',
+                          ),
+                        )
+                      }
+                    }}
+                  />
+                </label>
+                <label>
+                  {pick('نص المستند', 'Markdown text')}
+                  <textarea
+                    name="markdown"
+                    rows={9}
+                    maxLength={32000}
+                    required
+                    defaultValue={preview?.markdown}
+                  />
+                </label>
+                <button disabled={busy}>{pick('حفظ مسودة للمراجعة', 'Save for review')}</button>
+              </form>
+            </>
+          )}
         </>
       )}
     </section>

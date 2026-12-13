@@ -27,6 +27,15 @@ PUBLICATION_JOIN = """
 """
 
 
+# Shared by retrieval, the pre-provider authorization check and result delivery.
+INTERNAL_FILTER = """
+ d.visibility='INTERNAL' AND e.visibility='INTERNAL' AND e.state='ACTIVE'
+ AND e.approved_at<=now() AND d.active AND d.approved_at<=now()
+ AND (e.valid_until IS NULL OR e.valid_until>(now() AT TIME ZONE 'Asia/Hebron')::date)
+ AND (e.operator_guidance IS NOT NULL OR %(admin)s OR e.department_id=%(dept)s)
+"""
+
+
 @dataclass(frozen=True)
 class StaffScope:
     admin: bool
@@ -53,7 +62,7 @@ async def retrieve(
                     WHERE length(term)>1 AND term <> ALL(%(stop)s)
                 ), candidates AS MATERIALIZED (
                     SELECT c.document_id,c.ordinal,c.content,d.content_hash,
-                           d.title AS document_title,
+                           d.title AS document_title,e.operator_guidance, e.number,
                            m.entry->>'source_id' AS source_id,m.entry->>'title' AS title,
                            m.entry->>'url' AS source_url,m.entry->>'verification' AS verification,
                            c.embedding <=> %(embedding)s::vector AS distance,
@@ -67,11 +76,8 @@ async def retrieve(
                     CROSS JOIN query
                     WHERE d.municipality_id=%(tenant)s AND d.active
                       AND d.approved_at<=now() AND d.embedding_version=%(version)s
-                      AND ((d.visibility='PUBLIC' AND ({PUBLICATION_FILTER}))
-                       OR (%(staff)s AND d.visibility='INTERNAL' AND e.visibility='INTERNAL'
-                         AND e.state='ACTIVE' AND (%(admin)s OR e.department_id=%(dept)s)
-                         AND (e.valid_until IS NULL OR
-                           e.valid_until>(now() AT TIME ZONE 'Asia/Hebron')::date)))
+                      AND ((NOT %(staff)s AND d.visibility='PUBLIC' AND ({PUBLICATION_FILTER}))
+                       OR (%(staff)s AND ({INTERNAL_FILTER})))
                 ), vector_hits AS (
                     SELECT document_id,ordinal,
                            row_number() OVER (ORDER BY distance,document_id,ordinal) AS rank

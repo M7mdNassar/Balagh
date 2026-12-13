@@ -77,8 +77,8 @@ Implemented locally pending release review, SRS §§4.7–4.8 and 8.10–8.12.
   an approved retention policy. Only the latest retired version can reactivate.
 - Keep one replaceable ten-minute search per staff account. Return cited
   source excerpts and abstain on insufficient evidence. Recheck current
-  scope on delivery. A replacement invalidates older claims. No staff query
-  or internal content goes to hosted generation.
+  scope on delivery. A replacement invalidates older claims. The initial extractive-only
+  decision is amended for #30 below.
 - Keep deterministic duplicate ranking available while the Mac sleeps.
   The report embedding row records queued work and the last scan. Recompute
   visible candidates under current permissions before a human decision.
@@ -91,9 +91,21 @@ Implemented locally pending release review, SRS §§4.7–4.8 and 8.10–8.12.
 - Keep the current web stack. Bundle two pinned font packages so the
   bilingual site can render without a third-party font request.
 
+## Accepted for #30 · Jenin pilot · 13 December 2026
+
+The owner approved nine reviewed sources as **unofficial guidance** for
+all active Jenin staff, including hosted use. A missing department alone
+does not confer access. Only operator-published INTERNAL editions bearing
+the approved pack digest have this scope. No official policy or department
+assignment is inferred from draft metadata. Ordinary department content
+stays local. Only the question and matching approved guidance may go to
+Groq for staff answers. Do not enter personal data or case details.
+The owner separately approved speech, vision, advisory analysis and public
+Q&A. Model availability does not authorize other data or tools.
+
 ## Pending decisions
 
 | Question | Impact and decision point |
 | --- | --- |
-| Which hosted capabilities can process pilot data? | Approve Groq data handling and usage caps before enabling the corresponding adapter in Production. |
+| Can other internal sources be sent to a provider? | Require separate explicit review of content, audience and hosted use. |
 | Can the PDF be published? | Keep the exact privately supplied local copy ignored until the owner authorizes distribution. |
