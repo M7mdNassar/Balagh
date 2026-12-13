@@ -119,7 +119,8 @@ async def overview(request: Request, service: Staff) -> DictRow:
              count(*) FILTER(WHERE status='ACCEPTED' AND current_employee_id IS NULL) AS unassigned,
              (SELECT json_agg(a) FROM (SELECT id,reference,status,overdue,priority FROM work
                WHERE overdue OR priority='CRITICAL' OR status IN ('SUBMITTED','RESOLVED')
-               ORDER BY (priority='CRITICAL') DESC NULLS LAST,overdue DESC,received_at LIMIT 12)a) AS alerts
+               ORDER BY (priority='CRITICAL') DESC NULLS LAST,overdue DESC,received_at
+                  LIMIT 12)a) AS alerts
             FROM work""",
                 scope_args(actor),
             )

@@ -120,7 +120,8 @@ async def run_library(database: Database, settings: Settings, stopped: asyncio.E
         if settings.balagh_embedding_model_dir:
             encoder = await asyncio.to_thread(shared, settings.balagh_embedding_model_dir)
             async with asyncio.TaskGroup() as tasks:
-                tasks.create_task(run_editions(database, encoder, VERSION, stopped))
+                if settings.citizen_lifecycle_enabled:
+                    tasks.create_task(run_editions(database, encoder, VERSION, stopped))
                 if settings.report_workflow_enabled:
                     tasks.create_task(run_scans(database, stopped, encoder))
     except Exception as exc:
@@ -181,7 +182,9 @@ async def main() -> None:
                     consumer = build_consumer(settings, client)
                     if settings.report_workflow_enabled:
                         tasks.create_task(run_scans(consumer.jobs.database, stopped))
-                    if settings.citizen_lifecycle_enabled and not settings.use_fixture_adapters:
+                    if (
+                        settings.citizen_lifecycle_enabled or settings.report_workflow_enabled
+                    ) and not settings.use_fixture_adapters:
                         tasks.create_task(run_library(consumer.jobs.database, settings, stopped))
                     separate_images = settings.groq_vision_enabled and bool(settings.groq_api_key)
                     if separate_images:

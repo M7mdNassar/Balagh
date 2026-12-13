@@ -28,7 +28,7 @@ def test_citizen_tracking_with_restricted_api(
     postgres: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run_migration(postgres, "upgrade", "0007")
+    run_migration(postgres, "upgrade", "head")
     tenant = seed(postgres)
     owner = make_conninfo(**postgres)
     api = make_conninfo(owner, user="api_login")

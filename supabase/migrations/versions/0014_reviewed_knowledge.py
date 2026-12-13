@@ -52,9 +52,11 @@ def upgrade() -> None:
  FOREIGN KEY(municipality_id,approved_by) REFERENCES public.staff_accounts(municipality_id,id),
  CHECK((department_id IS NULL)=(visibility='PUBLIC')),
  CHECK(state IN ('DRAFT','ARCHIVED') OR (approved_at IS NOT NULL AND approved_by IS NOT NULL)))""")
-    op.execute("""CREATE UNIQUE INDEX edition_in_progress ON public.knowledge_editions(municipality_id,series)
+    op.execute("""CREATE UNIQUE INDEX edition_in_progress ON
+        public.knowledge_editions(municipality_id,series)
  WHERE state IN ('QUEUED','INDEXING')""")
-    op.execute("""CREATE UNIQUE INDEX edition_live ON public.knowledge_editions(municipality_id,series)
+    op.execute("""CREATE UNIQUE INDEX edition_live ON
+        public.knowledge_editions(municipality_id,series)
  WHERE state='ACTIVE'""")
     op.execute("""ALTER TABLE public.knowledge_editions ENABLE ROW LEVEL SECURITY""")
     op.execute("""REVOKE ALL ON public.knowledge_editions FROM PUBLIC""")
@@ -62,33 +64,42 @@ def upgrade() -> None:
  FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')
  LOOP EXECUTE format('REVOKE ALL ON public.knowledge_editions FROM %I',r); END LOOP;
 END $$""")
-    op.execute("""GRANT SELECT, INSERT(id,municipality_id,series,number,title,markdown,department_id,visibility,
+    op.execute("""GRANT SELECT, INSERT(id,municipality_id,series,number,title,markdown,
+        department_id,visibility,
  valid_until,created_by), UPDATE(state,approved_by,approved_at,attempts,due_at)
  ON public.knowledge_editions TO balagh_api""")
     op.execute(
-        """GRANT SELECT,UPDATE(state,attempts,token,due_at) ON public.knowledge_editions TO balagh_worker"""
+        """GRANT SELECT,UPDATE(state,attempts,token,due_at) ON public.knowledge_editions TO
+            balagh_worker"""
     )
     op.execute(
-        """CREATE POLICY editions ON public.knowledge_editions TO balagh_api,balagh_worker USING(true)"""
+        """CREATE POLICY editions ON public.knowledge_editions TO balagh_api,balagh_worker
+            USING(true)"""
     )
-    op.execute("""ALTER TABLE public.knowledge_documents DROP CONSTRAINT knowledge_documents_visibility_check,
+    op.execute("""ALTER TABLE public.knowledge_documents DROP CONSTRAINT
+        knowledge_documents_visibility_check,
  ADD COLUMN edition_id uuid, ADD FOREIGN KEY(municipality_id,edition_id)
  REFERENCES public.knowledge_editions(municipality_id,id),
  ADD CHECK(visibility='PUBLIC' OR (visibility='INTERNAL' AND edition_id IS NOT NULL)),
  ADD CHECK(edition_id IS NULL OR id=edition_id)""")
-    op.execute("""GRANT INSERT(id,municipality_id,source_key,title,content_hash,embedding_version,visibility,
+    op.execute("""GRANT INSERT(id,municipality_id,source_key,title,content_hash,
+        embedding_version,visibility,
  active,approved_at,edition_id), UPDATE(active) ON public.knowledge_documents TO balagh_worker""")
-    op.execute("""CREATE POLICY managed_read ON public.knowledge_documents FOR SELECT TO balagh_worker
+    op.execute("""CREATE POLICY managed_read ON public.knowledge_documents FOR SELECT TO
+        balagh_worker
  USING(edition_id IS NOT NULL)""")
-    op.execute("""CREATE POLICY managed_insert ON public.knowledge_documents FOR INSERT TO balagh_worker
+    op.execute("""CREATE POLICY managed_insert ON public.knowledge_documents FOR INSERT TO
+        balagh_worker
  WITH CHECK(EXISTS(SELECT FROM public.knowledge_editions e WHERE e.id=edition_id
  AND e.state='INDEXING' AND e.visibility=knowledge_documents.visibility
  AND knowledge_documents.source_key='edition-'||e.series::text))""")
-    op.execute("""CREATE POLICY managed_retire ON public.knowledge_documents FOR UPDATE TO balagh_worker
+    op.execute("""CREATE POLICY managed_retire ON public.knowledge_documents FOR UPDATE TO
+        balagh_worker
  USING(edition_id IS NOT NULL) WITH CHECK(NOT active)""")
     op.execute("""GRANT INSERT(municipality_id,document_id,ordinal,content,embedding)
  ON public.knowledge_chunks TO balagh_worker""")
-    op.execute("""CREATE POLICY managed_chunks ON public.knowledge_chunks FOR SELECT TO balagh_worker
+    op.execute("""CREATE POLICY managed_chunks ON public.knowledge_chunks FOR SELECT TO
+        balagh_worker
  USING(EXISTS(SELECT FROM public.knowledge_editions e WHERE e.id=document_id
  AND e.state='ACTIVE'))""")
     op.execute("""CREATE POLICY managed_index ON public.knowledge_chunks FOR INSERT TO balagh_worker
@@ -103,7 +114,8 @@ END $$""")
        TO balagh_api USING(active AND approved_at<=now() AND (edition_id IS NULL OR EXISTS(
        SELECT FROM public.knowledge_editions e WHERE e.id=edition_id AND e.state='ACTIVE')))""")
     op.execute("""CREATE POLICY staff_active_chunks ON public.knowledge_chunks FOR SELECT
-       TO balagh_api USING(EXISTS(SELECT id FROM public.knowledge_documents WHERE id=document_id))""")
+       TO balagh_api USING(EXISTS(SELECT id FROM public.knowledge_documents WHERE
+           id=document_id))""")
 
 
 def downgrade() -> None:
@@ -123,7 +135,8 @@ def downgrade() -> None:
     op.execute("""DROP POLICY managed_read ON public.knowledge_documents""")
     op.execute("""DROP POLICY managed_insert ON public.knowledge_documents""")
     op.execute("""DROP POLICY managed_retire ON public.knowledge_documents""")
-    op.execute("""REVOKE INSERT(id,municipality_id,source_key,title,content_hash,embedding_version,visibility,
+    op.execute("""REVOKE INSERT(id,municipality_id,source_key,title,content_hash,
+        embedding_version,visibility,
  active,approved_at,edition_id), UPDATE(active) ON public.knowledge_documents FROM balagh_worker""")
     op.execute("""ALTER TABLE public.knowledge_documents DROP COLUMN edition_id,
  ADD CONSTRAINT knowledge_documents_visibility_check CHECK(visibility='PUBLIC')""")

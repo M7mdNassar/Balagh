@@ -171,7 +171,8 @@ class Analysis:
                     f"""
                 SELECT r.id AS report_id,r.municipality_id,r.description,r.category_id,r.priority,
                        r.area,r.location_text,r.location_confidence,r.latitude,r.longitude,
-                       ({ENABLED} AND r.received_at >= coalesce(%s::timestamptz, '-infinity')) AS enabled FROM reports r
+                       ({ENABLED} AND r.received_at >= coalesce(%s::timestamptz,
+                  '-infinity')) AS enabled FROM reports r
                 WHERE r.id=%s AND r.municipality_id=%s
                 """,
                     (self.eligible_from, job["report_id"], job["municipality_id"]),

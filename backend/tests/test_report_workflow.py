@@ -23,7 +23,7 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
 ) -> None:
     run_migration(postgres, "upgrade", "0006")
     run_migration(postgres, "downgrade", "0005")
-    run_migration(postgres, "upgrade", "0006")
+    run_migration(postgres, "upgrade", "head")
     tenant = seed(postgres)
     owner_dsn = make_conninfo(**postgres)
     with psycopg.connect(owner_dsn) as conn:

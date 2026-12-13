@@ -37,13 +37,16 @@ def record(direction: str) -> None:
 def upgrade() -> None:
     record("upgrade")
     op.execute(
-        """GRANT INSERT(municipality_id,report_id,author_id,body) ON public.report_internal_notes TO balagh_api"""
+        """GRANT INSERT(municipality_id,report_id,author_id,body) ON
+            public.report_internal_notes TO balagh_api"""
     )
     op.execute(
-        """CREATE POLICY staff_notes ON public.report_internal_notes FOR INSERT TO balagh_api WITH CHECK(true)"""
+        """CREATE POLICY staff_notes ON public.report_internal_notes FOR INSERT TO
+            balagh_api WITH CHECK(true)"""
     )
     op.execute(
-        """CREATE INDEX reports_queue_order ON public.reports(municipality_id,received_at DESC,id)"""
+        """CREATE INDEX reports_queue_order ON public.reports(municipality_id,received_at
+            DESC,id)"""
     )
 
 
@@ -52,5 +55,6 @@ def downgrade() -> None:
     op.execute("""DROP INDEX public.reports_queue_order""")
     op.execute("""DROP POLICY staff_notes ON public.report_internal_notes""")
     op.execute(
-        """REVOKE INSERT(municipality_id,report_id,author_id,body) ON public.report_internal_notes FROM balagh_api"""
+        """REVOKE INSERT(municipality_id,report_id,author_id,body) ON
+            public.report_internal_notes FROM balagh_api"""
     )

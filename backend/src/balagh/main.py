@@ -187,12 +187,13 @@ async def readiness(request: Request) -> Health:
     except (DatabaseError, TimeoutError):
         raise HTTPException(503, "Service unavailable") from None
     minimum = "0004"
-    if settings.report_workflow_enabled:
-        minimum = "0006"
-    if settings.citizen_lifecycle_enabled:
-        minimum = "0007"
-    if settings.citizen_rag_enabled:
-        minimum = "0010"
+    if (
+        settings.report_workflow_enabled
+        or settings.citizen_lifecycle_enabled
+        or settings.citizen_rag_enabled
+        or settings.durable_processing_enabled
+    ):
+        minimum = max(SUPPORTED_SCHEMA_REVISIONS)
     revisions = {revision for revision in SUPPORTED_SCHEMA_REVISIONS if revision >= minimum}
     if len(rows) != 1 or rows[0]["version_num"] not in revisions:
         raise HTTPException(503, "Service unavailable")

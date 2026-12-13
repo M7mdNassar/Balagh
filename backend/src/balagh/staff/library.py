@@ -48,7 +48,8 @@ async def search(request: Request, service: Staff, body: Search) -> list[dict[st
             OR (d.visibility='INTERNAL' AND e.visibility='INTERNAL' AND e.state='ACTIVE'
               AND (e.valid_until IS NULL OR e.valid_until>(now() AT TIME ZONE 'Asia/Hebron')::date)
               AND (%(admin)s OR e.department_id=%(department)s)))
-          AND c.lexical @@ q.terms ORDER BY ts_rank(c.lexical,q.terms) DESC,d.id,c.ordinal LIMIT 8""",
+          AND c.lexical @@ q.terms ORDER BY ts_rank(c.lexical,q.terms) DESC,d.id,c.ordinal
+              LIMIT 8""",
                 dict(
                     question=body.question,
                     registry=REGISTRY_KEY,

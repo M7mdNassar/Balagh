@@ -39,7 +39,8 @@ async def retrieve(
                     FROM unnest(tsvector_to_array(to_tsvector('simple', %(question)s))) AS term
                     WHERE length(term)>1 AND term <> ALL(%(stop)s)
                 ), candidates AS MATERIALIZED (
-                    SELECT c.document_id,c.ordinal,c.content,d.content_hash,d.title AS document_title,
+                    SELECT c.document_id,c.ordinal,c.content,d.content_hash,d.title AS
+                  document_title,
                            m.entry->>'source_id' AS source_id,m.entry->>'title' AS title,
                            m.entry->>'url' AS source_url,m.entry->>'verification' AS verification,
                            c.embedding <=> %(embedding)s::vector AS distance,

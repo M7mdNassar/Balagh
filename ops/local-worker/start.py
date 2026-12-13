@@ -89,6 +89,7 @@ def main() -> None:
         "GROQ_API_KEY",
         "GROQ_VISION_ENABLED",
         "REPORT_ANALYSIS_ENABLED",
+        "CITIZEN_LIFECYCLE_ENABLED",
         "CITIZEN_RAG_ENABLED",
         "BALAGH_EMBEDDING_MODEL_DIR",
     ):

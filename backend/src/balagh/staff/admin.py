@@ -206,6 +206,7 @@ class DepartmentEdit(DepartmentName):
 
 
 class Category(DepartmentEdit):
+    id: UUID | None = None
     slug: str = Field(pattern=r"^[a-z][a-z0-9-]{1,59}$")
     review_target_hours: int = Field(ge=1, le=8760)
     resolution_target_hours: int = Field(ge=1, le=8760)
@@ -275,7 +276,8 @@ async def update_department(
         result = await conn.execute(
             """UPDATE departments SET name=%s,is_active=%s
             WHERE municipality_id=%s AND id=%s AND NOT EXISTS(
-            SELECT FROM departments WHERE municipality_id=%s AND lower(name)=lower(%s) AND id<>%s)""",
+            SELECT FROM departments WHERE municipality_id=%s AND lower(name)=lower(%s) AND
+                id<>%s)""",
             (body.name, body.is_active, tenant, target, tenant, body.name, target),
         )
         if result.rowcount != 1:
@@ -291,6 +293,15 @@ async def save_category(body: Category, request: Request, service: Staff) -> Non
         await conn.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"department:{tenant}",)
         )
+        existing = await (
+            await conn.execute(
+                """SELECT id FROM issue_categories
+            WHERE municipality_id=%s AND slug=%s FOR UPDATE""",
+                (tenant, body.slug),
+            )
+        ).fetchone()
+        if (existing["id"] if existing else None) != body.id:
+            raise HTTPException(409, "Category identity mismatch")
         ids = list(set(body.departments))
         available = await conn.execute(
             """SELECT id FROM departments WHERE municipality_id=%s
@@ -348,7 +359,8 @@ async def toggle(body: Toggle, request: Request, service: Staff) -> None:
         await conn.execute(
             """INSERT INTO app_config(municipality_id,key,value,category,updated_by)
             VALUES(%s,'report_analysis_enabled',%s,'AI',%s)
-            ON CONFLICT(municipality_id,key) DO UPDATE SET value=excluded.value,updated_by=excluded.updated_by""",
+            ON CONFLICT(municipality_id,key) DO UPDATE SET
+                value=excluded.value,updated_by=excluded.updated_by""",
             (actor.municipality_id, Jsonb(body.enabled), actor.id),
         )
         await audit(

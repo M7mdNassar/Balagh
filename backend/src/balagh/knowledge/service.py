@@ -37,7 +37,8 @@ ANSWER_CONTRACT = """
 def unavailable() -> str:
     return choose(
         NO_ANSWER,
-        "I could not verify an answer from public municipal sources. Please contact the municipality.",
+        "I could not verify an answer from public municipal sources. Please "
+        "contact the municipality.",
     )
 
 
@@ -265,7 +266,8 @@ class Knowledge:
             + ANSWER_CONTRACT
             + choose(
                 "",
-                "\nLanguage override only: respond in English, retaining the original Arabic evidence quotes.",
+                "\nLanguage override only: respond in English, retaining the "
+                "original Arabic evidence quotes.",
             ),
             content=[
                 {

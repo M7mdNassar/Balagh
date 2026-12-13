@@ -41,31 +41,39 @@ def upgrade() -> None:
     op.execute(
         """CREATE POLICY edit_dept ON public.departments FOR UPDATE TO balagh_api USING(true)"""
     )
-    op.execute("""GRANT INSERT(municipality_id,name,slug,review_target_hours,resolution_target_hours,
+    op.execute("""GRANT INSERT(municipality_id,name,slug,review_target_hours,
+        resolution_target_hours,
  requires_evidence,is_active),UPDATE(name,review_target_hours,resolution_target_hours,
  requires_evidence,is_active) ON public.issue_categories TO balagh_api""")
     op.execute(
-        """CREATE POLICY add_category ON public.issue_categories FOR INSERT TO balagh_api WITH CHECK(true)"""
+        """CREATE POLICY add_category ON public.issue_categories FOR INSERT TO balagh_api
+            WITH CHECK(true)"""
     )
     op.execute(
-        """CREATE POLICY edit_category ON public.issue_categories FOR UPDATE TO balagh_api USING(true)"""
+        """CREATE POLICY edit_category ON public.issue_categories FOR UPDATE TO balagh_api
+            USING(true)"""
     )
     op.execute(
         """GRANT INSERT,DELETE ON public.category_department_mappings TO balagh_api"""
     )
     op.execute(
-        """CREATE POLICY map_insert ON public.category_department_mappings FOR INSERT TO balagh_api WITH CHECK(true)"""
+        """CREATE POLICY map_insert ON public.category_department_mappings FOR INSERT TO
+            balagh_api WITH CHECK(true)"""
     )
     op.execute(
-        """CREATE POLICY map_delete ON public.category_department_mappings FOR DELETE TO balagh_api USING(true)"""
+        """CREATE POLICY map_delete ON public.category_department_mappings FOR DELETE TO
+            balagh_api USING(true)"""
     )
     op.execute(
-        """GRANT SELECT(municipality_id,created_at,action,entity_type,actor_type) ON public.audit_logs TO balagh_api"""
+        """GRANT SELECT(municipality_id,created_at,action,entity_type,actor_type) ON
+            public.audit_logs TO balagh_api"""
     )
     op.execute(
-        """CREATE POLICY events ON public.audit_logs FOR SELECT TO balagh_api USING(municipality_id IS NOT NULL)"""
+        """CREATE POLICY events ON public.audit_logs FOR SELECT TO balagh_api
+            USING(municipality_id IS NOT NULL)"""
     )
-    op.execute("""GRANT INSERT(municipality_id,key,value,category,updated_by),UPDATE(value,updated_by)
+    op.execute("""GRANT INSERT(municipality_id,key,value,category,updated_by),UPDATE(value,
+        updated_by)
  ON public.app_config TO balagh_api""")
     op.execute("""CREATE POLICY feature_create ON public.app_config FOR INSERT TO balagh_api
  WITH CHECK(key='report_analysis_enabled' AND jsonb_typeof(value)='boolean')""")
@@ -79,7 +87,8 @@ def upgrade() -> None:
  failed_jobs int NOT NULL, workflow boolean NOT NULL)""")
     op.execute("""ALTER TABLE public.worker_health ENABLE ROW LEVEL SECURITY""")
     op.execute("""REVOKE ALL ON public.worker_health FROM PUBLIC""")
-    op.execute("""DO $$ DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    op.execute("""DO $$ DECLARE r text; BEGIN FOREACH r IN ARRAY
+        ARRAY['anon','authenticated','service_role'] LOOP
  IF EXISTS(SELECT FROM pg_roles WHERE rolname=r) THEN
  EXECUTE format('REVOKE ALL ON public.worker_health FROM %I',r); END IF; END LOOP; END $$""")
     op.execute(
@@ -90,7 +99,8 @@ def upgrade() -> None:
         """CREATE POLICY read_health ON public.worker_health FOR SELECT TO balagh_api USING(true)"""
     )
     op.execute(
-        """CREATE POLICY sample ON public.worker_health FOR ALL TO balagh_worker USING(true) WITH CHECK(true)"""
+        """CREATE POLICY sample ON public.worker_health FOR ALL TO balagh_worker
+            USING(true) WITH CHECK(true)"""
     )
 
 

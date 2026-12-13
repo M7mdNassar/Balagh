@@ -209,7 +209,8 @@ class Intake:
             await connection.execute(
                 """
                 SELECT citizen_id,state,active_draft_id,awaiting_report_id,updated_at,
-                 (to_jsonb(tc)->>'question_until')::timestamptz AS question_until, to_jsonb(tc)->>'locale' AS locale
+                 (to_jsonb(tc)->>'question_until')::timestamptz AS question_until,
+                  to_jsonb(tc)->>'locale' AS locale
                 FROM telegram_conversations tc WHERE citizen_id = %s AND municipality_id = %s
                 FOR UPDATE
                 """,
@@ -369,14 +370,16 @@ class Intake:
                     if draft["location_clarified"]
                     else (
                         tr(
-                            "أرسل نقطة موقع المشكلة من قائمة المرفقات، أو اكتب اسم الحي ومعلماً قريباً."
+                            "أرسل نقطة موقع المشكلة من قائمة المرفقات، أو "
+                            "اكتب اسم الحي ومعلماً قريباً."
                         )
                     )
                 )
             case "AWAITING_CONFIRM":
                 category = await (
                     await connection.execute(
-                        "SELECT name,slug FROM issue_categories WHERE id = %s AND municipality_id = %s",
+                        "SELECT name,slug FROM issue_categories WHERE id = "
+                        "%s AND municipality_id = %s",
                         (draft["category_id"], self.municipality_id),
                     )
                 ).fetchone()
@@ -710,8 +713,10 @@ class Intake:
             return Prompt(
                 chat_id=recipient,
                 text=choose(
-                    "أرسل /report لتقديم بلاغ أو استئنافه. استخدم /cancel لإلغاء العملية و /language لتغيير اللغة.",
-                    "Use /report to start or resume a report, /cancel to cancel and /language to switch languages.",
+                    "أرسل /report لتقديم بلاغ أو استئنافه. استخدم /cancel "
+                    "لإلغاء العملية و /language لتغيير اللغة.",
+                    "Use /report to start or resume a report, /cancel to "
+                    "cancel and /language to switch languages.",
                 ),
                 reply_markup=Keyboard(
                     inline_keyboard=[[Button(text=choose("رجوع", "Back"), callback_data="home")]]
@@ -772,7 +777,8 @@ class Intake:
                     chat_id=recipient,
                     text=(
                         tr(
-                            "اسأل البلدية\nاكتب سؤالك هنا (٣–٤٠٠ حرفاً). مثال: كيف أبلغ عن تسرب المياه؟\nتجنّب كتابة بياناتك الشخصية."
+                            "اسأل البلدية\nاكتب سؤالك هنا (٣–٤٠٠ حرفاً). "
+                            "مثال: كيف أبلغ عن تسرب المياه؟\nتجنّب كتابة بياناتك الشخصية."
                         )
                     ),
                     reply_markup=Keyboard(
@@ -843,7 +849,8 @@ class Intake:
                 chat_id=recipient,
                 text=(
                     tr(
-                        "شارك موقعك الحالي إذا كنت في مكان المشكلة. يمكنك أيضاً كتابة اسم الحي والمعلم القريب."
+                        "شارك موقعك الحالي إذا كنت في مكان المشكلة. يمكنك "
+                        "أيضاً كتابة اسم الحي والمعلم القريب."
                     )
                 ),
                 reply_markup=LocationKeyboard(
@@ -926,12 +933,12 @@ class Intake:
             return Prompt(chat_id=event.sender.id, text=message)
 
         if command == "/info" and draft["id"]:
-            return reply((tr("أكمل مسودة البلاغ الحالية أو ألغها قبل إرسال معلومات إضافية.")))
+            return reply(tr("أكمل مسودة البلاغ الحالية أو ألغها قبل إرسال معلومات إضافية."))
         if waiting and command == "/cancel":
             await self._end_information(connection, citizen)
-            return reply((tr("تم إلغاء الرد. يمكنك العودة من خلال أمر البلاغ.")))
+            return reply(tr("تم إلغاء الرد. يمكنك العودة من خلال أمر البلاغ."))
         if command == "/info" and not re.fullmatch(r"BLG-[A-F0-9]{32}", reference):
-            return reply((tr("استخدم أمر /info متبوعاً بالرقم المرجعي الوارد في الإشعار.")))
+            return reply(tr("استخدم أمر /info متبوعاً بالرقم المرجعي الوارد في الإشعار."))
         criteria, value = (
             ("reference", reference) if command == "/info" else ("id", draft["awaiting_report_id"])
         )
@@ -946,7 +953,7 @@ class Intake:
         if report is None:
             if waiting and command != "/info":
                 await self._end_information(connection, citizen)
-            return reply((tr("لا يوجد طلب معلومات نشط لهذا البلاغ.")))
+            return reply(tr("لا يوجد طلب معلومات نشط لهذا البلاغ."))
         if command == "/info":
             await connection.execute(
                 """UPDATE telegram_conversations SET state='AWAITING_INFO_RESPONSE',
@@ -958,7 +965,7 @@ class Intake:
                 report["information_prompt"] or (tr("أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً."))
             )
         if (not text or text.startswith("/") or len(text) > 600) and not event.location:
-            return reply((tr("أرسل المعلومات المطلوبة في رسالة نصية قصيرة أو أرسل نقطة الموقع.")))
+            return reply(tr("أرسل المعلومات المطلوبة في رسالة نصية قصيرة أو أرسل نقطة الموقع."))
         fields: dict[str, object] = {"information_due_at": None}
         notes = text
         if event.location:
@@ -972,7 +979,7 @@ class Intake:
             notes = tr("أرسل المواطن نقطة موقع.")
         elif report["location_confidence"] not in {"EXACT", "APPROXIMATE"}:
             if not has_written_landmark(normalize_arabic(text).casefold()):
-                return reply((tr("الموقع غير واضح. أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً.")))
+                return reply(tr("الموقع غير واضح. أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً."))
             fields.update(location_text=text, area=text, location_confidence="APPROXIMATE")
         if report["information_requested_at"]:
             pause = datetime.now(UTC) - report["information_requested_at"]
@@ -983,7 +990,7 @@ class Intake:
             connection, report, "SUBMITTED", action="INFO_PROVIDED", reason=notes, fields=fields
         )
         await self._end_information(connection, citizen)
-        return reply((tr("حُفظت المعلومات الإضافية وعاد البلاغ إلى قائمة المراجعة.")))
+        return reply(tr("حُفظت المعلومات الإضافية وعاد البلاغ إلى قائمة المراجعة."))
 
     async def _end_information(self, connection: AsyncConnection[DictRow], citizen: UUID) -> None:
         await connection.execute(

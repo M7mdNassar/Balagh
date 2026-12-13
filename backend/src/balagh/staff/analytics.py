@@ -52,7 +52,7 @@ TOOLS = {
 
 COHORT = """WITH cohort AS MATERIALIZED (
  SELECT r.id,r.status,r.received_at,cat.name AS category,d.name AS department,
- r.current_department_id,s.full_name AS employee,r.latitude,r.longitude,
+ r.current_department_id,r.current_employee_id,s.full_name AS employee,r.latitude,r.longitude,
  r.status NOT IN ('CLOSED','REJECTED') AS open,
  CASE WHEN r.status IN ('SUBMITTED','UNDER_REVIEW') THEN r.review_due_at
  WHEN r.status IN ('ACCEPTED','IN_PROGRESS','RESOLVED') THEN r.resolution_due_at END AS due,
@@ -94,7 +94,7 @@ QUERIES = {
        FROM selected c JOIN report_feedback f ON f.report_id=c.id""",
     "employee_load": """SELECT employee AS label,count(*) AS reports
        FROM selected WHERE open AND employee IS NOT NULL
-       GROUP BY employee ORDER BY reports DESC LIMIT 60""",
+       GROUP BY current_employee_id,employee ORDER BY reports DESC LIMIT 60""",
     "agents": """SELECT agent_name AS label,count(*) AS runs,
        round(avg(duration_ms)) AS mean_ms,
        round(100.0*count(*) FILTER(WHERE a.status='FAILED')/count(*),1) AS failed_pct
@@ -105,7 +105,8 @@ QUERIES = {
     "timing": """SELECT round(avg(review),1) AS review_mean_h,
        round(percentile_cont(0.5) WITHIN GROUP(ORDER BY review)::numeric,1) AS review_median_h,
        round(avg(resolution),1) AS resolution_mean_h,
-       round(percentile_cont(0.5) WITHIN GROUP(ORDER BY resolution)::numeric,1) AS resolution_median_h,
+       round(percentile_cont(0.5) WITHIN GROUP(ORDER BY resolution)::numeric,1) AS
+           resolution_median_h,
        round(100*avg((reviewed_at<=review_due_at)::int),1) AS review_met_pct,
        round(100*avg((resolved_at<=resolution_due_at)::int),1) AS resolution_met_pct,
        round(100*avg(reassigned::int),1) AS reassigned_pct,

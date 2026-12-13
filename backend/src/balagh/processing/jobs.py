@@ -119,7 +119,8 @@ class Jobs:
             (SELECT count(*) FROM notification_jobs WHERE municipality_id=m.id
              AND status IN ('PENDING','FAILED') AND next_attempt_at<=now()),
             (SELECT count(*) FROM notification_jobs WHERE municipality_id=m.id AND status='DEAD'),
-            (SELECT count(*) FROM knowledge_questions WHERE municipality_id=m.id AND finished_at IS NULL),
+            (SELECT count(*) FROM knowledge_questions WHERE municipality_id=m.id AND
+                finished_at IS NULL),
             (SELECT count(*) FROM knowledge_questions WHERE municipality_id=m.id
              AND outcome IN ('GENERATION_FAILED','INTERRUPTED','DELIVERY_FAILED')),
             (SELECT count(*) FROM ai_jobs WHERE municipality_id=m.id AND status='FAILED'),%s

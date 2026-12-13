@@ -37,8 +37,9 @@ function exportFile(data:Output){
  const rows:Value[][]=[['start','end','department','category','metric','group','field','value']]
  const {start,end,department,category}=data.filters
  for(const [metric,groups] of Object.entries(data.results)){
+   if(metric==='employee_load')continue
    for(const row of groups)for(const [field,value] of Object.entries(row)){
-     if(field!=='label')rows.push([start,end,department,category,metric,metric==='employee_load'?null:row.label,field,value])
+     if(field!=='label')rows.push([start,end,department,category,metric,row.label,field,value])
    }
  }
  const link=document.createElement('a')
@@ -61,7 +62,7 @@ export default function Analytics({identity}:{identity:Identity}){
  <form onSubmit={e=>{
    e.preventDefault();const fields=new FormData(e.currentTarget)
    const value=(key:string)=>String(fields.get(key)??'')
-   const next={start:value('start'),end:value('end'),category:value('category')||null,department:value('department')||null,question:value('question')}
+   const next={start:value('start'),end:value('end'),department:value('department')||null,category:value('category')||null,question:value('question')}
    if(JSON.stringify(next)===JSON.stringify(filters))void dashboard.refetch()
    else apply(next)
  }}>

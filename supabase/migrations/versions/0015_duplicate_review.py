@@ -40,11 +40,13 @@ def upgrade() -> None:
     op.execute("""CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions""")
     op.execute("""GRANT USAGE ON SCHEMA extensions TO balagh_api""")
     op.execute("""ALTER TABLE public.report_relationships ADD COLUMN evidence jsonb""")
-    op.execute("""GRANT SELECT, INSERT(municipality_id,primary_report_id,secondary_report_id,relationship_type,
+    op.execute("""GRANT SELECT, INSERT(municipality_id,primary_report_id,
+        secondary_report_id,relationship_type,
  confirmed_by,evidence) ON public.report_relationships TO balagh_api""")
     op.execute("""CREATE POLICY review_relationship ON public.report_relationships
  TO balagh_api USING(true) WITH CHECK(evidence IS NOT NULL)""")
-    op.execute("""ALTER TABLE public.ai_suggestion_decisions ALTER COLUMN suggestion_id DROP NOT NULL,
+    op.execute("""ALTER TABLE public.ai_suggestion_decisions ALTER COLUMN suggestion_id
+        DROP NOT NULL,
  ADD COLUMN dismissed_report_id uuid, ADD CHECK((suggestion_id IS NOT NULL
  AND dismissed_report_id IS NULL) OR (suggestion_id IS NULL AND dismissed_report_id IS NOT NULL
  AND decision='DISMISSED' AND report_id<>dismissed_report_id)),
@@ -66,12 +68,15 @@ END $$""")
  WHERE embedding IS NULL AND attempts<3""")
     op.execute("""GRANT SELECT,INSERT(municipality_id,report_id),UPDATE(scanned_at)
  ON public.report_embeddings TO balagh_api""")
-    op.execute("""GRANT SELECT,INSERT(municipality_id,report_id),UPDATE(scanned_at,candidates,embedding,model,
+    op.execute("""GRANT SELECT,INSERT(municipality_id,report_id),UPDATE(scanned_at,
+        candidates,embedding,model,
  due_at,attempts,token,last_error) ON public.report_embeddings TO balagh_worker""")
     op.execute(
-        """CREATE POLICY embeddings ON public.report_embeddings TO balagh_worker,balagh_api USING(true)"""
+        """CREATE POLICY embeddings ON public.report_embeddings TO balagh_worker,balagh_api
+            USING(true)"""
     )
-    op.execute("""CREATE FUNCTION public.queue_scan() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER
+    op.execute("""CREATE FUNCTION public.queue_scan() RETURNS trigger LANGUAGE plpgsql
+        SECURITY INVOKER
  SET search_path=pg_catalog AS $$ BEGIN
  IF TG_TABLE_NAME='reports' THEN
  INSERT INTO public.report_embeddings(municipality_id,report_id) VALUES(NEW.municipality_id,NEW.id);
@@ -89,7 +94,8 @@ END $$""")
 
 def downgrade() -> None:
     record("downgrade")
-    op.execute("""DO $$ BEGIN IF EXISTS(SELECT FROM public.report_relationships WHERE evidence IS NOT NULL)
+    op.execute("""DO $$ BEGIN IF EXISTS(SELECT FROM public.report_relationships WHERE
+        evidence IS NOT NULL)
  OR EXISTS(SELECT FROM public.ai_suggestion_decisions WHERE dismissed_report_id IS NOT NULL)
  OR EXISTS(SELECT FROM public.report_embeddings)
  THEN RAISE EXCEPTION 'Preserve report decisions and jobs with a forward repair'; END IF; END $$""")
@@ -100,7 +106,8 @@ def downgrade() -> None:
     op.execute("""ALTER TABLE public.ai_suggestion_decisions DROP COLUMN dismissed_report_id,
  ALTER COLUMN suggestion_id SET NOT NULL""")
     op.execute("""DROP POLICY review_relationship ON public.report_relationships""")
-    op.execute("""REVOKE SELECT,INSERT(municipality_id,primary_report_id,secondary_report_id,relationship_type,
+    op.execute("""REVOKE SELECT,INSERT(municipality_id,primary_report_id,
+        secondary_report_id,relationship_type,
  confirmed_by,evidence) ON public.report_relationships FROM balagh_api""")
     op.execute("""ALTER TABLE public.report_relationships DROP COLUMN evidence""")
     op.execute("""REVOKE USAGE ON SCHEMA extensions FROM balagh_api""")

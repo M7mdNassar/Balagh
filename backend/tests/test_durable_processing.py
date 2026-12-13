@@ -612,7 +612,7 @@ def test_question_preserves_draft(
 ) -> None:
     runtime, _ = services
     runtime.intake.citizen_rag_enabled = True
-    with TestClient(app) as client, psycopg.connect(**postgres) as conn:
+    with TestClient(app) as client, psycopg.connect(make_conninfo(**postgres)) as conn:
         open_draft(client)
         before = conn.execute("SELECT id,client_nonce FROM report_drafts").fetchone()
         assert "اكتب سؤالك" in post(client, 4, button="ask")["text"]

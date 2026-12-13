@@ -37,12 +37,14 @@ def record(direction: str) -> None:
 def upgrade() -> None:
     record("upgrade")
     op.execute(
-        """ALTER TABLE public.telegram_conversations ADD COLUMN locale text CHECK(locale IN ('ar','en'))"""
+        """ALTER TABLE public.telegram_conversations ADD COLUMN locale text CHECK(locale IN
+            ('ar','en'))"""
     )
 
 
 def downgrade() -> None:
     record("downgrade")
-    op.execute("""DO $$ BEGIN IF EXISTS(SELECT FROM public.telegram_conversations WHERE locale IS NOT NULL)
+    op.execute("""DO $$ BEGIN IF EXISTS(SELECT FROM public.telegram_conversations WHERE
+        locale IS NOT NULL)
  THEN RAISE EXCEPTION 'Language preferences exist'; END IF; END $$""")
     op.execute("""ALTER TABLE public.telegram_conversations DROP COLUMN locale""")

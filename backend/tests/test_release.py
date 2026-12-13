@@ -184,3 +184,64 @@ def test_metrics(release: Release) -> None:
             AND entity_type='ANALYTICS'""",
             (tenant,),
         ).fetchone() == (3,)
+
+
+def test_catalog_and_scope(release: Release) -> None:
+    from balagh.processing.jobs import Jobs
+
+    client, db, _, _ = release
+    admin = "/api/v1/staff/admin"
+    reports_path = "/api/v1/staff/reports"
+    keys = reports(release)
+    asyncio.run(Jobs(db).sample(True))
+    snapshot = client.get(admin + "/controls")
+    assert snapshot.status_code == 200, snapshot.text
+    assert snapshot.json()["worker"]["fresh"]
+    category = snapshot.json()["categories"][0]
+    roads = client.post(admin + "/departments", json={"name": "Roads"}).json()["id"]
+    water = client.post(admin + "/departments", json={"name": "Water"}).json()["id"]
+    category.update(departments=[roads], review_target_hours=10)
+    assert client.put(admin + "/categories", json=category).status_code == 204
+    category.pop("id")
+    assert client.put(admin + "/categories", json=category).status_code == 409
+    assert (
+        client.patch(
+            admin + "/departments/" + roads, json={"name": "Roads", "is_active": False}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            reports_path + "/" + keys[0] + "/notes", json={"body": "Internal only"}
+        ).status_code
+        == 204
+    )
+    assert client.get(reports_path + "/overview").json()["open"] == 3
+    assert client.put(admin + "/analysis", json={"enabled": True}).status_code == 409
+    for name, department in [("roadhead", roads), ("waterhead", water)]:
+        response = client.post(
+            admin + "/accounts",
+            json={
+                "username": name,
+                "role": "HEAD",
+                "department_id": department,
+                "full_name": name,
+                "password": "fixture password",
+            },
+        )
+        assert response.status_code == 201
+    sign_in(client, "waterhead")
+    assert client.get(admin + "/controls").status_code == 403
+    assert client.get(reports_path).json() == []
+    assert client.get(reports_path + "/" + keys[0] + "/duplicates").status_code == 404
+    assert (
+        client.post(
+            "/api/v1/staff/analytics",
+            json={"start": "2026-01-01", "end": "2026-02-01", "department": roads},
+        ).status_code
+        == 403
+    )
+    sign_in(client, "roadhead")
+    assert len(client.get(reports_path).json()) == 3
+    detail = client.get(reports_path + "/" + keys[0])
+    assert detail.status_code == 200 and detail.json()["notes"][0]["body"] == "Internal only"

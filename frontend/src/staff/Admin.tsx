@@ -122,7 +122,7 @@ function Controls({identity,departments}:{identity:Identity;departments:Departme
     {[...categories,undefined].map(c=><details key={c?.id||'new'}><summary>{c?.name||pick('إضافة تصنيف','Add category')}</summary>
       <form className="staff-reason" onSubmit={e=>{
         e.preventDefault(); const form=new FormData(e.currentTarget)
-        void save('categories',{...Object.fromEntries(form),departments:form.getAll('departments'),is_active:form.has('is_active'),requires_evidence:form.has('requires_evidence')})
+        void save('categories',{id:c?.id,...Object.fromEntries(form),departments:form.getAll('departments'),is_active:form.has('is_active'),requires_evidence:form.has('requires_evidence')})
       }}>
         <label>{t('الاسم')}<input name="name" defaultValue={c?.name} required/></label>
         <label>{pick('الرمز','Slug')}<input name="slug" defaultValue={c?.slug} readOnly={!!c} required pattern="[a-z][a-z0-9\-]{1,59}"/></label>

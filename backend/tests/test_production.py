@@ -148,7 +148,8 @@ def test_production_permissions_and_bootstrap(
     }.items():
         monkeypatch.setenv(key, value)
     with TestClient(app, base_url="https://testserver") as client:
-        assert client.get("/api/v1/ready").status_code == 200
+        # This fixture intentionally holds at 0005. Current intake requires the release head.
+        assert client.get("/api/v1/ready").status_code == 503
         assert post(client, 1, sender=111, text="/start") == {"ok": True}
         open_draft(client)
         post(client, 4, text="توجد حفرة في الشارع")
