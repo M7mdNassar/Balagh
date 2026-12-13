@@ -111,6 +111,8 @@ def can_assign(actor: Actor, report: DictRow) -> bool:
 
 
 def can_transition(report: DictRow, action: Action) -> bool:
+    if report.get("closure_type") == "DUPLICATE_LINKED":
+        return False
     if report["status"] not in SOURCES[action]:
         return False
     if action == "ask_information" and report["status"] == "NEEDS_INFORMATION":

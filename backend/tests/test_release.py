@@ -109,3 +109,53 @@ def test_editions(release: Release) -> None:
         assert conn.execute(
             "SELECT state FROM knowledge_editions WHERE id=%s", (bad,)
         ).fetchone() == ("QUEUED",)
+
+
+def reports(release: Release) -> list[str]:
+    _, _, tenant, owner = release
+    with psycopg.connect(owner) as conn:
+        citizen = conn.execute(
+            """INSERT INTO citizen_accounts(municipality_id,telegram_user_id)
+            VALUES(%s,88) RETURNING id""",
+            (tenant,),
+        ).fetchone()
+        assert citizen
+        rows = conn.execute(
+            """INSERT INTO reports (municipality_id,citizen_id,category_id,
+            reference,description,input_method,status,latitude,longitude,received_at,client_nonce)
+            SELECT %s,%s,id,'BLG-'||n,'مشكلة تسرب المياه','TEXT','UNDER_REVIEW',
+            32,35,now()-(3-n)*interval '1 hour',gen_random_uuid()
+            FROM issue_categories CROSS JOIN generate_series(1,3)n
+            WHERE municipality_id=%s RETURNING id,reference""",
+            (tenant, citizen[0], tenant),
+        ).fetchall()
+    return [str(r[0]) for r in sorted(rows, key=lambda r: r[1])]
+
+
+def test_duplicates(release: Release) -> None:
+    from balagh.duplicates import embed, scan
+
+    client, db, _, owner = release
+    first, second, last = reports(release)
+    assert asyncio.run(scan(db))
+    path = f"/api/v1/staff/reports/{last}/duplicates"
+    result = client.get(path)
+    assert result.status_code == 200, result.text
+    assert len(result.json()["candidates"]) == 2
+    assert result.json()["candidates"][0]["semantic"] is None
+    for _ in range(3):
+        assert asyncio.run(embed(db, Model()))
+    assert client.get(path).json()["candidates"][0]["semantic"] == 1
+    body = {"version": 1, "candidate_version": 1, "candidate": first, "reason": "Checked records"}
+    assert client.post(path, json=dict(body, action="reject")).status_code == 204
+    assert len(client.get(path).json()["candidates"]) == 1
+    body.update(candidate=second, action="confirm")
+    assert client.post(path, json=dict(body, version=3)).status_code == 409
+    assert client.post(path, json=body).status_code == 204
+    assert client.post(path, json=body).status_code == 409
+    assert client.get(path).json()["links"][0]["id"] == second
+    with psycopg.connect(owner) as conn:
+        assert conn.execute("SELECT closure_type FROM reports WHERE id=%s", (last,)).fetchone() == (
+            "DUPLICATE_LINKED",
+        )
+        assert conn.execute("SELECT count(*) FROM notification_jobs").fetchone() == (1,)

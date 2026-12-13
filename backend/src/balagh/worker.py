@@ -10,6 +10,7 @@ from balagh.analysis.groq import GroqReview
 from balagh.analysis.service import Analysis
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
+from balagh.duplicates import run_scans
 from balagh.knowledge.service import Knowledge
 from balagh.processing.database import Database
 from balagh.processing.groq import Groq
@@ -118,7 +119,10 @@ async def run_library(database: Database, settings: Settings, stopped: asyncio.E
 
         if settings.balagh_embedding_model_dir:
             encoder = await asyncio.to_thread(shared, settings.balagh_embedding_model_dir)
-            await run_editions(database, encoder, VERSION, stopped)
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(run_editions(database, encoder, VERSION, stopped))
+                if settings.report_workflow_enabled:
+                    tasks.create_task(run_scans(database, stopped, encoder))
     except Exception as exc:
         logger.error("library_unavailable error=%s", type(exc).__name__)
 
@@ -175,6 +179,8 @@ async def main() -> None:
                     tasks.create_task(run_knowledge(knowledge, stopped))
                 if settings.durable_processing_enabled:
                     consumer = build_consumer(settings, client)
+                    if settings.report_workflow_enabled:
+                        tasks.create_task(run_scans(consumer.jobs.database, stopped))
                     if settings.citizen_lifecycle_enabled and not settings.use_fixture_adapters:
                         tasks.create_task(run_library(consumer.jobs.database, settings, stopped))
                     separate_images = settings.groq_vision_enabled and bool(settings.groq_api_key)

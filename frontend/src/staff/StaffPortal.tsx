@@ -474,6 +474,48 @@ function Workflow({ reportId, identity, onChange, onExpired }: {
   </section>
 }
 
+type Pair={id:string;reference:string}
+type Matches={
+ version:number
+ candidates:(Pair & {version:number;metres:number|null;semantic:number|null;score:number;lexical:number})[]
+ links:(Pair & {relationship_type:string;confirmed_at:string;full_name:string})[]
+}
+function Duplicates({base,identity,changed}:{base:string;identity:Identity;changed:()=>void}){
+ const path=base+'/duplicates'
+ const {data,error,retry}=useResource<Matches>(path)
+ const [problem,fail]=useState('')
+ const [busy,lock]=useState(false)
+ const client=useQueryClient()
+ if(error)return <p role="alert">{error} <button onClick={retry}>{pick('إعادة المحاولة','Retry')}</button></p>
+ if(!data||(!data.links.length&&!data.candidates.length))return null
+ return <section className="staff-card"><h2>{pick('بلاغات مرتبطة ومتشابهة','Links and possible duplicates')}</h2>
+ {problem&&<p role="alert">{problem}</p>}
+ {data.links.map(link=><p key={link.id}><Link to={'/staff/reports/'+link.id}><bdi>{link.reference}</bdi></Link> ·
+ {link.relationship_type==='DUPLICATE_OF'?pick('مكرر','Duplicate'):pick('ذو صلة','Related')} · {link.full_name} · {date(link.confirmed_at)}</p>)}
+ {data.candidates.map(c=><details key={c.id}><summary><bdi>{c.reference}</bdi> · {Math.round(c.score*100)}%</summary>
+ <Link to={'/staff/reports/'+c.id}>{pick('مراجعة البلاغ السابق','Review earlier report')}</Link>
+ <p>{c.metres===null?pick('ثقة مكانية منخفضة','Low location confidence'):Math.round(c.metres)+pick(' متر',' m')} ·
+ {pick('تشابه النص','Text similarity')} {Math.round(c.lexical*100)}% · {c.semantic===null?pick('دون تضمين','No embedding'):pick('تشابه دلالي','Semantic similarity')+' '+Math.round(c.semantic*100)+'%'}</p>
+ <form onSubmit={async e=>{
+  e.preventDefault();if(busy)return
+  const form=new FormData(e.currentTarget)
+  lock(true);fail('')
+  try{
+   await api(path,write(identity,{candidate:c.id,version:data.version,candidate_version:c.version,action:form.get('action'),reason:form.get('reason')}))
+   changed();void client.invalidateQueries({queryKey:['staff',base+'/workflow']})
+   void client.invalidateQueries({queryKey:['staff','/staff/reports/'+c.id+'/duplicates']})
+  }catch(e){fail(message(e))}finally{lock(false);retry()}
+ }}>
+ <label>{pick('قرار المراجعة','Decision')}<select required defaultValue="" name="action">
+ <option value="" disabled>{pick('اختر القرار','Choose an action')}</option>
+ <option value="reject">{pick('استبعاد التطابق','Dismiss match')}</option>
+ <option value="related">{pick('ربط دون إغلاق','Link without closing')}</option>
+ <option value="confirm">{pick('تأكيد التكرار وإغلاق البلاغ الحالي','Confirm duplicate and close this report')}</option></select></label>
+ <label>{pick('سبب القرار','Reason')}<textarea name="reason" maxLength={600} required/></label>
+ <button disabled={busy}>{pick('تسجيل القرار','Record decision')}</button>
+ </form></details>)}</section>
+}
+
 function Detail({ reportId, identity, onExpired }: {
   reportId: string; identity: Identity; onExpired: () => void
 }) {
@@ -485,7 +527,7 @@ function Detail({ reportId, identity, onExpired }: {
     retry()
     void queryClient.invalidateQueries({
       predicate: ({ queryKey }) => queryKey[0] === 'staff' &&
-        typeof queryKey[1] === 'string' && (queryKey[1].startsWith('/staff/reports?')||queryKey[1].endsWith('/overview')),
+        typeof queryKey[1] === 'string' && (queryKey[1].startsWith('/staff/reports?')||queryKey[1].endsWith('/overview')||queryKey[1].endsWith('/duplicates')),
     })
   }
   const [note,setNote]=useState("")
@@ -506,7 +548,8 @@ function Detail({ reportId, identity, onExpired }: {
   }
   return <div className="report-workspace">
     <aside>{data.workflow_enabled && <Workflow reportId={reportId} identity={identity} onExpired={onExpired}
-      onChange={changed} />}</aside>
+      onChange={changed} />}
+      {data.workflow_enabled && identity.staff.role!=='EMPLOYEE'&&<Duplicates base={'/staff/reports/'+reportId} identity={identity} changed={changed}/>}</aside>
     <section className="staff-card">
       {back}
       <h1>{t("تفاصيل البلاغ")}</h1>

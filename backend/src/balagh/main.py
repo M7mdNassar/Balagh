@@ -26,6 +26,7 @@ from balagh.processing.webhook import router as telegram_router
 from balagh.staff.admin import router as staff_admin_router
 from balagh.staff.auth import build_staff
 from balagh.staff.auth import router as staff_auth_router
+from balagh.staff.duplicates import router as duplicates_router
 from balagh.staff.library import router as library_router
 from balagh.staff.reports import media_router
 from balagh.staff.reports import router as staff_reports_router
@@ -80,6 +81,7 @@ app.include_router(telegram_router)
 app.include_router(citizen_router, prefix="/api/v1")
 app.include_router(staff_auth_router, prefix="/api/v1")
 app.include_router(library_router, prefix="/api/v1")
+app.include_router(duplicates_router, prefix="/api/v1")
 app.include_router(staff_admin_router, prefix="/api/v1")
 app.include_router(staff_reports_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
@@ -100,6 +102,7 @@ SUPPORTED_SCHEMA_REVISIONS = {
     "0012",
     "0013",
     "0014",
+    "0015",
 }
 
 

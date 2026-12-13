@@ -22,7 +22,7 @@ from balagh.processing.adapters import (
     Vision,
 )
 from balagh.processing.database import Database
-from balagh.processing.locale import language, tr
+from balagh.processing.locale import choose, language, tr
 
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 60
@@ -54,6 +54,10 @@ def report_status_message(reference: str, payload: object) -> str:
         "ACCEPTED": (tr("تم قبول البلاغ.")),
         "IN_PROGRESS": (tr("العمل على البلاغ قيد التنفيذ.")),
         "RESOLVED": (tr("تمت معالجة البلاغ وهو بانتظار التحقق.")),
+        "DUPLICATE_LINKED": choose(
+            "أغلق البلاغ لتكراره وربطه ببلاغ سابق.",
+            "Closed as a duplicate and linked to an earlier report.",
+        ),
         "CLOSED": (tr("تم إغلاق البلاغ.")),
         "NO_RESPONSE": (tr("تم إغلاق البلاغ لعدم ورود المعلومات المطلوبة.")),
         "REJECTED": (tr("تعذّر قبول البلاغ.")),
@@ -63,6 +67,8 @@ def report_status_message(reference: str, payload: object) -> str:
         raise AdapterError("invalid_report_notification", transient=False)
     status = payload["status"]
     key = "NO_RESPONSE" if payload.get("closure_type") == "NO_RESPONSE" else status
+    if payload.get("closure_type") == "DUPLICATE_LINKED":
+        key = "DUPLICATE_LINKED"
     if key not in messages:
         raise AdapterError("invalid_report_notification", transient=False)
     text = f"{messages[key]}" + tr("\nالرقم المرجعي: ") + f"{reference}"
