@@ -159,3 +159,28 @@ def test_duplicates(release: Release) -> None:
             "DUPLICATE_LINKED",
         )
         assert conn.execute("SELECT count(*) FROM notification_jobs").fetchone() == (1,)
+
+
+def test_metrics(release: Release) -> None:
+    from datetime import date, timedelta
+
+    client, _, tenant, owner = release
+    reports(release)
+    path = "/api/v1/staff/analytics"
+    today = date.today()
+    dates = {"start": str(today - timedelta(days=2)), "end": str(today + timedelta(days=1))}
+    response = client.post(path, json=dates)
+    assert response.status_code == 200, response.text
+    assert response.json()["results"]["report_statistics"] == [
+        {"label": "UNDER_REVIEW", "reports": 3}
+    ]
+    answer = client.post(path, json=dict(dates, question="كم عدد البلاغات؟"))
+    assert list(answer.json()["results"]) == ["report_statistics"]
+    assert client.post(path, json=dict(dates, question="All names")).json()["refused"]
+    assert client.post(path, json=dict(dates, start="2001-01-01")).status_code == 422
+    with psycopg.connect(owner) as conn:
+        assert conn.execute(
+            """SELECT count(*) FROM audit_logs WHERE municipality_id=%s
+            AND entity_type='ANALYTICS'""",
+            (tenant,),
+        ).fetchone() == (3,)

@@ -1,6 +1,7 @@
 import { t,pick, useLanguage, locale, LanguageSwitch, catalogName } from '../i18n'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useLocation, useMatch } from 'react-router'
+import Analytics from './Analytics'
 import Library from './Library'
 import Admin from './Admin'
 import { useEffect, useRef, useState } from 'react'
@@ -601,6 +602,7 @@ export default function StaffPortal() {
   const [error, setError] = useState('')
   const client = useQueryClient()
   const reportId = useMatch('/staff/reports/:reportId')?.params.reportId
+  const analytics=useMatch("/staff/analytics")
   const library=useMatch("/staff/library")
   const overview=useMatch("/staff/overview")
   const admin = useMatch('/staff/admin')
@@ -642,7 +644,8 @@ export default function StaffPortal() {
     <div className={identity ? 'staff-layout' : 'staff-layout staff-layout-login'}>
       {identity && <nav className="staff-nav" aria-label={t("تنقل الموظفين")}>
         <Link to="/staff/overview" aria-current={overview?'page':undefined}>{pick("نظرة عامة","Overview")}</Link>
-        <Link to="/staff" aria-current={!library&&!overview&&!admin ? 'page' : undefined}>{t("البلاغات")}</Link>
+        <Link to="/staff" aria-current={!analytics&&!library&&!overview&&!admin ? 'page' : undefined}>{t("البلاغات")}</Link>
+        {identity.library_enabled && identity.staff.role!=="EMPLOYEE" && <Link to="/staff/analytics" aria-current={analytics?"page":undefined}>{pick("الإحصاءات","Analytics")}</Link>}
         {identity.library_enabled && <Link to="/staff/library" aria-current={library?"page":undefined}>{pick("المعرفة","Knowledge")}</Link>}
         {identity.administration_enabled && <Link to="/staff/admin" aria-current={admin ? 'page' : undefined}>{t("إدارة البلدية")}</Link>}
       </nav>}
@@ -650,7 +653,7 @@ export default function StaffPortal() {
         {error && <p role="alert" className="staff-error">{error}</p>}
         {identity === undefined && <p role="status">{t("جارٍ التحقق من الجلسة…")}</p>}
         {identity === null && <Login onLogin={(value) => { setError(''); setIdentity(value) }} />}
-        {identity && (library && identity.library_enabled?<Library identity={identity}/>:overview?<Overview/>:reportId
+        {identity && (analytics && identity.library_enabled && identity.staff.role!=="EMPLOYEE"?<Analytics identity={identity}/>:library && identity.library_enabled?<Library identity={identity}/>:overview?<Overview/>:reportId
           ? <Detail key={reportId} reportId={reportId} identity={identity} onExpired={expire} />
           : admin && identity.administration_enabled
             ? <Admin identity={identity} onExpired={expire} />

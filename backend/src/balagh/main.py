@@ -24,6 +24,7 @@ from balagh.processing.runtime import build_runtime
 from balagh.processing.webhook import TelegramIngress
 from balagh.processing.webhook import router as telegram_router
 from balagh.staff.admin import router as staff_admin_router
+from balagh.staff.analytics import router as analytics_router
 from balagh.staff.auth import build_staff
 from balagh.staff.auth import router as staff_auth_router
 from balagh.staff.duplicates import router as duplicates_router
@@ -82,6 +83,7 @@ app.include_router(citizen_router, prefix="/api/v1")
 app.include_router(staff_auth_router, prefix="/api/v1")
 app.include_router(library_router, prefix="/api/v1")
 app.include_router(duplicates_router, prefix="/api/v1")
+app.include_router(analytics_router, prefix="/api/v1")
 app.include_router(staff_admin_router, prefix="/api/v1")
 app.include_router(staff_reports_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
@@ -103,6 +105,7 @@ SUPPORTED_SCHEMA_REVISIONS = {
     "0013",
     "0014",
     "0015",
+    "0016",
 }
 
 
@@ -200,6 +203,7 @@ async def readiness(request: Request) -> Health:
 @app.get("/track", include_in_schema=False)
 @app.get("/track/{report_id}", include_in_schema=False)
 @app.get("/staff/library", include_in_schema=False)
+@app.get("/staff/analytics", include_in_schema=False)
 @app.get("/staff/overview", include_in_schema=False)
 @app.get("/staff/admin", include_in_schema=False)
 @app.get("/staff", include_in_schema=False)

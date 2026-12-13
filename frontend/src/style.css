@@ -83,3 +83,14 @@ button:not(:disabled){cursor:pointer}
 .staff-card{box-shadow:0 5px 22px #042f2e06}
 .public-nav,.staff-header,.staff-actions{flex-wrap:wrap}
 @media(max-width:48rem){.district{max-width:17rem}.steps{grid-template-columns:1fr}.public-nav .brand small{display:none}.public-nav{gap:.6rem}.landing-copy{padding-block-start:.75rem}}
+
+.metrics{display:grid;gap:1rem;min-width:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,28rem),1fr))}
+.metrics .staff-card{min-width:0;margin:0}
+.metrics .staff-card:first-child,.metrics .staff-card:last-child{grid-column:1/-1}
+.metrics form{display:flex;gap:1rem;align-items:end;flex-wrap:wrap}
+.metrics label{display:grid;gap:.45rem;flex:1 1 11rem;min-width:0}
+.metrics table{width:100%;border-collapse:collapse}
+.metrics :is(td,th){text-align:start;padding:.6rem;border-block-end:1px solid #d1e4e3}
+.metrics meter{max-width:6rem}
+.staff-card blockquote{margin:.75rem 0;padding:1rem;background:#eff8f6;border-inline-start:3px solid #00756d}
+.staff-card summary{cursor:pointer;padding:.7rem 0}
