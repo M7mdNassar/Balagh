@@ -1,3 +1,4 @@
+import { useLanguage, LanguageSwitch } from './i18n'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -12,8 +13,9 @@ const client = new QueryClient({
 })
 
 function Landing() {
-  return <div className="public-shell" dir="rtl" lang="ar">
-    <header className="public-nav">
+  useLanguage()
+  return <div className="public-shell">
+    <header className="public-nav"><LanguageSwitch/>
       <Link className="brand" to="/">بلاغ</Link>
       <Link to="/staff">دخول الموظفين</Link>
     </header>

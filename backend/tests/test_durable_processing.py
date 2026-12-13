@@ -625,3 +625,19 @@ def test_question_preserves_draft(
             ("كيف أتابع بلاغي؟",)
         ]
         assert conn.execute("SELECT id,client_nonce FROM report_drafts").fetchone() == before
+
+
+def test_language_selection_and_reporting(
+    services: tuple[Runtime, LocalAdapters], postgres: dict[str, str]
+) -> None:
+    runtime, _ = services
+    runtime.intake.citizen_rag_enabled = True
+    with TestClient(app) as client:
+        assert "English" in str(post(client, 1, text="/start"))
+        assert "Ask the Municipality" in str(post(client, 2, button="lang:en"))
+        assert "Welcome" in post(client, 3, text="/start")["text"]
+        assert "Roads" in str(post(client, 4, text="/report"))
+        assert "Choose a category" in post(client, 5, text="/start")["text"]
+        assert "Type your question" in post(client, 6, button="ask")["text"]
+        assert "Choose a category" in post(client, 7, button="qback")["text"]
+        assert "اختر" in post(client, 8, button="lang:ar")["text"]

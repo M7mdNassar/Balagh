@@ -94,3 +94,6 @@ These are candidate changes, separate from the last observed live revision 0008.
 Issue 25 adds a ten-minute question input mode, durable sanitized outcomes,
 source section/version citations and expiry checks. The new worker requires
 0010 for Q&A. No change to the seven existing publications is required.
+
+Issue 26 adds Arabic and English message resources, explicit Telegram language
+selection (0011), reusable web language switching and translated catalog labels.

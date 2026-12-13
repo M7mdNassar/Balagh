@@ -1,3 +1,4 @@
+import { t,pick, useLanguage, locale, LanguageSwitch, catalogName } from '../i18n'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useMatch } from 'react-router'
 import Admin from './Admin'
@@ -9,22 +10,22 @@ import {
   type Report, type Suggestion,
 } from './api'
 
-const labels: Record<string, string> = {
-  ADMIN: 'مسؤول البلدية', HEAD: 'رئيس القسم', EMPLOYEE: 'موظف',
-  SUBMITTED: 'جديد', NEEDS_INFORMATION: 'بانتظار معلومات', UNDER_REVIEW: 'قيد المراجعة',
-  ACCEPTED: 'مقبول', IN_PROGRESS: 'قيد التنفيذ', RESOLVED: 'تم الحل', CLOSED: 'مغلق',
-  REJECTED: 'مرفوض', LOW: 'منخفض', MEDIUM: 'متوسط', HIGH: 'مرتفع', CRITICAL: 'حرج',
-  UNKNOWN: 'غير مؤكد', EXACT: 'نقطة موقع', APPROXIMATE: 'تقريبي',
-  COMPLETE: 'مكتمل', PARTIAL: 'مكتمل جزئياً', PENDING: 'بانتظار التنفيذ',
-  RUNNING: 'قيد التنفيذ', RETRY_PENDING: 'بانتظار إعادة المحاولة', SUCCEEDED: 'ناجح',
-  FAILED: 'تعذّر التحليل', CANCELLED: 'ملغى', APPLIED: 'مطبّقة', DISMISSED: 'مستبعدة',
-  CATEGORY_CHECK: 'التصنيف', DEPARTMENT: 'القسم المقترح', PRIORITY: 'الأولوية',
-  LOCATION: 'الموقع', IMAGE: 'صورة', AUDIO: 'تسجيل', EVIDENCE: 'دليل',
-  triage: 'التصنيف', priority: 'الأولوية', location: 'الموقع',
-  description: 'وصف البلاغ', category: 'تصنيف المواطن',
-}
-const label = (key: string | null) => key ? (labels[key] ?? key) : '—'
-const date = (value: string) => new Intl.DateTimeFormat('ar-PS', {
+const labels = ():Record<string,string> => ({
+  ADMIN: t("مسؤول البلدية"), HEAD: t("رئيس القسم"), EMPLOYEE: t("موظف"),
+  SUBMITTED: t("جديد"), NEEDS_INFORMATION: t("بانتظار معلومات"), UNDER_REVIEW: t("قيد المراجعة"),
+  ACCEPTED: t("مقبول"), IN_PROGRESS: t("قيد التنفيذ"), RESOLVED: t("تم الحل"), CLOSED: t("مغلق"),
+  REJECTED: t("مرفوض"), LOW: t("منخفض"), MEDIUM: t("متوسط"), HIGH: t("مرتفع"), CRITICAL: t("حرج"),
+  UNKNOWN: t("غير مؤكد"), EXACT: t("نقطة موقع"), APPROXIMATE: t("تقريبي"),
+  COMPLETE: t("مكتمل"), PARTIAL: t("مكتمل جزئياً"), PENDING: t("بانتظار التنفيذ"),
+  RUNNING: t("قيد التنفيذ"), RETRY_PENDING: t("بانتظار إعادة المحاولة"), SUCCEEDED: t("ناجح"),
+  FAILED: t("تعذّر التحليل"), CANCELLED: t("ملغى"), APPLIED: t("مطبّقة"), DISMISSED: t("مستبعدة"),
+  CATEGORY_CHECK: t("التصنيف"), DEPARTMENT: t("القسم المقترح"), PRIORITY: t("الأولوية"),
+  LOCATION: t("الموقع"), IMAGE: t("صورة"), AUDIO: t("تسجيل"), EVIDENCE: t("دليل"),
+  triage: t("التصنيف"), priority: t("الأولوية"), location: t("الموقع"),
+  description: t("وصف البلاغ"), category: t("تصنيف المواطن"),
+})
+const label = (key: string | null) => key ? (labels()[key] ?? key) : '—'
+const date = (value: string) => new Intl.DateTimeFormat(locale(), {
   dateStyle: 'medium', timeStyle: 'short',
 }).format(new Date(value))
 
@@ -62,8 +63,8 @@ function ReadError({ error, failure, retry, onExpired }: {
   return <div className="staff-read-error">
     <p role="alert" className="staff-error">{error}</p>
     {failure instanceof ApiError && failure.status === 401
-      ? <button type="button" onClick={onExpired}>تسجيل الدخول مجدداً</button>
-      : <button type="button" onClick={retry}>إعادة المحاولة</button>}
+      ? <button type="button" onClick={onExpired}>{t("تسجيل الدخول مجدداً")}</button>
+      : <button type="button" onClick={retry}>{t("إعادة المحاولة")}</button>}
   </div>
 }
 
@@ -89,14 +90,14 @@ function Login({ onLogin }: { onLogin: (identity: Identity) => void }) {
   }
 
   return <section className="staff-card staff-login">
-    <h1>دخول موظفي البلدية</h1>
+    <h1>{t("دخول موظفي البلدية")}</h1>
     <form onSubmit={submit}>
-      <label htmlFor="staff-user">اسم المستخدم</label>
+      <label htmlFor="staff-user">{t("اسم المستخدم")}</label>
       <input id="staff-user" name="username" autoComplete="username" required dir="ltr" />
-      <label htmlFor="staff-password">كلمة المرور</label>
+      <label htmlFor="staff-password">{t("كلمة المرور")}</label>
       <input id="staff-password" name="password" type="password" autoComplete="current-password" required dir="ltr" />
       {error && <p role="alert" className="staff-error">{error}</p>}
-      <button className="staff-primary" disabled={busy}>{busy ? 'جارٍ الدخول…' : 'تسجيل الدخول'}</button>
+      <button className="staff-primary" disabled={busy}>{busy ? t("جارٍ الدخول…") : t("تسجيل الدخول")}</button>
     </form>
   </section>
 }
@@ -105,28 +106,28 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
   const offset = useQueueOffset()
   const { data, error, failure, retry } = useResource<QueueReport[]>(`/staff/reports?offset=${offset}`)
   return <section className="staff-card">
-    <h1>قائمة البلاغات</h1>
-    <p className="staff-muted">راجع البلاغات الواردة وتابع حالتها.</p>
+    <h1>{t("قائمة البلاغات")}</h1>
+    <p className="staff-muted">{t("راجع البلاغات الواردة وتابع حالتها.")}</p>
     {error && <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />}
-    {!error && !data && <p role="status">جارٍ تحميل البلاغات…</p>}
-    {data?.length === 0 && <p>لا توجد بلاغات في هذه الصفحة.</p>}
+    {!error && !data && <p role="status">{t("جارٍ تحميل البلاغات…")}</p>}
+    {data?.length === 0 && <p>{t("لا توجد بلاغات في هذه الصفحة.")}</p>}
     {!error && !!data?.length && <div className="staff-table-scroll"><table className="staff-queue" role="table">
-      <thead><tr><th>الرقم المرجعي</th><th>التصنيف</th><th>الحالة</th><th>الأولوية</th><th>تاريخ البلاغ</th></tr></thead>
+      <thead><tr><th>{t("الرقم المرجعي")}</th><th>{t("التصنيف")}</th><th>{t("الحالة")}</th><th>{t("الأولوية")}</th><th>{t("تاريخ البلاغ")}</th></tr></thead>
       <tbody>{data.map((entry) => <tr key={entry.id}>
         <td><Link to={`/staff/reports/${entry.id}${offset ? `?offset=${offset}` : ''}`}
-          title={entry.reference} aria-label={`البلاغ ${entry.reference}`}>
+          title={entry.reference} aria-label={`${pick("البلاغ","Report")} ${entry.reference}`}>
           <bdi dir="ltr">{entry.reference.length > 20 ? `…${entry.reference.slice(-10)}` : entry.reference}</bdi>
         </Link></td>
-        <td><bdi>{entry.category}</bdi></td>
-        <td><span className="status-pill" data-status={entry.status}>{label(entry.status)}</span> {entry.overdue && <span className="staff-warning">متأخر</span>}</td>
+        <td><bdi>{catalogName(entry.category)}</bdi></td>
+        <td><span className="status-pill" data-status={entry.status}>{label(entry.status)}</span> {entry.overdue && <span className="staff-warning">{t("متأخر")}</span>}</td>
         <td>{label(entry.priority)} {entry.priority === 'CRITICAL' && identity.staff.role !== 'EMPLOYEE'
-          && <span className="staff-warning">تصعيد</span>}</td>
+          && <span className="staff-warning">{t("تصعيد")}</span>}</td>
         <td>{date(entry.received_at)}</td>
       </tr>)}</tbody>
     </table></div>}
-    <nav className="staff-actions" aria-label="صفحات البلاغات">
-      {offset > 0 && <Link to={queueLink(Math.max(0, offset - 50))}>الصفحة السابقة</Link>}
-      {data?.length === 50 && offset < 10000 && <Link to={queueLink(offset + 50)}>الصفحة التالية</Link>}
+    <nav className="staff-actions" aria-label={t("صفحات البلاغات")}>
+      {offset > 0 && <Link to={queueLink(Math.max(0, offset - 50))}>{t("الصفحة السابقة")}</Link>}
+      {data?.length === 50 && offset < 10000 && <Link to={queueLink(offset + 50)}>{t("الصفحة التالية")}</Link>}
     </nav>
   </section>
 }
@@ -151,9 +152,9 @@ function PrivateMedia({ reportId, attachment }: { reportId: string; attachment: 
   }
   return <li className="staff-media">
     <p>{label(attachment.media_type)}</p>
-    {attachment.image_description && <p>وصف آلي: {attachment.image_description}</p>}
-    <button type="button" disabled={busy} onClick={load}>{url ? 'تجديد الرابط' : 'عرض المرفق'}</button>
-    {url && <a href={url} target="_blank" rel="noreferrer">فتح المرفق في تبويب جديد</a>}
+    {attachment.image_description && <p>{t("وصف آلي:")} {attachment.image_description}</p>}
+    <button type="button" disabled={busy} onClick={load}>{url ? t("تجديد الرابط") : t("عرض المرفق")}</button>
+    {url && <a href={url} target="_blank" rel="noreferrer">{t("فتح المرفق في تبويب جديد")}</a>}
     {error && <p role="alert" className="staff-error">{error}</p>}
   </li>
 }
@@ -193,7 +194,7 @@ function Review({
       requestKey.current = null
       setVersion(undefined)
       setRevision((current) => current + 1)
-      setFeedback('تمت جدولة إعادة التحليل.')
+      setFeedback(t("تمت جدولة إعادة التحليل."))
     } catch (failure) {
       if (failure instanceof ApiError && failure.status < 500) requestKey.current = null
       setError(message(failure))
@@ -211,7 +212,7 @@ function Review({
       await api(`/staff/suggestions/${id}/${action}`, write(identity, { reason: reason || null }))
       setReason('')
       onDecision()
-      setFeedback(action === 'apply' ? 'تم تطبيق التوصية.' : 'تم استبعاد التوصية.')
+      setFeedback(action === 'apply' ? t("تم تطبيق التوصية.") : t("تم استبعاد التوصية."))
     } catch (failure) {
       setError(message(failure))
     } finally {
@@ -223,21 +224,20 @@ function Review({
   const items = findings.data?.filter((item) => item.analysis_version === selected?.analysis_version) ?? []
   return <section className="staff-card">
     <div className="staff-heading">
-      <h2>التحليل والتوصيات</h2>
+      <h2>{t("التحليل والتوصيات")}</h2>
       <button type="button" onClick={reanalyze}
         disabled={busy || !analysis.data?.enabled || !latest || latest.status === 'PENDING'}>
-        إعادة التحليل
-      </button>
+        {t("إعادة التحليل")} </button>
     </div>
     {feedback && <p role="status">{feedback}</p>}
     {(error || analysis.error || findings.error) && <p role="alert" className="staff-error">
       {error || analysis.error || findings.error}
     </p>}
-    {analysis.data && !analysis.data.enabled && <p>التحليل الآلي معطّل لهذه البلدية.</p>}
-    {!analysis.error && !analysis.data && <p role="status">جارٍ تحميل التحليل…</p>}
-    {analysis.data?.enabled && !selected && <p role="status">بانتظار التحليل الأول.</p>}
+    {analysis.data && !analysis.data.enabled && <p>{t("التحليل الآلي معطّل لهذه البلدية.")}</p>}
+    {!analysis.error && !analysis.data && <p role="status">{t("جارٍ تحميل التحليل…")}</p>}
+    {analysis.data?.enabled && !selected && <p role="status">{t("بانتظار التحليل الأول.")}</p>}
     {selected && <>
-      <label htmlFor="analysis-version">نسخة التحليل</label>
+      <label htmlFor="analysis-version">{t("نسخة التحليل")}</label>
       <select id="analysis-version" value={selected.analysis_version}
         onChange={(event) => setVersion(Number(event.target.value))}>
         {analysis.data?.analyses.map((item) => <option key={item.analysis_version} value={item.analysis_version}>
@@ -247,20 +247,19 @@ function Review({
       <p role="status">{label(selected.status === 'PENDING' ? selected.job_status : selected.status)}</p>
       {selected.summary_text && <p>{selected.summary_text}</p>}
       <ul className="staff-agents">{selected.agents.map((agent) => <li key={agent.name}>
-        {label(agent.name)} · {label(agent.status)} · المحاولات: {agent.attempts}
+        {label(agent.name)} · {label(agent.status)} {t("· المحاولات:")} {agent.attempts}
       </li>)}</ul>
       {items.some((item) => item.can_apply || item.can_dismiss) && <label className="staff-reason">
-        سبب القرار (اختياري)
-        <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={800} />
+        {t("سبب القرار (اختياري)")} <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={800} />
       </label>}
       {items.map((item) =>
         <article key={item.id} className="staff-suggestion">
           <div className="staff-heading"><h3>{label(item.suggestion_type)}: {label(item.value_label)}</h3>
             <span>{label(item.status)}</span></div>
           <p>{item.reason}</p>
-          <p>عدم اليقين: {label(item.uncertainty)} · الأدلة: {item.evidence.map((ref) =>
+          <p>{t("عدم اليقين:")} {label(item.uncertainty)} {t("· الأدلة:")} {item.evidence.map((ref) =>
             ref.startsWith('image:')
-              ? `وصف الصورة ${attachments.findIndex((attachment) => attachment.id === ref.slice(6)) + 1}`
+              ? `${pick("وصف الصورة","Image description")} ${attachments.findIndex((attachment) => attachment.id === ref.slice(6)) + 1}`
               : label(ref),
           ).join('، ')}</p>
           <p dir="ltr" className="staff-model">{item.provider} · {item.model}</p>
@@ -268,24 +267,24 @@ function Review({
             {item.decision_reason && ` · ${item.decision_reason}`}</p>}
           <div className="staff-actions">
             {item.can_apply && <button type="button" className="staff-primary" disabled={busy}
-              onClick={() => decide(item.id, 'apply')}>تطبيق {label(item.suggestion_type)}</button>}
+              onClick={() => decide(item.id, 'apply')}>{t("تطبيق")} {label(item.suggestion_type)}</button>}
             {item.can_dismiss && <button type="button" disabled={busy}
-              onClick={() => decide(item.id, 'dismiss')}>استبعاد {label(item.suggestion_type)}</button>}
+              onClick={() => decide(item.id, 'dismiss')}>{t("استبعاد")} {label(item.suggestion_type)}</button>}
           </div>
         </article>,
       )}
-      {selected.status !== 'PENDING' && !items.length && <p>لا توجد توصيات لهذه النسخة.</p>}
+      {selected.status !== 'PENDING' && !items.length && <p>{t("لا توجد توصيات لهذه النسخة.")}</p>}
     </>}
   </section>
 }
 
-const workflowLabels = {
-  review: 'بدء المراجعة', ask_information: 'طلب معلومات من المواطن', accept: 'قبول البلاغ',
-  reject: 'رفض البلاغ', start_work: 'بدء العمل', resolve: 'تسجيل الحل', verify: 'التحقق والإغلاق',
-  return_to_work: 'إعادة البلاغ إلى التنفيذ', reopen_rejected: 'إعادة البلاغ إلى المراجعة',
-  reopen_closed: 'إعادة فتح البلاغ', administrative_close: 'إغلاق إداري',
-}
-type WorkflowAction = keyof typeof workflowLabels
+const workflowLabels = () => ({
+  review: t("بدء المراجعة"), ask_information: t("طلب معلومات من المواطن"), accept: t("قبول البلاغ"),
+  reject: t("رفض البلاغ"), start_work: t("بدء العمل"), resolve: t("تسجيل الحل"), verify: t("التحقق والإغلاق"),
+  return_to_work: t("إعادة البلاغ إلى التنفيذ"), reopen_rejected: t("إعادة البلاغ إلى المراجعة"),
+  reopen_closed: t("إعادة فتح البلاغ"), administrative_close: t("إغلاق إداري"),
+})
+type WorkflowAction = keyof ReturnType<typeof workflowLabels>
 type WorkflowOptions = {
   citizen_lifecycle?: boolean
   can_add_evidence?: boolean
@@ -325,7 +324,7 @@ function Workflow({ reportId, identity, onChange, onExpired }: {
         write(identity, { ...values, version: data.version }))
       formNode.reset()
       setAction('')
-      setNotice(assignment ? 'تم حفظ الإسناد.' : 'تم حفظ حالة البلاغ.')
+      setNotice(assignment ? t("تم حفظ الإسناد.") : t("تم حفظ حالة البلاغ."))
       retry()
       onChange()
     } catch (failure) {
@@ -355,14 +354,14 @@ function Workflow({ reportId, identity, onChange, onExpired }: {
       } else {
         const file = form.get('file')
         if (!(file instanceof File) || !file.size || file.size > 5 * 1024 * 1024) {
-          setSaveError('اختر صورة لا تتجاوز ٥ ميغابايت.')
+          setSaveError(t("اختر صورة لا تتجاوز ٥ ميغابايت."))
           return
         }
         await api(`${base}/evidence/${form.get('position')}`, {
           method: 'POST', headers: { 'X-CSRF-Token': identity.csrf_token }, body: file,
         })
       }
-      setNotice('تم الحفظ.')
+      setNotice(t("تم الحفظ."))
       retry()
       onChange()
     } catch (failure) {
@@ -374,58 +373,56 @@ function Workflow({ reportId, identity, onChange, onExpired }: {
   }
 
   return <section className="staff-card">
-    <h2>إجراءات البلاغ</h2>
+    <h2>{t("إجراءات البلاغ")}</h2>
     {error && <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />}
-    {!error && !data && <p role="status">جارٍ تحميل الإجراءات…</p>}
+    {!error && !data && <p role="status">{t("جارٍ تحميل الإجراءات…")}</p>}
     {notice && <p role="status">{notice}</p>}
     {saveError && <p role="alert" className="staff-error">{saveError}</p>}
     {!error && data?.actions.length ? <form className="staff-reason" onSubmit={(event) => { void submit(event, false) }}>
-      <label htmlFor="workflow-action">الإجراء</label>
+      <label htmlFor="workflow-action">{t("الإجراء")}</label>
       <select id="workflow-action" value={selected}
         onChange={(event) => setAction(event.target.value as WorkflowAction | '')} required>
-        <option value="">اختر إجراءً</option>
-        {data.actions.map((option) => <option key={option} value={option}>{workflowLabels[option]}</option>)}
+        <option value="">{t("اختر إجراءً")}</option>
+        {data.actions.map((option) => <option key={option} value={option}>{workflowLabels()[option]}</option>)}
       </select>
-      {selected === 'accept' && <label>القسم المسؤول
-        <select name="department" required defaultValue="">
-          <option value="">اختر القسم</option>
+      {selected === 'accept' && <label>{t("القسم المسؤول")} <select name="department" required defaultValue="">
+          <option value="">{t("اختر القسم")}</option>
           {data.departments.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </select>
       </label>}
       {selected && <label key={selected}>
-        {selected === 'ask_information' || selected === 'reject' ? 'الرسالة التي ستصل إلى المواطن' : 'الملاحظة أو سبب الإجراء'}
+        {selected === 'ask_information' || selected === 'reject' ? t("الرسالة التي ستصل إلى المواطن") : t("الملاحظة أو سبب الإجراء")}
         <textarea name="reason" maxLength={600} required={!['review', 'accept', 'start_work'].includes(selected)} />
       </label>}
-      {selected === 'verify' && data.citizen_lifecycle && <label>ملخص الحل الذي سيظهر للمواطن
-        <textarea name="public_summary" required maxLength={600} />
+      {selected === 'verify' && data.citizen_lifecycle && <label>{t("ملخص الحل الذي سيظهر للمواطن")} <textarea name="public_summary" required maxLength={600} />
       </label>}
-      <button className="staff-primary" disabled={saving || !selected}>حفظ الإجراء</button>
+      <button className="staff-primary" disabled={saving || !selected}>{t("حفظ الإجراء")}</button>
     </form> : null}
     {!error && data?.employees.length ? <form className="staff-reason" onSubmit={(event) => { void submit(event, true) }}>
-      <label htmlFor="workflow-employee">الموظف المسؤول</label>
+      <label htmlFor="workflow-employee">{t("الموظف المسؤول")}</label>
       <select id="workflow-employee" name="employee" required defaultValue="">
-        <option value="">اختر موظفاً</option>
+        <option value="">{t("اختر موظفاً")}</option>
         {data.employees.map((entry) => <option key={entry.id} value={entry.id}>{entry.full_name}</option>)}
       </select>
-      <label>سبب إعادة الإسناد<textarea name="reason" maxLength={600} /></label>
-      <button disabled={saving}>حفظ الإسناد</button>
+      <label>{t("سبب إعادة الإسناد")}<textarea name="reason" maxLength={600} /></label>
+      <button disabled={saving}>{t("حفظ الإسناد")}</button>
     </form> : null}
     {!error && data?.can_add_evidence && <form className="staff-reason" onSubmit={(e) => { void extra(e,'evidence') }}>
-      <h3>توثيق العمل</h3>
-      <label>مرحلة التوثيق<select name="position">
-        <option value="before">قبل التنفيذ</option><option value="after">بعد التنفيذ</option>
+      <h3>{t("توثيق العمل")}</h3>
+      <label>{t("مرحلة التوثيق")}<select name="position">
+        <option value="before">{t("قبل التنفيذ")}</option><option value="after">{t("بعد التنفيذ")}</option>
       </select></label>
-      <label>صورة التوثيق<input name="file" type="file" accept="image/jpeg,image/png,image/webp" required /></label>
-      <button disabled={saving}>إرفاق الصورة</button>
+      <label>{t("صورة التوثيق")}<input name="file" type="file" accept="image/jpeg,image/png,image/webp" required /></label>
+      <button disabled={saving}>{t("إرفاق الصورة")}</button>
     </form>}
     {!error && data?.pending_reopen && <form className="staff-reason" onSubmit={(e) => { void extra(e,'reopen') }}>
-      <h3>طلب المواطن إعادة الفتح</h3><p>{data.pending_reopen.reason}</p>
-      <label>القرار<select name="decision"><option value="approve">الموافقة</option><option value="decline">الرفض</option></select></label>
-      <label>سبب القرار الداخلي<textarea name="reason" required maxLength={600} /></label>
-      <button disabled={saving}>حفظ القرار</button>
+      <h3>{t("طلب المواطن إعادة الفتح")}</h3><p>{data.pending_reopen.reason}</p>
+      <label>{t("القرار")}<select name="decision"><option value="approve">{t("الموافقة")}</option><option value="decline">{t("الرفض")}</option></select></label>
+      <label>{t("سبب القرار الداخلي")}<textarea name="reason" required maxLength={600} /></label>
+      <button disabled={saving}>{t("حفظ القرار")}</button>
     </form>}
     {!error && data && data.actions.length === 0 && data.employees.length === 0
-      && !data.pending_reopen && !data.can_add_evidence && <p>لا توجد إجراءات متاحة.</p>}
+      && !data.pending_reopen && !data.can_add_evidence && <p>{t("لا توجد إجراءات متاحة.")}</p>}
   </section>
 }
 
@@ -443,49 +440,49 @@ function Detail({ reportId, identity, onExpired }: {
         typeof queryKey[1] === 'string' && queryKey[1].startsWith('/staff/reports?'),
     })
   }
-  const back = <Link to={queueLink(offset)}>العودة إلى قائمة البلاغات</Link>
+  const back = <Link to={queueLink(offset)}>{t("العودة إلى قائمة البلاغات")}</Link>
   if (error || !data) return <section className="staff-card">
     {back}
-    <h1>تفاصيل البلاغ</h1>
+    <h1>{t("تفاصيل البلاغ")}</h1>
     {error ? <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />
-      : <p role="status">جارٍ تحميل البلاغ…</p>}
+      : <p role="status">{t("جارٍ تحميل البلاغ…")}</p>}
   </section>
   async function copyReference(reference: string) {
     try {
       await navigator.clipboard.writeText(reference)
-      setCopyStatus('تم نسخ الرقم المرجعي.')
+      setCopyStatus(t("تم نسخ الرقم المرجعي."))
     } catch {
-      setCopyStatus('تعذّر النسخ التلقائي. حدّد الرقم المرجعي لنسخه.')
+      setCopyStatus(t("تعذّر النسخ التلقائي. حدّد الرقم المرجعي لنسخه."))
     }
   }
   return <>
     <section className="staff-card">
       {back}
-      <h1>تفاصيل البلاغ</h1>
+      <h1>{t("تفاصيل البلاغ")}</h1>
       <div className="staff-actions staff-reference">
         <bdi dir="ltr">{data.reference}</bdi>
-        <button type="button" onClick={() => { void copyReference(data.reference) }}>نسخ الرقم المرجعي</button>
+        <button type="button" onClick={() => { void copyReference(data.reference) }}>{t("نسخ الرقم المرجعي")}</button>
         {copyStatus && <span role="status">{copyStatus}</span>}
       </div>
       <dl className="staff-facts">
-        <div><dt>الحالة الرسمية</dt><dd>{label(data.status)}</dd></div>
-        <div><dt>الأولوية الرسمية</dt><dd>{label(data.priority)}</dd></div>
-        <div><dt>التصنيف الرسمي</dt><dd>{data.category}</dd></div>
-        <div><dt>الموقع</dt><dd>{data.location_text || data.area || (
+        <div><dt>{t("الحالة الرسمية")}</dt><dd>{label(data.status)}</dd></div>
+        <div><dt>{t("الأولوية الرسمية")}</dt><dd>{label(data.priority)}</dd></div>
+        <div><dt>{t("التصنيف الرسمي")}</dt><dd>{catalogName(data.category)}</dd></div>
+        <div><dt>{t("الموقع")}</dt><dd>{data.location_text || data.area || (
           data.latitude !== null && data.longitude !== null
-            ? <bdi>{data.latitude}, {data.longitude}</bdi> : 'غير مؤكد'
+            ? <bdi>{data.latitude}, {data.longitude}</bdi> : t("غير مؤكد")
         )}</dd></div>
       </dl>
-      <h2>{data.input_method === 'VOICE' ? 'التفريغ الصوتي المؤكد' : 'وصف المواطن'}</h2>
+      <h2>{data.input_method === 'VOICE' ? t("التفريغ الصوتي المؤكد") : t("وصف المواطن")}</h2>
       <p className="staff-original">{data.description}</p>
-      {data.attachments.length > 0 && <><h2>المرفقات</h2><ul>{data.attachments.map((attachment) =>
+      {data.attachments.length > 0 && <><h2>{t("المرفقات")}</h2><ul>{data.attachments.map((attachment) =>
         <PrivateMedia key={attachment.id} reportId={reportId} attachment={attachment} />,
       )}</ul></>}
-      {data.history.length > 0 && <><h2>سجل الحالة</h2><ul>{data.history.map((item, index) =>
+      {data.history.length > 0 && <><h2>{t("سجل الحالة")}</h2><ul>{data.history.map((item, index) =>
         <li key={`${item.created_at}-${index}`}>{label(item.new_status)} · {date(item.created_at)}
           {item.reason && ` · ${item.reason}`}</li>,
       )}</ul></>}
-      {data.notes.length > 0 && <><h2>ملاحظات داخلية</h2><ul>{data.notes.map((item, index) =>
+      {data.notes.length > 0 && <><h2>{t("ملاحظات داخلية")}</h2><ul>{data.notes.map((item, index) =>
         <li key={`${item.created_at}-${index}`}>{item.body} · {date(item.created_at)}</li>,
       )}</ul></>}
     </section>
@@ -496,6 +493,7 @@ function Detail({ reportId, identity, onExpired }: {
 }
 
 export default function StaffPortal() {
+  useLanguage()
   const [identity, setIdentity] = useState<Identity | null>()
   const [error, setError] = useState('')
   const client = useQueryClient()
@@ -529,21 +527,21 @@ export default function StaffPortal() {
     }
   }
 
-  return <div className="staff-shell" dir="rtl" lang="ar">
-    <header className="staff-header"><Link to="/staff" className="brand">بلاغ <small>لوحة الموظفين</small></Link>
+  return <div className="staff-shell">
+    <header className="staff-header"><LanguageSwitch/><Link to="/staff" className="brand">{t("بلاغ")} <small>{t("لوحة الموظفين")}</small></Link>
       {identity && <div className="staff-actions">
         <span>{identity.staff.full_name} · {label(identity.staff.role)}</span>
-        <button type="button" onClick={logout}>تسجيل الخروج</button>
+        <button type="button" onClick={logout}>{t("تسجيل الخروج")}</button>
       </div>}
     </header>
     <div className={identity ? 'staff-layout' : 'staff-layout staff-layout-login'}>
-      {identity && <nav className="staff-nav" aria-label="تنقل الموظفين">
-        <Link to="/staff" aria-current={!admin ? 'page' : undefined}>البلاغات</Link>
-        {identity.administration_enabled && <Link to="/staff/admin" aria-current={admin ? 'page' : undefined}>إدارة البلدية</Link>}
+      {identity && <nav className="staff-nav" aria-label={t("تنقل الموظفين")}>
+        <Link to="/staff" aria-current={!admin ? 'page' : undefined}>{t("البلاغات")}</Link>
+        {identity.administration_enabled && <Link to="/staff/admin" aria-current={admin ? 'page' : undefined}>{t("إدارة البلدية")}</Link>}
       </nav>}
       <main className="staff-main">
         {error && <p role="alert" className="staff-error">{error}</p>}
-        {identity === undefined && <p role="status">جارٍ التحقق من الجلسة…</p>}
+        {identity === undefined && <p role="status">{t("جارٍ التحقق من الجلسة…")}</p>}
         {identity === null && <Login onLogin={(value) => { setError(''); setIdentity(value) }} />}
         {identity && (reportId
           ? <Detail key={reportId} reportId={reportId} identity={identity} onExpired={expire} />

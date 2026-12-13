@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 export type Staff = {
   id: string
   full_name: string
@@ -71,15 +72,15 @@ export class ApiError extends Error {
 
   constructor(status: number) {
     const messages: Record<number, string> = {
-      401: 'تحقق من بيانات تسجيل الدخول أو سجّل الدخول مجدداً.',
-      403: 'ليست لديك صلاحية لتنفيذ هذا الإجراء.',
-      404: 'هذا البلاغ أو المورد غير متاح.',
-      409: 'تغيّرت بيانات البلاغ أو أصبح الإجراء غير متاح. حدّث البيانات وحاول مجدداً.',
-      422: 'راجع الحقول المطلوبة.',
-      429: 'تكررت المحاولات. حاول مجدداً بعد قليل.',
-      503: 'الخدمة غير متاحة حالياً.',
+      401: t("تحقق من بيانات تسجيل الدخول أو سجّل الدخول مجدداً."),
+      403: t("ليست لديك صلاحية لتنفيذ هذا الإجراء."),
+      404: t("هذا البلاغ أو المورد غير متاح."),
+      409: t("تغيّرت بيانات البلاغ أو أصبح الإجراء غير متاح. حدّث البيانات وحاول مجدداً."),
+      422: t("راجع الحقول المطلوبة."),
+      429: t("تكررت المحاولات. حاول مجدداً بعد قليل."),
+      503: t("الخدمة غير متاحة حالياً."),
     }
-    super(messages[status] ?? 'تعذّر تنفيذ الطلب.')
+    super(messages[status] ?? t("تعذّر تنفيذ الطلب."))
     this.status = status
   }
 }
@@ -104,7 +105,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 }
 
 export function message(error: unknown): string {
-  return error instanceof ApiError ? error.message : 'تعذّر الاتصال بالخدمة.'
+  return error instanceof ApiError ? error.message : t("تعذّر الاتصال بالخدمة.")
 }
 
 export function write(identity: Identity, body: object = {}, headers?: Record<string, string>) {

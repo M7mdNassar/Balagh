@@ -18,6 +18,7 @@ from balagh.knowledge.search import retrieve, sources_active
 from balagh.processing.adapters import AdapterError, Telegram
 from balagh.processing.database import Database
 from balagh.processing.groq import ANSWER_MODEL, Groq
+from balagh.processing.locale import choose, language
 
 logger = logging.getLogger(__name__)
 NO_ANSWER = "لم أجد إجابة موثوقة في مصادر البلدية المتاحة. تواصل مع البلدية للاستفسار."
@@ -31,6 +32,13 @@ ANSWER_CONTRACT = """
 لا تكتب روابط ولا أرقاماً ولا رسومًا ولا مواعيد من خارج الشواهد المسترجعة.
 تصنيف المصدر وصف للنشر، ولا يعني أن البلدية اعتمدت الإرشاد.
 """
+
+
+def unavailable() -> str:
+    return choose(
+        NO_ANSWER,
+        "I could not verify an answer from public municipal sources. Please contact the municipality.",
+    )
 
 
 class Embedder(Protocol):
@@ -177,10 +185,10 @@ class Knowledge:
                     if sources and not await sources_active(
                         self.db, job["municipality_id"], sources
                     ):
-                        answer = NO_ANSWER
+                        answer = unavailable()
                     if await self.recipient(job, token):
                         await self.telegram.send(recipient, answer)
-                        outcome = "ABSTAINED" if answer == NO_ANSWER else "ANSWERED"
+                        outcome = "ABSTAINED" if answer == unavailable() else "ANSWERED"
         except (AdapterError, TimeoutError, ValidationError, ValueError) as error:
             outcome = "GENERATION_FAILED" if generating else "DELIVERY_FAILED"
             transient = not isinstance(error, AdapterError) or error.transient
@@ -194,7 +202,10 @@ class Knowledge:
                 try:
                     recipient = await self.recipient(job, token)
                     if recipient:
-                        await self.telegram.send(recipient, TEMPORARY)
+                        await self.telegram.send(
+                            recipient,
+                            choose(TEMPORARY, "We could not reply. Please ask again later."),
+                        )
                 except AdapterError:
                     logger.warning("knowledge_failure_notice_undelivered")
         async with self.db.transaction() as conn:
@@ -214,7 +225,9 @@ class Knowledge:
         async with self.db.transaction() as conn:
             row = await (
                 await conn.execute(
-                    """SELECT c.telegram_user_id FROM knowledge_questions q
+                    """SELECT c.telegram_user_id,(SELECT to_jsonb(tc)->>'locale'
+                      FROM telegram_conversations tc WHERE tc.citizen_id=c.id
+                      AND tc.municipality_id=c.municipality_id) AS locale FROM knowledge_questions q
                    JOIN citizen_accounts c
                    ON (q.municipality_id,q.citizen_id)=(c.municipality_id,c.id)
                    JOIN municipalities m ON m.id=q.municipality_id
@@ -223,26 +236,37 @@ class Knowledge:
                     (job["id"], token),
                 )
             ).fetchone()
+        language.set((row or {}).get("locale") or "ar")
         return int(row["telegram_user_id"]) if row else None
 
     async def answer(self, job: DictRow, encoder: Embedder, version: str) -> tuple[str, list[UUID]]:
         try:
             embedding = await asyncio.to_thread(encoder.encode, job["question"], query=True)
         except ValueError:
-            return NO_ANSWER, []
+            return unavailable(), []
         rows = await retrieve(self.db, job["municipality_id"], version, embedding, job["question"])
         if not rows or not self.prompt:
-            return NO_ANSWER, []
+            return unavailable(), []
         terms = topics(job["question"])
-        if terms and not any(terms & topics(row["content"]) for row in rows):
-            return NO_ANSWER, []
+        if (
+            language.get() == "ar"
+            and terms
+            and not any(terms & topics(row["content"]) for row in rows)
+        ):
+            return unavailable(), []
         context = [
             {"source": n, "text": row["content"], "verification": row["verification"]}
             for n, row in enumerate(rows, 1)
         ]
         output = await self.groq.structured(
             model=ANSWER_MODEL,
-            instructions=self.prompt + "\n" + ANSWER_CONTRACT,
+            instructions=self.prompt
+            + "\n"
+            + ANSWER_CONTRACT
+            + choose(
+                "",
+                "\nLanguage override only: respond in English, retaining the original Arabic evidence quotes.",
+            ),
             content=[
                 {
                     "type": "text",
@@ -257,18 +281,18 @@ class Knowledge:
         )
         answer = Answer.model_validate_json(output)
         if not answer.answer.strip() or not answer.evidence:
-            return NO_ANSWER, []
+            return unavailable(), []
         if re.search(r"https?://|t\.me/|www\.", answer.answer, re.I):
-            return NO_ANSWER, []
+            return unavailable(), []
         cited: dict[tuple[UUID, int], DictRow] = {}
         seen_numbers: set[str] = set()
         for evidence in answer.evidence:
             if evidence.source > len(rows):
-                return NO_ANSWER, []
+                return unavailable(), []
             row = rows[evidence.source - 1]
             quote = " ".join(evidence.quote.split())
             if len(quote) < 10 or quote not in " ".join(row["content"].split()):
-                return NO_ANSWER, []
+                return unavailable(), []
             seen_numbers |= numbers(quote)
             cited[(row["document_id"], row["ordinal"])] = row
             before = row["content"].split(quote[:10], 1)[0]
@@ -276,10 +300,14 @@ class Knowledge:
             row["section"] = (
                 headings[-1].split(" › ")[-1][:55] if headings else str(row["ordinal"] + 1)
             )
-        if terms and not any(terms & topics(row["content"]) for row in cited.values()):
-            return NO_ANSWER, []
+        if (
+            language.get() == "ar"
+            and terms
+            and not any(terms & topics(row["content"]) for row in cited.values())
+        ):
+            return unavailable(), []
         if not numbers(answer.answer) <= seen_numbers:
-            return NO_ANSWER, []
+            return unavailable(), []
         references = [
             f"• {row['document_title'][:65]} · {row['section']} · {row['content_hash'][:8]} "
             f"({row['title']})" + (f" — {row['source_url']}" if row["source_url"] else "")
@@ -287,8 +315,16 @@ class Knowledge:
         ]
         notice = ""
         if any(row["verification"] == "OFFICIAL_BUT_RECHECK" for row in cited.values()):
-            notice = "\n\nهذه المعلومات قابلة للتغيير. يرجى تأكيدها من البلدية."
-        response = answer.answer.strip() + notice + "\n\nالمصادر\n" + "\n".join(references)
+            notice = choose(
+                "\n\nهذه المعلومات قابلة للتغيير. يرجى تأكيدها من البلدية.",
+                "\n\nConfirm changeable details with the municipality.",
+            )
+        response = (
+            answer.answer.strip()
+            + notice
+            + choose("\n\nالمصادر\n", "\n\nSources\n")
+            + "\n".join(references)
+        )
         if len(response.encode("utf-16-le")) > 8192:
-            return NO_ANSWER, []
+            return unavailable(), []
         return response, [rows[evidence.source - 1]["document_id"] for evidence in answer.evidence]
