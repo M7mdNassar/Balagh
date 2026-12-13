@@ -105,6 +105,26 @@ class Jobs:
     def __init__(self, database: Database) -> None:
         self.database = database
 
+    async def sample(self, workflow: bool) -> None:
+        async with self.database.transaction() as conn:
+            await conn.execute(
+                """INSERT INTO worker_health
+            SELECT m.id,now(),
+            (SELECT count(*) FROM notification_jobs WHERE municipality_id=m.id
+             AND status IN ('PENDING','FAILED') AND next_attempt_at<=now()),
+            (SELECT count(*) FROM notification_jobs WHERE municipality_id=m.id AND status='DEAD'),
+            (SELECT count(*) FROM knowledge_questions WHERE municipality_id=m.id AND finished_at IS NULL),
+            (SELECT count(*) FROM knowledge_questions WHERE municipality_id=m.id
+             AND outcome IN ('GENERATION_FAILED','INTERRUPTED','DELIVERY_FAILED')),
+            (SELECT count(*) FROM ai_jobs WHERE municipality_id=m.id AND status='FAILED'),%s
+            FROM municipalities m WHERE is_active
+            ON CONFLICT(municipality_id) DO UPDATE SET sampled_at=now(),
+            due_notifications=excluded.due_notifications,dead_notifications=excluded.dead_notifications,
+            pending_questions=excluded.pending_questions,failed_questions=excluded.failed_questions,
+            failed_jobs=excluded.failed_jobs,workflow=excluded.workflow""",
+                (workflow,),
+            )
+
     async def notification_health(self) -> DictRow:
         async with self.database.transaction() as connection:
             row = await (

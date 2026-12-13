@@ -105,3 +105,7 @@ links and improved personal tracking.
 Issue 28 adds role-scoped work summaries, live attention queues, mapped
 pre-assignment review, filters, sorting, assignment details and internal
 notes (0012). The alert list is derived from current report state.
+
+Issue 29 adds category mappings and targets, staff role changes, department
+editing, municipality analysis opt-in, audit event summaries and Worker queue
+samples. Revision 0013 adds narrowly scoped grants and the Worker sample table.

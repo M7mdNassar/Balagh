@@ -49,6 +49,10 @@ async def run(
                 health = await jobs.notification_health()
                 logger.info("worker_poll_succeeded", extra={"fields": health})
                 next_sample = monotonic() + 60
+                try:
+                    await jobs.sample(workflow_enabled)
+                except DatabaseError as error:
+                    logger.warning("metrics_unavailable error=%s", type(error).__name__)
             if not stopped.is_set() and monotonic() >= next_cleanup:
                 next_cleanup = monotonic() + 60
                 if workflow_enabled:

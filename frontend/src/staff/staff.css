@@ -116,3 +116,7 @@
  .staff-queue tr td:first-child{width:100%;font-weight:700}
  .staff-queue tr td:last-child{color:var(--muted)}
 }
+.controls details{border-top:1px solid var(--line);padding-block:.8rem}
+.controls summary{font-weight:650;cursor:pointer;padding:.45rem;color:var(--teal)}
+.controls input[type=checkbox]{min-height:1rem;width:1rem;margin-inline-end:.5rem}
+.controls form{margin-block:.8rem}
