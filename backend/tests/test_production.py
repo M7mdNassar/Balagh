@@ -148,7 +148,8 @@ def test_production_permissions_and_bootstrap(
     }.items():
         monkeypatch.setenv(key, value)
     with TestClient(app, base_url="https://testserver") as client:
-        assert client.get("/api/v1/ready").status_code == 200
+        # This fixture intentionally holds at 0005. Current intake requires the release head.
+        assert client.get("/api/v1/ready").status_code == 503
         assert post(client, 1, sender=111, text="/start") == {"ok": True}
         open_draft(client)
         post(client, 4, text="توجد حفرة في الشارع")
@@ -173,7 +174,10 @@ def test_production_permissions_and_bootstrap(
 
         asyncio.run(run_jobs())
         assert len(adapters.deliveries) == 1
-        assert saved.split()[-1] in adapters.deliveries[0][1]
+        assert (
+            next(word for word in saved.split() if word.startswith("BLG-"))
+            in adapters.deliveries[0][1]
+        )
         origin = {"Origin": "https://testserver"}
         login = client.post(
             "/api/v1/auth/staff/login",

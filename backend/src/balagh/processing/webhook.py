@@ -9,6 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from psycopg import Error as DatabaseError
 from pydantic import ValidationError
 
+from balagh.processing.adapters import AdapterError, TelegramAPI
 from balagh.processing.database import DatabaseTimings, database_timings
 from balagh.processing.intake import Intake, UpdateBusy
 from balagh.processing.telegram import Input, Prompt, Update, private_input
@@ -84,7 +85,7 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
     if ingress.throttled(event, started):
         return Prompt(
             chat_id=event.sender.id,
-            text="أرسلت عدة طلبات خلال وقت قصير. انتظر دقيقة ثم حاول مجدداً.",
+            text="انتظر دقيقة ثم حاول مجدداً.\nPlease wait a minute and try again.",
         ).model_dump(exclude_none=True)
     timings = DatabaseTimings()
     token = database_timings.set(timings)
@@ -130,4 +131,15 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
         background_tasks.add_task(intake.enqueue_report_images, report_id)
     if prompt is None:
         return {"ok": True}
+    if prompt.method == "editMessageText" and isinstance(intake.telegram, TelegramAPI):
+        try:
+            async with asyncio.timeout(0.6):
+                await intake.telegram.edit_step(
+                    prompt.model_dump(exclude={"method"}, exclude_none=True)
+                )
+            return {"ok": True}
+        except (AdapterError, TimeoutError):
+            # A replacement carries the same single-use controls as the committed step.
+            prompt.method = "sendMessage"
+            prompt.message_id = None
     return prompt.model_dump(exclude_none=True)

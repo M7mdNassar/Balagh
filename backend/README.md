@@ -28,7 +28,7 @@ uv run --no-sync alembic -c ../supabase/alembic.ini heads
 Use the project's lockfile in CI and development. The OpenTelemetry upper bound preserves the logger interface used by the locked FastAPI release. Recheck the health test and live endpoint before changing it. The migration group isolates Alembic and the PostgreSQL driver from application startup. See the [migration guide](../supabase/README.md).
 
 The staff detail permission repair is in `0005`. To exercise the separate staff
-workflow locally, migrate a disposable database through `0006` and set
+workflow locally, migrate a disposable database through `0017` and set
 `REPORT_WORKFLOW_ENABLED=true` for the API and worker. The staff report workflow
 endpoint exposes scoped actions and the current report version. Assignment and
 status writes use that version, staff authorization, and CSRF. Their history,
@@ -126,7 +126,7 @@ webhook acknowledgement for non-ASR input separately from provider latency.
 
 ## D5–D6 staff review and report analysis
 
-For the local review flow, apply revision `0003` to a disposable PostgreSQL 17
+For the local review flow, apply revision `0017` to a disposable PostgreSQL 17
 database using the [migration guide](../supabase/README.md). Point
 `PROCESSING_DATABASE_URL` at that database and set `STAFF_REVIEW_ENABLED=true`,
 a server-only `SESSION_SECRET` of at least 32 characters, and

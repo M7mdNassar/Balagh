@@ -158,6 +158,9 @@ class TelegramAPI:
         except ValidationError:
             raise AdapterError("invalid_telegram_response") from None
 
+    async def edit_step(self, payload: dict[str, object]) -> None:
+        await self._request("editMessageText", payload)
+
     async def acknowledge_callback(self, callback_id: str) -> None:
         await self._request("answerCallbackQuery", {"callback_query_id": callback_id})
 

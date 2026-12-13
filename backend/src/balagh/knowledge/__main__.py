@@ -89,7 +89,7 @@ async def active(conn: AsyncConnection[DictRow], tenant: UUID) -> dict[str, Dict
     rows = await (
         await conn.execute(
             """SELECT id,source_key,content_hash,embedding_version FROM knowledge_documents
-           WHERE municipality_id=%s AND active""",
+           WHERE municipality_id=%s AND active AND edition_id IS NULL""",
             (tenant,),
         )
     ).fetchall()

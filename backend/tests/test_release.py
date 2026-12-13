@@ -1,0 +1,260 @@
+"""Exercise the release API and indexer through non-owner database roles."""
+
+import asyncio
+from collections.abc import Iterator
+from uuid import UUID
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from psycopg.conninfo import make_conninfo
+from test_database_baseline import run_migration
+from test_durable_processing import seed
+
+from balagh.knowledge.editions import index_one
+from balagh.knowledge.search import retrieve, sources_active
+from balagh.main import app
+from balagh.processing.database import Database
+from balagh.staff.auth import PASSWORDS
+
+Release = tuple[TestClient, Database, UUID, str]
+VECTOR = "[" + ",".join(["1"] + ["0"] * 383) + "]"
+
+
+class Model:
+    def encode(self, text: str, *, query: bool) -> str:
+        return VECTOR
+
+    def passage_tokens(self, text: str) -> int:
+        return len(text.split()) + 2
+
+    def encode_many(self, texts: list[str], *, query: bool = False) -> list[str]:
+        return [VECTOR] * len(texts)
+
+
+def sign_in(client: TestClient, name: str) -> None:
+    response = client.post(
+        "/api/v1/auth/staff/login", json={"username": name, "password": "fixture password"}
+    )
+    assert response.status_code == 200
+    client.headers["X-CSRF-Token"] = response.json()["csrf_token"]
+
+
+@pytest.fixture()
+def release(postgres: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> Iterator[Release]:
+    run_migration(postgres, "upgrade", "head")
+    tenant = seed(postgres)
+    owner = make_conninfo(**postgres)
+    with psycopg.connect(owner) as conn:
+        conn.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")
+        conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
+        conn.execute(
+            """INSERT INTO staff_accounts
+        (municipality_id,username,password_hash,full_name,role)
+        VALUES (%s,'admin',%s,'Fixture','ADMIN')""",
+            (tenant, PASSWORDS.hash("fixture password")),
+        )
+    for name, value in {
+        "PROCESSING_DATABASE_URL": make_conninfo(owner, user="api_login"),
+        "STAFF_REVIEW_ENABLED": "true",
+        "CITIZEN_LIFECYCLE_ENABLED": "true",
+        "REPORT_WORKFLOW_ENABLED": "true",
+        "ALLOWED_ORIGINS": "https://testserver",
+        "SESSION_SECRET": "x" * 32,
+    }.items():
+        monkeypatch.setenv(name, value)
+    with TestClient(app, base_url="https://testserver") as client:
+        client.headers["Origin"] = "https://testserver"
+        sign_in(client, "admin")
+        yield client, Database(make_conninfo(owner, user="worker_login")), tenant, owner
+
+
+def test_editions(release: Release) -> None:
+    client, db, tenant, owner = release
+    path = "/api/v1/staff/library"
+    dept = client.post("/api/v1/staff/admin/departments", json={"name": "Water"}).json()["id"]
+
+    def lookup() -> list[object]:
+        return list(asyncio.run(retrieve(db, tenant, "fixture", VECTOR, "المياه")))
+
+    def publish(scope: str, prev: str | None = None, content: str = "المياه") -> str:
+        result = client.post(
+            path,
+            json={
+                "title": "Guide",
+                "markdown": "# Guide\n" + content,
+                "visibility": scope,
+                "department_id": dept if scope == "INTERNAL" else None,
+                "previous": prev,
+            },
+        )
+        assert result.status_code == 201, result.text
+        doc = str(result.json()["id"])
+        assert client.post(f"{path}/{doc}/approve").status_code == 204
+        assert client.post(f"{path}/{doc}/approve").status_code == 409
+        assert asyncio.run(index_one(db, Model(), "fixture"))
+        return doc
+
+    from balagh.knowledge.staff_search import search_one
+
+    internal = publish("INTERNAL")
+    assert not lookup()
+    result = client.post(path + "/search", json={"question": "المياه"})
+    assert result.status_code == 202
+    query = path + "/search/" + result.json()["id"]
+    assert client.get(query).json()["state"] == "PENDING"
+    assert asyncio.run(search_one(db, Model(), "fixture"))
+    assert len(client.get(query).json()["hits"]) == 1
+    assert client.post(f"{path}/{internal}/retire").status_code == 204
+    assert not client.get(query).json()["hits"]
+    assert client.post(f"{path}/{internal}/reactivate").status_code == 204
+    assert not lookup()
+    doc = publish("PUBLIC")
+    assert len(lookup()) == 1
+    assert asyncio.run(sources_active(db, tenant, [UUID(doc)]))
+    changed = publish("PUBLIC", doc)
+    assert not asyncio.run(sources_active(db, tenant, [UUID(doc)]))
+    assert len(lookup()) == 1
+    assert client.post(f"{path}/{changed}/retire").status_code == 204
+    assert not lookup()
+    bad = publish("PUBLIC", content=" ")
+    with psycopg.connect(owner) as conn:
+        assert conn.execute(
+            "SELECT state FROM knowledge_editions WHERE id=%s", (bad,)
+        ).fetchone() == ("QUEUED",)
+
+
+def reports(release: Release) -> list[str]:
+    _, _, tenant, owner = release
+    with psycopg.connect(owner) as conn:
+        citizen = conn.execute(
+            """INSERT INTO citizen_accounts(municipality_id,telegram_user_id)
+            VALUES(%s,88) RETURNING id""",
+            (tenant,),
+        ).fetchone()
+        assert citizen
+        rows = conn.execute(
+            """INSERT INTO reports (municipality_id,citizen_id,category_id,
+            reference,description,input_method,status,latitude,longitude,received_at,client_nonce)
+            SELECT %s,%s,id,'BLG-'||n,'مشكلة تسرب المياه','TEXT','UNDER_REVIEW',
+            32,35,now()-(3-n)*interval '1 hour',gen_random_uuid()
+            FROM issue_categories CROSS JOIN generate_series(1,3)n
+            WHERE municipality_id=%s RETURNING id,reference""",
+            (tenant, citizen[0], tenant),
+        ).fetchall()
+    return [str(r[0]) for r in sorted(rows, key=lambda r: r[1])]
+
+
+def test_duplicates(release: Release) -> None:
+    from balagh.duplicates import embed, scan
+
+    client, db, _, owner = release
+    first, second, last = reports(release)
+    assert asyncio.run(scan(db))
+    path = f"/api/v1/staff/reports/{last}/duplicates"
+    result = client.get(path)
+    assert result.status_code == 200, result.text
+    assert len(result.json()["candidates"]) == 2
+    assert result.json()["candidates"][0]["semantic"] is None
+    for _ in range(3):
+        assert asyncio.run(embed(db, Model()))
+    assert client.get(path).json()["candidates"][0]["semantic"] == 1
+    body = {"version": 1, "candidate_version": 1, "candidate": first, "reason": "Checked records"}
+    assert client.post(path, json=dict(body, action="reject")).status_code == 204
+    assert len(client.get(path).json()["candidates"]) == 1
+    body.update(candidate=second, action="confirm")
+    assert client.post(path, json=dict(body, version=3)).status_code == 409
+    assert client.post(path, json=body).status_code == 204
+    assert client.post(path, json=body).status_code == 409
+    assert client.get(path).json()["links"][0]["id"] == second
+    with psycopg.connect(owner) as conn:
+        assert conn.execute("SELECT closure_type FROM reports WHERE id=%s", (last,)).fetchone() == (
+            "DUPLICATE_LINKED",
+        )
+        assert conn.execute("SELECT count(*) FROM notification_jobs").fetchone() == (1,)
+
+
+def test_metrics(release: Release) -> None:
+    from datetime import date, timedelta
+
+    client, _, tenant, owner = release
+    reports(release)
+    path = "/api/v1/staff/analytics"
+    today = date.today()
+    dates = {"start": str(today - timedelta(days=2)), "end": str(today + timedelta(days=1))}
+    response = client.post(path, json=dates)
+    assert response.status_code == 200, response.text
+    assert response.json()["results"]["report_statistics"] == [
+        {"label": "UNDER_REVIEW", "reports": 3}
+    ]
+    answer = client.post(path, json=dict(dates, question="كم عدد البلاغات؟"))
+    assert list(answer.json()["results"]) == ["report_statistics"]
+    assert client.post(path, json=dict(dates, question="All names")).json()["refused"]
+    assert client.post(path, json=dict(dates, start="2001-01-01")).status_code == 422
+    with psycopg.connect(owner) as conn:
+        assert conn.execute(
+            """SELECT count(*) FROM audit_logs WHERE municipality_id=%s
+            AND entity_type='ANALYTICS'""",
+            (tenant,),
+        ).fetchone() == (3,)
+
+
+def test_catalog_and_scope(release: Release) -> None:
+    from balagh.processing.jobs import Jobs
+
+    client, db, _, _ = release
+    admin = "/api/v1/staff/admin"
+    reports_path = "/api/v1/staff/reports"
+    keys = reports(release)
+    asyncio.run(Jobs(db).sample(True))
+    snapshot = client.get(admin + "/controls")
+    assert snapshot.status_code == 200, snapshot.text
+    assert snapshot.json()["worker"]["fresh"]
+    category = snapshot.json()["categories"][0]
+    roads = client.post(admin + "/departments", json={"name": "Roads"}).json()["id"]
+    water = client.post(admin + "/departments", json={"name": "Water"}).json()["id"]
+    category.update(departments=[roads], review_target_hours=10)
+    assert client.put(admin + "/categories", json=category).status_code == 204
+    category.pop("id")
+    assert client.put(admin + "/categories", json=category).status_code == 409
+    assert (
+        client.patch(
+            admin + "/departments/" + roads, json={"name": "Roads", "is_active": False}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            reports_path + "/" + keys[0] + "/notes", json={"body": "Internal only"}
+        ).status_code
+        == 204
+    )
+    assert client.get(reports_path + "/overview").json()["open"] == 3
+    assert client.put(admin + "/analysis", json={"enabled": True}).status_code == 409
+    for name, department in [("roadhead", roads), ("waterhead", water)]:
+        response = client.post(
+            admin + "/accounts",
+            json={
+                "username": name,
+                "role": "HEAD",
+                "department_id": department,
+                "full_name": name,
+                "password": "fixture password",
+            },
+        )
+        assert response.status_code == 201
+    sign_in(client, "waterhead")
+    assert client.get(admin + "/controls").status_code == 403
+    assert client.get(reports_path).json() == []
+    assert client.get(reports_path + "/" + keys[0] + "/duplicates").status_code == 404
+    assert (
+        client.post(
+            "/api/v1/staff/analytics",
+            json={"start": "2026-01-01", "end": "2026-02-01", "department": roads},
+        ).status_code
+        == 403
+    )
+    sign_in(client, "roadhead")
+    assert len(client.get(reports_path).json()) == 3
+    detail = client.get(reports_path + "/" + keys[0])
+    assert detail.status_code == 200 and detail.json()["notes"][0]["body"] == "Internal only"

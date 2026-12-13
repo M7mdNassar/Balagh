@@ -22,6 +22,7 @@ from balagh.processing.adapters import (
     Vision,
 )
 from balagh.processing.database import Database
+from balagh.processing.locale import choose, language, tr
 
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 60
@@ -48,28 +49,34 @@ class ImageAnalysis(MediaResult):
 
 def report_status_message(reference: str, payload: object) -> str:
     messages = {
-        "SUBMITTED": "وصلت المعلومات الإضافية وعاد البلاغ إلى قائمة المراجعة.",
-        "UNDER_REVIEW": "البلاغ قيد المراجعة.",
-        "ACCEPTED": "تم قبول البلاغ.",
-        "IN_PROGRESS": "العمل على البلاغ قيد التنفيذ.",
-        "RESOLVED": "تمت معالجة البلاغ وهو بانتظار التحقق.",
-        "CLOSED": "تم إغلاق البلاغ.",
-        "NO_RESPONSE": "تم إغلاق البلاغ لعدم ورود المعلومات المطلوبة.",
-        "REJECTED": "تعذّر قبول البلاغ.",
-        "NEEDS_INFORMATION": "نحتاج معلومات إضافية لمعالجة البلاغ.",
+        "SUBMITTED": (tr("وصلت المعلومات الإضافية وعاد البلاغ إلى قائمة المراجعة.")),
+        "UNDER_REVIEW": (tr("البلاغ قيد المراجعة.")),
+        "ACCEPTED": (tr("تم قبول البلاغ.")),
+        "IN_PROGRESS": (tr("العمل على البلاغ قيد التنفيذ.")),
+        "RESOLVED": (tr("تمت معالجة البلاغ وهو بانتظار التحقق.")),
+        "DUPLICATE_LINKED": choose(
+            "أغلق البلاغ لتكراره وربطه ببلاغ سابق.",
+            "Closed as a duplicate and linked to an earlier report.",
+        ),
+        "CLOSED": (tr("تم إغلاق البلاغ.")),
+        "NO_RESPONSE": (tr("تم إغلاق البلاغ لعدم ورود المعلومات المطلوبة.")),
+        "REJECTED": (tr("تعذّر قبول البلاغ.")),
+        "NEEDS_INFORMATION": (tr("نحتاج معلومات إضافية لمعالجة البلاغ.")),
     }
     if not isinstance(payload, dict) or not isinstance(payload.get("status"), str):
         raise AdapterError("invalid_report_notification", transient=False)
     status = payload["status"]
     key = "NO_RESPONSE" if payload.get("closure_type") == "NO_RESPONSE" else status
+    if payload.get("closure_type") == "DUPLICATE_LINKED":
+        key = "DUPLICATE_LINKED"
     if key not in messages:
         raise AdapterError("invalid_report_notification", transient=False)
-    text = f"{messages[key]}\nالرقم المرجعي: {reference}"
+    text = f"{messages[key]}" + tr("\nالرقم المرجعي: ") + f"{reference}"
     reason = payload.get("reason")
     if status in {"NEEDS_INFORMATION", "REJECTED"} and isinstance(reason, str):
         text += f"\n{reason[:600]}"
     if status == "NEEDS_INFORMATION":
-        text += f"\nللرد، أرسل هذا الأمر ثم أرسل المعلومات:\n/info {reference}"
+        text += tr("\nللرد، أرسل هذا الأمر ثم أرسل المعلومات:\n/info ") + f"{reference}"
     return text
 
 
@@ -103,6 +110,27 @@ async def enqueue_notification(
 class Jobs:
     def __init__(self, database: Database) -> None:
         self.database = database
+
+    async def sample(self, workflow: bool) -> None:
+        async with self.database.transaction() as conn:
+            await conn.execute(
+                """INSERT INTO worker_health
+            SELECT m.id,now(),
+            (SELECT count(*) FROM notification_jobs WHERE municipality_id=m.id
+             AND status IN ('PENDING','FAILED') AND next_attempt_at<=now()),
+            (SELECT count(*) FROM notification_jobs WHERE municipality_id=m.id AND status='DEAD'),
+            (SELECT count(*) FROM knowledge_questions WHERE municipality_id=m.id AND
+                finished_at IS NULL),
+            (SELECT count(*) FROM knowledge_questions WHERE municipality_id=m.id
+             AND outcome IN ('GENERATION_FAILED','INTERRUPTED','DELIVERY_FAILED')),
+            (SELECT count(*) FROM ai_jobs WHERE municipality_id=m.id AND status='FAILED'),%s
+            FROM municipalities m WHERE is_active
+            ON CONFLICT(municipality_id) DO UPDATE SET sampled_at=now(),
+            due_notifications=excluded.due_notifications,dead_notifications=excluded.dead_notifications,
+            pending_questions=excluded.pending_questions,failed_questions=excluded.failed_questions,
+            failed_jobs=excluded.failed_jobs,workflow=excluded.workflow""",
+                (workflow,),
+            )
 
     async def notification_health(self) -> DictRow:
         async with self.database.transaction() as connection:
@@ -281,6 +309,8 @@ class Jobs:
                 )
             else:
                 status = ("RETRY_PENDING" if retry else "FAILED") if error else "SUCCEEDED"
+                if error_code == "vlm_unconfigured":
+                    status = "CANCELLED"
                 if image:
                     await connection.execute(
                         """
@@ -365,7 +395,10 @@ class Consumer:
     async def _load_payload(self, claim: Claim) -> DictRow:
         if claim.queue == Queue.NOTIFICATION:
             query = """
-                SELECT c.telegram_user_id, c.is_blocked, j.notification_type, r.reference, j.payload
+                SELECT c.telegram_user_id,c.is_blocked,
+                 (SELECT to_jsonb(tc)->>'locale' FROM telegram_conversations tc
+                   WHERE tc.citizen_id=c.id AND tc.municipality_id=c.municipality_id) AS locale,
+                 j.notification_type, r.reference, j.payload
                 FROM notification_jobs j
                 JOIN citizen_accounts c
                     ON (c.municipality_id,c.id) = (j.municipality_id,j.recipient_citizen_id)
@@ -389,6 +422,7 @@ class Consumer:
     async def _execute(self, claim: Claim) -> int | ImageAnalysis:
         row = await self._load_payload(claim)
         if claim.queue == Queue.NOTIFICATION:
+            language.set(row["locale"] or "ar")
             if row["is_blocked"]:
                 raise AdapterError("recipient_blocked", transient=False)
             if row["notification_type"] in {"SUBMITTED", "REPORT_STATUS"}:
@@ -397,13 +431,13 @@ class Consumer:
                 if row["notification_type"] == "REPORT_STATUS":
                     text = report_status_message(row["reference"], row["payload"])
                 else:
-                    text = f"تم تسجيل البلاغ. الرقم المرجعي: {row['reference']}"
+                    text = tr("متابعة بلاغك لدى البلدية · الرقم المرجعي: ") + f"{row['reference']}"
                     if row["payload"].get("needs_location") is True:
-                        text += f"\nلتحديد الموقع، أرسل:\n/info {row['reference']}"
+                        text += tr("\nلتحديد الموقع، أرسل:\n/info ") + f"{row['reference']}"
                     if self.app_url:
                         text += f"\n{self.app_url}"
             elif row["notification_type"] == "DRAFT_EXPIRED":
-                text = "انتهت صلاحية مسودة البلاغ. يمكنك بدء بلاغ جديد."
+                text = tr("انتهت صلاحية مسودة البلاغ. يمكنك بدء بلاغ جديد.")
             else:
                 raise AdapterError("invalid_notification_type", transient=False)
             return await self.telegram.send(row["telegram_user_id"], text)

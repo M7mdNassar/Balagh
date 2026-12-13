@@ -1,19 +1,19 @@
 # PostgreSQL 17 and Alembic
 
-Alembic owns the Balagh application schema. The Supabase CLI SQL migration and seed runners are disabled. A read-only inventory found PostgreSQL 17.12, Supabase-managed objects, and no Balagh schema or revision ledger. Revision `0001` follows the owner-approved fresh baseline. PostgreSQL 17 is also the local target.
+Alembic owns the Balagh application schema. The Supabase CLI SQL migration and seed runners are disabled. The initial pre-foundation inventory found PostgreSQL 17.12, Supabase-managed objects, and no Balagh schema or revision ledger. Revision `0001` follows the owner-approved fresh baseline. PostgreSQL 17 is also the local target.
 
 ## Verify on a disposable database
 
 Run from `backend/` using Python 3.12, uv and native PostgreSQL 17 binaries. The test fixture initializes a UTF-8 cluster on a private Unix socket, uses a disposable connection and shuts it down after each test. It overrides `DATABASE_URL` and never needs the root `.env`.
 
 ```sh
-uv sync --locked --group migrations
+uv sync --locked --group migrations --group embeddings
 BALAGH_PG17_BIN=/path/to/postgresql-17/bin uv run --no-sync pytest -q
 uv run --no-sync alembic -c ../supabase/alembic.ini heads
 uv run --no-sync alembic -c ../supabase/alembic.ini -x deployer=local-review upgrade head --sql
 ```
 
-Expect one head, `0004`. Offline rendering makes no connection. For manual online commands, point the process environment's `DATABASE_URL` explicitly to a disposable local database using the SQLAlchemy `postgresql+psycopg` driver. With that target, use `-x deployer=<operator-id> upgrade head`, `-x deployer=<operator-id> downgrade base`, then the upgrade command again. Verify the target before each online command. When the process environment leaves `DATABASE_URL` unset, the Alembic environment reads the root `.env`, which may contain a remote connection.
+Expect one head, `0017`. PostgreSQL 17 needs pgvector and pg_trgm available for the release tests. Revision 0016 adds a NOLOGIN analytics role and grants the API permission to select that role for a read-only transaction. Review the [release instructions](../docs/PRODUCTION_PILOT.md) before any remote operation. Offline rendering makes no connection. For manual online commands, point the process environment's `DATABASE_URL` explicitly to a disposable local database using the SQLAlchemy `postgresql+psycopg` driver. With that target, use `-x deployer=<operator-id> upgrade head`, `-x deployer=<operator-id> downgrade base`, then the upgrade command again. Verify the target before each online command. When the process environment leaves `DATABASE_URL` unset, the Alembic environment reads the root `.env`, which may contain a remote connection.
 
 ## Schema and audit decisions
 

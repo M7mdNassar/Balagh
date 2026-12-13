@@ -28,7 +28,7 @@ def test_citizen_tracking_with_restricted_api(
     postgres: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run_migration(postgres, "upgrade", "0007")
+    run_migration(postgres, "upgrade", "head")
     tenant = seed(postgres)
     owner = make_conninfo(**postgres)
     api = make_conninfo(owner, user="api_login")
@@ -160,14 +160,14 @@ def test_citizen_tracking_with_restricted_api(
 
 
 def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
-    run_migration(postgres, "upgrade", "0008")
+    run_migration(postgres, "upgrade", "head")
     run_migration(postgres, "downgrade", "0006")
-    run_migration(postgres, "upgrade", "0008")
+    run_migration(postgres, "upgrade", "head")
     tenant = seed(postgres)
     owner = make_conninfo(**postgres)
     vector = "[" + ",".join(["1", *(["0"] * 383)]) + "]"
     with psycopg.connect(owner) as conn:
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0008",)
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0017",)
         conn.execute("SET LOCAL search_path=pg_catalog,public,extensions")
         conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
         conn.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")
@@ -288,6 +288,7 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
 
     asyncio.run(process())
     with psycopg.connect(owner) as conn:
+        assert conn.execute("SELECT outcome FROM knowledge_questions").fetchone() == ("ANSWERED",)
         assert conn.execute("SELECT attempts,question FROM knowledge_questions").fetchone() == (
             3,
             "",

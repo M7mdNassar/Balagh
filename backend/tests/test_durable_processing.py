@@ -332,7 +332,10 @@ def test_voice_images_and_atomic_submission(
         assert connection.execute("SELECT count(*) FROM image_analyses").fetchone() == (3,)
 
     refused = migrate(postgres, "downgrade", "0001")
-    assert refused.returncode != 0 and "populated durable processing state" in refused.stderr
+    # Revision 0015 now protects the queued report scan before the 0002 guard runs.
+    assert refused.returncode != 0
+    guard = "RaiseException: Preserve report decisions and jobs with a forward repair"
+    assert guard in refused.stderr
 
 
 def test_text_fallback_expiry_and_restart(
@@ -605,3 +608,43 @@ def test_notification_cannot_send_another_citizens_reference(
     assert len(adapters.deliveries) == 1
     recipient, message = adapters.deliveries[0]
     assert recipient == 42 and report[0] in message and "LOCAL-UNTRUSTED" not in message
+
+
+def test_question_preserves_draft(
+    services: tuple[Runtime, LocalAdapters], postgres: dict[str, str]
+) -> None:
+    runtime, _ = services
+    runtime.intake.citizen_rag_enabled = True
+    with TestClient(app) as client, psycopg.connect(make_conninfo(**postgres)) as conn:
+        open_draft(client)
+        before = conn.execute("SELECT id,client_nonce FROM report_drafts").fetchone()
+        assert "اكتب سؤالك" in post(client, 4, button="ask")["text"]
+        assert "استلمنا" in post(client, 5, text="كيف أتابع بلاغي؟")["text"]
+        assert post(client, 5, text="كيف أتابع بلاغي؟") == {"ok": True}
+        assert "قيد المعالجة" in post(client, 6, text="/ask سؤال آخر")["text"]
+        post(client, 7, button="ask")
+        assert "وصف" in post(client, 8, text="/cancel")["text"]
+        assert conn.execute("SELECT question FROM knowledge_questions").fetchall() == [
+            ("كيف أتابع بلاغي؟",)
+        ]
+        runtime.intake.citizen_rag_enabled = False
+        assert "غير متاحة" in post(client, 9, text="/start ask")["text"]
+        assert "التتبع" in post(client, 10, text="/track")["text"]
+        assert conn.execute("SELECT description FROM report_drafts").fetchone() == (None,)
+        assert conn.execute("SELECT id,client_nonce FROM report_drafts").fetchone() == before
+
+
+def test_language_selection_and_reporting(
+    services: tuple[Runtime, LocalAdapters], postgres: dict[str, str]
+) -> None:
+    runtime, _ = services
+    runtime.intake.citizen_rag_enabled = True
+    with TestClient(app) as client:
+        assert "English" in str(post(client, 1, text="/start"))
+        assert "Ask the Municipality" in str(post(client, 2, button="lang:en"))
+        assert "Welcome" in post(client, 3, text="/start")["text"]
+        assert "Roads" in str(post(client, 4, text="/report"))
+        assert "Choose a category" in post(client, 5, text="/start")["text"]
+        assert "Type your question" in post(client, 6, button="ask")["text"]
+        assert "Choose a category" in post(client, 7, button="qback")["text"]
+        assert "اختر" in post(client, 8, button="lang:ar")["text"]

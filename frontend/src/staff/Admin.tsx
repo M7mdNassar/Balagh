@@ -1,16 +1,28 @@
+import { t, pick, locale } from '../i18n'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, message, write, type Identity } from './api'
 
 type Department = { id: string; name: string; is_active: boolean }
-type Account = { id: string; role: string; department_id: string | null; full_name: string; username: string; is_active: boolean }
+type Account = {
+  id: string
+  role: string
+  department_id: string | null
+  full_name: string
+  username: string
+  is_active: boolean
+}
 type Catalogue = { departments: Department[]; accounts: Account[] }
 
 export default function Admin({ identity, onExpired }: { identity: Identity; onExpired: () => void }) {
   const client = useQueryClient()
-  const key = ['staff','admin']
-  const admin = useQuery({ queryKey: key, queryFn: ({ signal }) => api<Catalogue>('/staff/admin', { signal }) })
+  const key = ['staff', 'admin']
+  const admin = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => api<Catalogue>('/staff/admin', { signal }),
+  })
+  const [filter, search] = useState('')
   const [selected, select] = useState<Account>()
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
@@ -27,9 +39,12 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
     const path = type === 'department' ? '/departments' : selected ? `/accounts/${selected.id}` : '/accounts'
     const values = type === 'department' ? fields : { ...fields, is_active: form.get('is_active') === 'on' }
     try {
-      await api(`/staff/admin${path}`, { ...write(identity, values), method: type === 'account' && selected ? 'PATCH' : 'POST' })
+      await api(`/staff/admin${path}`, {
+        ...write(identity, values),
+        method: type === 'account' && selected ? 'PATCH' : 'POST',
+      })
       node.reset()
-      setNotice('تم حفظ التغييرات.')
+      setNotice(t('تم حفظ التغييرات.'))
       select(undefined)
       await client.invalidateQueries({ queryKey: key })
     } catch (error) {
@@ -39,48 +54,343 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
       setSaving(false)
     }
   }
-  return <section className="staff-card">
-    <h1>إدارة البلدية</h1>
-    {admin.isPending && <p role="status">جارٍ تحميل الأقسام والحسابات…</p>}
-    {admin.error instanceof ApiError && admin.error.status === 401 &&
-      <button onClick={onExpired}>تسجيل الدخول مجدداً</button>}
-    {admin.error && <p role="alert" className="staff-error">{message(admin.error)}</p>}
-    {notice && <p role="status">{notice}</p>}
-    {saveError && <p role="alert" className="staff-error">{saveError}</p>}
-    {admin.data && !admin.error && <div className="admin-grid">
-      <section>
-        <h2>الأقسام</h2>
-        <ul className="admin-list">{admin.data.departments.map((d) => <li key={d.id}>{d.name}</li>)}</ul>
-        <form className="staff-reason" onSubmit={(event) => submit(event,'department')}>
-          <label>اسم القسم الجديد<input name="name" maxLength={120} required /></label>
-          <button className="staff-primary" disabled={saving}>إضافة قسم</button>
-        </form>
-      </section>
-      <section>
-        <h2>حسابات الموظفين</h2>
-        <ul className="admin-list">{admin.data.accounts.map((account) => <li key={account.id}>
-          <span>{account.full_name} <small><bdi>{account.username}</bdi> · {account.is_active ? 'نشط' : 'موقوف'}</small></span>
-          {account.role !== 'ADMIN' && <button onClick={() => select(account)}>تعديل</button>}
-        </li>)}</ul>
-        <form key={selected?.id ?? 'new'} className="staff-reason" onSubmit={(event) => submit(event,'account')}>
-          <h3>{selected ? 'تعديل بيانات الموظف' : 'حساب موظف جديد'}</h3>
-          <label>الاسم<input name="full_name" required maxLength={120} defaultValue={selected?.full_name} /></label>
-          {!selected && <>
-            <label>اسم المستخدم<input name="username" dir="ltr" required pattern="[A-Za-z0-9_.\-]+" maxLength={128} autoComplete="off" /></label>
-            <label>كلمة المرور<input name="password" type="password" dir="ltr" required minLength={12} maxLength={256} autoComplete="new-password" /></label>
-            <label>الصلاحية<select name="role"><option value="EMPLOYEE">موظف</option><option value="HEAD">رئيس القسم</option></select></label>
-          </>}
-          <label>القسم<select name="department_id" defaultValue={selected?.department_id ?? ''} required>
-            <option value="">اختر القسم</option>
-            {admin.data.departments.filter((d) => d.is_active).map((d) => <option value={d.id} key={d.id}>{d.name}</option>)}
-          </select></label>
-          <label className="check-label"><input name="is_active" type="checkbox" defaultChecked={selected?.is_active ?? true} />الحساب نشط</label>
-          <div className="staff-actions">
-            <button className="staff-primary" disabled={saving}>{selected ? 'حفظ الحساب' : 'إنشاء الحساب'}</button>
-            {selected && <button type="button" onClick={() => select(undefined)}>إلغاء التعديل</button>}
-          </div>
-        </form>
-      </section>
-    </div>}
-  </section>
+  return (
+    <section className="staff-card">
+      <h1>{t('إدارة البلدية')}</h1>
+      {admin.isPending && <p role="status">{t('جارٍ تحميل الأقسام والحسابات…')}</p>}
+      {admin.error instanceof ApiError && admin.error.status === 401 && (
+        <button onClick={onExpired}>{t('تسجيل الدخول مجدداً')}</button>
+      )}
+      {admin.error && (
+        <p role="alert" className="staff-error">
+          {message(admin.error)}
+        </p>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      {saveError && (
+        <p role="alert" className="staff-error">
+          {saveError}
+        </p>
+      )}
+      {admin.data && !admin.error && (
+        <div className="admin-grid">
+          <section>
+            <h2>{t('الأقسام')}</h2>
+            <ul className="admin-list">
+              {admin.data.departments.map((d) => (
+                <li key={d.id}>{d.name}</li>
+              ))}
+            </ul>
+            <form className="staff-reason" onSubmit={(event) => submit(event, 'department')}>
+              <label>
+                {t('اسم القسم الجديد')}
+                <input name="name" maxLength={120} required />
+              </label>
+              <button className="staff-primary" disabled={saving}>
+                {t('إضافة قسم')}
+              </button>
+            </form>
+          </section>
+          <section>
+            <h2>{t('حسابات الموظفين')}</h2>
+            <input
+              aria-label={pick('بحث', 'Search staff')}
+              placeholder={pick('بحث', 'Search staff')}
+              value={filter}
+              onChange={(e) => search(e.target.value)}
+            />
+            <ul className="admin-list">
+              {admin.data.accounts
+                .filter((a) => (a.full_name + ' ' + a.username).toLowerCase().includes(filter.toLowerCase()))
+                .map((account) => (
+                  <li key={account.id}>
+                    <span>
+                      {account.full_name}{' '}
+                      <small>
+                        <bdi>{account.username}</bdi> · {account.is_active ? t('نشط') : t('موقوف')}
+                      </small>
+                    </span>
+                    {account.role !== 'ADMIN' && (
+                      <button onClick={() => select(account)}>{t('تعديل')}</button>
+                    )}
+                  </li>
+                ))}
+            </ul>
+            <form
+              key={selected?.id ?? 'new'}
+              className="staff-reason"
+              onSubmit={(event) => submit(event, 'account')}
+            >
+              <h3>{selected ? t('تعديل بيانات الموظف') : t('حساب موظف جديد')}</h3>
+              <label>
+                {t('الاسم')}
+                <input name="full_name" required maxLength={120} defaultValue={selected?.full_name} />
+              </label>
+              {!selected && (
+                <>
+                  <label>
+                    {t('اسم المستخدم')}
+                    <input
+                      name="username"
+                      dir="ltr"
+                      required
+                      pattern="[A-Za-z0-9_.\-]+"
+                      maxLength={128}
+                      autoComplete="off"
+                    />
+                  </label>
+                  <label>
+                    {t('كلمة المرور')}
+                    <input
+                      name="password"
+                      type="password"
+                      dir="ltr"
+                      required
+                      minLength={12}
+                      maxLength={256}
+                      autoComplete="new-password"
+                    />
+                  </label>
+                </>
+              )}
+              <label>
+                {t('الصلاحية')}
+                <select defaultValue={selected?.role ?? 'EMPLOYEE'} name="role">
+                  <option value="EMPLOYEE">{t('موظف')}</option>
+                  <option value="HEAD">{t('رئيس القسم')}</option>
+                </select>
+              </label>
+              <label>
+                {t('القسم')}
+                <select name="department_id" defaultValue={selected?.department_id ?? ''} required>
+                  <option value="">{t('اختر القسم')}</option>
+                  {admin.data.departments
+                    .filter((d) => d.is_active)
+                    .map((d) => (
+                      <option value={d.id} key={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="check-label">
+                <input name="is_active" type="checkbox" defaultChecked={selected?.is_active ?? true} />
+                {t('الحساب نشط')}
+              </label>
+              <div className="staff-actions">
+                <button className="staff-primary" disabled={saving}>
+                  {selected ? t('حفظ الحساب') : t('إنشاء الحساب')}
+                </button>
+                {selected && (
+                  <button type="button" onClick={() => select(undefined)}>
+                    {t('إلغاء التعديل')}
+                  </button>
+                )}
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {admin.data && <Controls identity={identity} departments={admin.data.departments} />}
+    </section>
+  )
+}
+
+type Category = Department & {
+  slug: string
+  review_target_hours: number
+  resolution_target_hours: number
+  requires_evidence: boolean
+  departments: string[]
+}
+type ControlsData = {
+  categories: Category[]
+  analysis: boolean
+  events: { created_at: string; action: string }[]
+  worker: {
+    fresh: boolean
+    sampled_at: string
+    due_notifications: number
+    dead_notifications: number
+    pending_questions: number
+    failed_questions: number
+    failed_jobs: number
+    workflow: boolean
+  } | null
+}
+
+function Controls({ identity, departments }: { identity: Identity; departments: Department[] }) {
+  const client = useQueryClient()
+  const [notice, set] = useState('')
+  const [busy, saving] = useState(false)
+  const query = useQuery({
+    queryKey: ['staff', 'controls'],
+    queryFn: ({ signal }) => api<ControlsData>('/staff/admin/controls', { signal }),
+  })
+  async function save(path: string, values: object, method = 'PUT') {
+    saving(true)
+    set('')
+    try {
+      await api('/staff/admin/' + path, { ...write(identity, values), method })
+      await client.invalidateQueries({ queryKey: ['staff'] })
+      set(t('تم حفظ التغييرات.'))
+    } catch (e) {
+      set(message(e))
+    } finally {
+      saving(false)
+    }
+  }
+  if (!query.data || query.error) return <p role="status">{query.error ? message(query.error) : '…'}</p>
+  const { categories, analysis, worker, events } = query.data
+  return (
+    <section className="controls">
+      <h2>{pick('إعدادات الخدمات', 'Service settings')}</h2>
+      <p role="status">{notice}</p>
+      <details>
+        <summary>{pick('تعديل الأقسام', 'Edit departments')}</summary>
+        {departments.map((d) => (
+          <form
+            className="staff-actions"
+            key={d.id}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const form = new FormData(e.currentTarget)
+              void save(
+                'departments/' + d.id,
+                { name: form.get('name'), is_active: form.has('active') },
+                'PATCH',
+              )
+            }}
+          >
+            <input aria-label={t('الاسم')} name="name" required maxLength={120} defaultValue={d.name} />
+            <label>
+              <input type="checkbox" name="active" defaultChecked={d.is_active} />
+              {t('نشط')}
+            </label>
+            <button disabled={busy}>{t('تعديل')}</button>
+          </form>
+        ))}
+      </details>
+      {[...categories, undefined].map((c) => (
+        <details key={c?.id || 'new'}>
+          <summary>{c?.name || pick('إضافة تصنيف', 'Add category')}</summary>
+          <form
+            className="staff-reason"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const form = new FormData(e.currentTarget)
+              void save('categories', {
+                id: c?.id,
+                ...Object.fromEntries(form),
+                departments: form.getAll('departments'),
+                is_active: form.has('is_active'),
+                requires_evidence: form.has('requires_evidence'),
+              })
+            }}
+          >
+            <label>
+              {t('الاسم')}
+              <input name="name" defaultValue={c?.name} required />
+            </label>
+            <label>
+              {pick('الرمز', 'Slug')}
+              <input
+                name="slug"
+                defaultValue={c?.slug}
+                readOnly={!!c}
+                required
+                pattern="[a-z][a-z0-9\-]{1,59}"
+              />
+            </label>
+            <label>
+              {pick('ساعات المراجعة', 'Review hours')}
+              <input
+                type="number"
+                min="1"
+                max="8760"
+                required
+                name="review_target_hours"
+                defaultValue={c?.review_target_hours}
+              />
+            </label>
+            <label>
+              {pick('ساعات الحل', 'Resolution hours')}
+              <input
+                type="number"
+                min="1"
+                max="8760"
+                required
+                name="resolution_target_hours"
+                defaultValue={c?.resolution_target_hours}
+              />
+            </label>
+            {departments
+              .filter((d) => d.is_active)
+              .map((d) => (
+                <label key={d.id}>
+                  <input
+                    type="checkbox"
+                    name="departments"
+                    value={d.id}
+                    defaultChecked={c?.departments.includes(d.id)}
+                  />
+                  {d.name}
+                </label>
+              ))}
+            <label>
+              <input type="checkbox" name="is_active" defaultChecked={c?.is_active ?? true} />
+              {t('نشط')}
+            </label>
+            <label>
+              <input type="checkbox" name="requires_evidence" defaultChecked={c?.requires_evidence} />
+              {pick('توثيق قبل وبعد', 'Require before and after evidence')}
+            </label>
+            <button disabled={busy}>{pick('حفظ التصنيف', 'Save category')}</button>
+          </form>
+        </details>
+      ))}
+      <details>
+        <summary>{pick('حالة المعالجة', 'Processing status')}</summary>
+        <button onClick={() => void query.refetch()}>{pick('تحديث', 'Refresh')}</button>
+        <p>
+          {worker?.fresh
+            ? pick('اتصال حديث', 'Recent check-in')
+            : pick('لا يوجد اتصال حديث', 'No recent check-in')}
+        </p>
+        {worker && (
+          <>
+            <p>{new Date(worker.sampled_at).toLocaleString(locale())}</p>
+            <p>
+              {pick('إشعارات مستحقة / متوقفة', 'Notifications due / dead')} · {worker.due_notifications} /{' '}
+              {worker.dead_notifications}
+            </p>
+            <p>
+              {pick('أسئلة قيد الانتظار / متعثرة', 'Questions pending / failed')} · {worker.pending_questions}{' '}
+              / {worker.failed_questions}
+            </p>
+            <p>
+              {pick('مهام تحليل متعثرة', 'Failed AI jobs')} · {worker.failed_jobs}
+            </p>
+          </>
+        )}
+        <button
+          disabled={busy}
+          onClick={() => {
+            if (confirm(pick('تغيير حالة تحليل البلاغات؟', 'Change municipal analysis settings?')))
+              void save('analysis', { enabled: !analysis })
+          }}
+        >
+          {analysis ? pick('إيقاف التحليل', 'Disable analysis') : pick('تفعيل التحليل', 'Enable analysis')}
+        </button>
+      </details>
+      <details>
+        <summary>{pick('سجل العمليات', 'Audit events')}</summary>
+        {events.map((item, i) => (
+          <p key={i}>
+            {new Date(item.created_at).toLocaleString(locale())} · <bdi>{item.action}</bdi>
+          </p>
+        ))}
+      </details>
+    </section>
+  )
 }

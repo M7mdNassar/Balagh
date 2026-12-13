@@ -82,3 +82,97 @@ the unavailable community guide and hypothetical report statuses. The focused
 disposable PostgreSQL check covers source scope, expiry, answer citations and
 queue recovery using a mocked provider. Live Groq and Render verification
 remain owner-operated.
+
+### Incremental release after PR 24
+
+Local work starts from merged 0721ae7. Issue 17 adds a release header, private
+startup hints, report creation auditing (0009), notification wording, disabled
+vision cancellation and session cache cleanup. Issue 18 requires an explicit
+timezone-aware REPORT_ANALYSIS_FROM on both runtimes before hosted analysis.
+These are candidate changes, separate from the last observed live revision 0008.
+
+Issue 25 adds a ten-minute question input mode, durable sanitized outcomes,
+source section/version citations and expiry checks. The new worker requires
+0010 for Q&A. No change to the seven existing publications is required.
+
+Issue 26 adds Arabic and English message resources, explicit Telegram language
+selection (0011), reusable web language switching and translated catalog labels.
+
+Issue 27 adds a bilingual service landing page, an original neighbourhood
+illustration, self-hosted Arabic and Latin type, service-aware Telegram deep
+links and improved personal tracking.
+
+Issue 28 adds role-scoped work summaries, live attention queues, mapped
+pre-assignment review, filters, sorting, assignment details and internal
+notes (0012). The alert list is derived from current report state.
+
+Issue 29 adds category mappings and targets, staff role changes, department
+editing, municipality analysis opt-in, audit event summaries and Worker queue
+samples. Revision 0013 adds narrowly scoped grants and the Worker sample table.
+
+### Integrated release candidate · 13 December 2026
+
+The candidate is local. Production revision and live services were not
+rechecked. The [existing Project](https://github.com/users/M7mdNassar/projects/2)
+has Todo, In Progress and Done. The ten items below were verified In Progress.
+Keep them open through review and the separate live acceptance gates.
+
+| Phase | Review range ending at | Issue and change |
+| --- | --- | --- |
+| 1 | fix/17-release-readiness · 27664b1 | [17](https://github.com/M7mdNassar/Balagh/issues/17) and [18](https://github.com/M7mdNassar/Balagh/issues/18) · readiness, creation audit and provider boundary |
+| 1 | feature/25-municipal-questions · d56e91c | [25](https://github.com/M7mdNassar/Balagh/issues/25) · question entry and cited delivery |
+| 2 | feature/26-languages · 1d04b5d | [26](https://github.com/M7mdNassar/Balagh/issues/26) · bilingual menus and web language resources |
+| 3 | feature/27-public-site · cec26e5 | [27](https://github.com/M7mdNassar/Balagh/issues/27) · public site and tracking |
+| 4 | feature/28-staff-workspace · e7cd88c | [28](https://github.com/M7mdNassar/Balagh/issues/28) · scoped staff workspace |
+| 5 | feature/29-administration · 4f15064 | [29](https://github.com/M7mdNassar/Balagh/issues/29) · municipal controls and queue samples |
+| 6 | feature/30-knowledge-management · 007bea7 | [30](https://github.com/M7mdNassar/Balagh/issues/30) · reviewed indexing and library |
+| 6 | feature/31-duplicates · 12d0274 | [31](https://github.com/M7mdNassar/Balagh/issues/31) · ranked links, dismissal and atomic closure |
+| 7 | feature/32-analytics · 2dcece9 | [32](https://github.com/M7mdNassar/Balagh/issues/32) · scoped SQL metrics, bounded tools and CSV |
+| 8 | chore/17-release-acceptance | [17](https://github.com/M7mdNassar/Balagh/issues/17) · integrated runtime fixes, staff E5 retrieval, UI checks and operating instructions |
+
+Compare the first branch with 0721ae7 and each subsequent branch with the
+preceding one. Only the final branch contains all integration fixes. Keep
+release deployment separate from branch review. The original checkout and
+operator-managed Markdown remain independent of this local worktree.
+
+#### Prepared PR description
+
+Deliver the bilingual citizen, staff and administration workflows from SRS
+§§3–5, managed knowledge, duplicate review and analytics from §§8.10–8.12,
+and the release verification gates from §§13–16. Preserve one Render web
+service, PostgreSQL queues and the manually started Mac worker. Alembic
+0009–0017 extends 0008. Earlier migration files are unchanged.
+
+Focused local checks across the batches covered restricted roles, worker
+recovery, citizen tracking, language switching, voice and photo fixtures,
+draft preservation, callback navigation, staff decisions, notes, mapping,
+version retirement, duplicate decisions and scoped metrics. The disposable
+PostgreSQL 17 knowledge test upgraded to head, downgraded an empty database
+to 0006 and upgraded again to 0017. Mock provider responses verified citation
+and retry handling. Ruff, mypy, ESLint, TypeScript and Vite passed. Chrome
+used synthetic localhost responses for language switching, staff login,
+queue and detail navigation, administration, library, analytics, overview and
+mobile tracking. Returning to the queue reused its cached result.
+
+| Local observation | Merged 0721ae7 | Candidate |
+| --- | ---: | ---: |
+| First start request after TestClient startup | 31.9 ms | 26.6 ms |
+| First new-report callback | 25.8 ms | 24.9 ms |
+| Median time to begin mock callback acknowledgement, ten warm taps | 2.9 ms | 2.9 ms |
+| Warm webhook median, twenty requests | 21.4 ms | 21.6 ms |
+| Warm webhook nearest-rank p95 | 24.6 ms | 25.3 ms |
+
+The timing sample used alternating start and new-report events with private
+Unix sockets, no external transport and no load generation. No material
+speedup was established. One offline E5 run loaded the pinned assets in
+2768 ms and encoded one Arabic query in 21 ms. The matching invented passage
+ranked first among two. Normalization and 384 dimensions were verified.
+Neither sample establishes live latency or retrieval quality.
+
+Remaining acceptance requires owner review of source publication, English
+answer policy, provider data handling and limits, retention, migration roles
+and deployment timing. Staff results are cited excerpts. Uploads accept
+UTF-8 Markdown/text. Removal is archival. Analytics questions use a fixed
+bilingual catalogue. Test cold starts, actual Telegram visibility, Groq
+quality, cross-device usability and recovery with authorization before
+claiming production readiness. See the [runbook](PRODUCTION_PILOT.md).

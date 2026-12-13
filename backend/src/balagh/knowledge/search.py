@@ -1,6 +1,7 @@
 """Tenant-scoped cosine and Arabic full-text retrieval over the pilot corpus."""
 
 import re
+from dataclasses import dataclass
 from uuid import UUID
 
 from psycopg.rows import DictRow
@@ -14,15 +15,32 @@ MARKS = r"[ً-ْٰـ]"
 STOP_WORDS = ["ما", "هل", "من", "في", "عن", "علي", "الي", "كيف", "متي", "هو", "هي", "هذا", "هذه"]
 
 PUBLICATION_JOIN = """
-    JOIN app_config AS cfg ON cfg.municipality_id=d.municipality_id AND cfg.key=%(registry)s
+    LEFT JOIN knowledge_editions e ON e.id=d.edition_id AND e.municipality_id=d.municipality_id
+    LEFT JOIN app_config AS cfg ON cfg.municipality_id=d.municipality_id AND cfg.key=%(registry)s
     CROSS JOIN LATERAL (
-        SELECT cfg.value->'documents'->(d.id::text)->c.ordinal AS entry
+        SELECT CASE WHEN d.edition_id IS NULL THEN cfg.value->'documents'->(d.id::text)->c.ordinal
+         WHEN e.state='ACTIVE' AND e.visibility='PUBLIC' AND e.approved_at<=now()
+         THEN jsonb_build_object('source_id',d.source_key,'title',e.title||' v'||e.number,
+           'approval','APPROVED','verification','GENERAL_GUIDANCE','visibility','PUBLIC',
+           'audience','CITIZEN','status','ACTIVE','valid_until',e.valid_until) END AS entry
     ) AS m
 """
 
 
+@dataclass(frozen=True)
+class StaffScope:
+    admin: bool
+    department: UUID | None
+
+
 async def retrieve(
-    database: Database, tenant: UUID, version: str, embedding: str, question: str
+    database: Database,
+    tenant: UUID,
+    version: str,
+    embedding: str,
+    question: str,
+    *,
+    staff: StaffScope | None = None,
 ) -> list[DictRow]:
     normalized = re.sub(MARKS, "", question.translate(str.maketrans(LETTERS, NORMALIZED)))
     async with database.transaction() as conn:
@@ -34,7 +52,8 @@ async def retrieve(
                     FROM unnest(tsvector_to_array(to_tsvector('simple', %(question)s))) AS term
                     WHERE length(term)>1 AND term <> ALL(%(stop)s)
                 ), candidates AS MATERIALIZED (
-                    SELECT c.document_id,c.ordinal,c.content,
+                    SELECT c.document_id,c.ordinal,c.content,d.content_hash,
+                           d.title AS document_title,
                            m.entry->>'source_id' AS source_id,m.entry->>'title' AS title,
                            m.entry->>'url' AS source_url,m.entry->>'verification' AS verification,
                            c.embedding <=> %(embedding)s::vector AS distance,
@@ -46,9 +65,13 @@ async def retrieve(
                       ON (d.municipality_id,d.id)=(c.municipality_id,c.document_id)
                     {PUBLICATION_JOIN}
                     CROSS JOIN query
-                    WHERE d.municipality_id=%(tenant)s AND d.active AND d.visibility='PUBLIC'
+                    WHERE d.municipality_id=%(tenant)s AND d.active
                       AND d.approved_at<=now() AND d.embedding_version=%(version)s
-                      AND ({PUBLICATION_FILTER})
+                      AND ((d.visibility='PUBLIC' AND ({PUBLICATION_FILTER}))
+                       OR (%(staff)s AND d.visibility='INTERNAL' AND e.visibility='INTERNAL'
+                         AND e.state='ACTIVE' AND (%(admin)s OR e.department_id=%(dept)s)
+                         AND (e.valid_until IS NULL OR
+                           e.valid_until>(now() AT TIME ZONE 'Asia/Hebron')::date)))
                 ), vector_hits AS (
                     SELECT document_id,ordinal,
                            row_number() OVER (ORDER BY distance,document_id,ordinal) AS rank
@@ -69,6 +92,9 @@ async def retrieve(
                        + COALESCE(1.0/(60+lexical_hits.rank),0) DESC,
                          distance,document_id,ordinal LIMIT 8""",
                 {
+                    "staff": staff is not None,
+                    "admin": staff.admin if staff else False,
+                    "dept": staff.department if staff else None,
                     "question": normalized,
                     "embedding": embedding,
                     "tenant": tenant,

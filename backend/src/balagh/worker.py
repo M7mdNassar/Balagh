@@ -10,6 +10,7 @@ from balagh.analysis.groq import GroqReview
 from balagh.analysis.service import Analysis
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
+from balagh.duplicates import run_scans
 from balagh.knowledge.service import Knowledge
 from balagh.processing.database import Database
 from balagh.processing.groq import Groq
@@ -49,6 +50,10 @@ async def run(
                 health = await jobs.notification_health()
                 logger.info("worker_poll_succeeded", extra={"fields": health})
                 next_sample = monotonic() + 60
+                try:
+                    await jobs.sample(workflow_enabled)
+                except DatabaseError as error:
+                    logger.warning("metrics_unavailable error=%s", type(error).__name__)
             if not stopped.is_set() and monotonic() >= next_cleanup:
                 next_cleanup = monotonic() + 60
                 if workflow_enabled:
@@ -107,6 +112,24 @@ async def run_analysis(analysis: Analysis, stopped: asyncio.Event) -> None:
                 pass
 
 
+async def run_library(database: Database, settings: Settings, stopped: asyncio.Event) -> None:
+    try:
+        from balagh.knowledge.editions import run_editions
+        from balagh.knowledge.embeddings import VERSION, shared
+        from balagh.knowledge.staff_search import run_searches
+
+        if settings.balagh_embedding_model_dir:
+            encoder = await asyncio.to_thread(shared, settings.balagh_embedding_model_dir)
+            async with asyncio.TaskGroup() as tasks:
+                if settings.citizen_lifecycle_enabled:
+                    tasks.create_task(run_editions(database, encoder, VERSION, stopped))
+                    tasks.create_task(run_searches(database, encoder, VERSION, stopped))
+                if settings.report_workflow_enabled:
+                    tasks.create_task(run_scans(database, stopped, encoder))
+    except Exception as exc:
+        logger.error("library_unavailable error=%s", type(exc).__name__)
+
+
 async def run_knowledge(knowledge: Knowledge, stopped: asyncio.Event) -> None:
     try:
         await knowledge.run(stopped)
@@ -133,10 +156,11 @@ async def main() -> None:
                 dsn = settings.processing_database_url
                 if dsn and settings.use_fixture_adapters:
                     analysis = Analysis(Jobs(Database(dsn.get_secret_value())))
-                elif dsn and settings.groq_api_key:
+                elif dsn and settings.groq_api_key and settings.report_analysis_from:
                     analysis = Analysis(
                         Jobs(Database(dsn.get_secret_value())),
                         GroqReview(Groq(client, settings.groq_api_key.get_secret_value())),
+                        eligible_from=settings.report_analysis_from,
                     )
                 else:
                     logger.warning("analysis_disabled_missing_configuration")
@@ -158,6 +182,12 @@ async def main() -> None:
                     tasks.create_task(run_knowledge(knowledge, stopped))
                 if settings.durable_processing_enabled:
                     consumer = build_consumer(settings, client)
+                    if settings.report_workflow_enabled:
+                        tasks.create_task(run_scans(consumer.jobs.database, stopped))
+                    if (
+                        settings.citizen_lifecycle_enabled or settings.report_workflow_enabled
+                    ) and not settings.use_fixture_adapters:
+                        tasks.create_task(run_library(consumer.jobs.database, settings, stopped))
                     separate_images = settings.groq_vision_enabled and bool(settings.groq_api_key)
                     if separate_images:
                         tasks.create_task(run_images(consumer, stopped))

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -23,8 +24,11 @@ from balagh.processing.runtime import build_runtime
 from balagh.processing.webhook import TelegramIngress
 from balagh.processing.webhook import router as telegram_router
 from balagh.staff.admin import router as staff_admin_router
+from balagh.staff.analytics import router as analytics_router
 from balagh.staff.auth import build_staff
 from balagh.staff.auth import router as staff_auth_router
+from balagh.staff.duplicates import router as duplicates_router
+from balagh.staff.library import router as library_router
 from balagh.staff.reports import media_router
 from balagh.staff.reports import router as staff_reports_router
 from balagh.staff.review import router as staff_review_router
@@ -36,7 +40,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
     app.state.settings = settings
     configure_logging()
-    logging.getLogger(__name__).info("API started")
+    logging.getLogger(__name__).info(
+        "API started",
+        extra={
+            "fields": {
+                "intake": settings.durable_processing_enabled,
+                "staff": settings.staff_review_enabled,
+                "workflow": settings.report_workflow_enabled,
+                "tracking": settings.citizen_lifecycle_enabled,
+                "questions": settings.citizen_rag_enabled,
+                "asr": bool(
+                    settings.groq_asr_enabled
+                    and settings.groq_api_key
+                    and not settings.use_fixture_adapters
+                ),
+            }
+        },
+    )
     app.state.web_assets = None
     if settings.web_dist_dir:
         if not (settings.web_dist_dir / "index.html").is_file():
@@ -61,6 +81,9 @@ app = FastAPI(title="Balagh", lifespan=lifespan, docs_url=None, redoc_url=None, 
 app.include_router(telegram_router)
 app.include_router(citizen_router, prefix="/api/v1")
 app.include_router(staff_auth_router, prefix="/api/v1")
+app.include_router(library_router, prefix="/api/v1")
+app.include_router(duplicates_router, prefix="/api/v1")
+app.include_router(analytics_router, prefix="/api/v1")
 app.include_router(staff_admin_router, prefix="/api/v1")
 app.include_router(staff_reports_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
@@ -69,7 +92,22 @@ app.include_router(staff_workflow_router, prefix="/api/v1")
 
 
 PRIVATE_PATHS = ("/api/v1/auth/", "/api/v1/staff/", "/api/v1/reports/", "/api/v1/citizen/")
-SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005", "0006", "0007", "0008"}
+SUPPORTED_SCHEMA_REVISIONS = {
+    "0004",
+    "0005",
+    "0006",
+    "0007",
+    "0008",
+    "0009",
+    "0010",
+    "0011",
+    "0012",
+    "0013",
+    "0014",
+    "0015",
+    "0016",
+    "0017",
+}
 
 
 @app.middleware("http")
@@ -119,8 +157,21 @@ class Health(BaseModel):
 
 
 @app.get("/api/v1/health")
-def health() -> Health:
+def health(request: Request, response: Response) -> Health:
+    commit = request.app.state.settings.render_git_commit
+    if re.fullmatch("[a-f0-9]{40}", commit):
+        response.headers["X-Balagh-Release"] = commit
+    response.headers["Cache-Control"] = "no-store"
     return Health()
+
+
+@app.get("/api/v1/services")
+def services(request: Request) -> dict[str, bool]:
+    settings: Settings = request.app.state.settings
+    return {
+        "questions": settings.durable_processing_enabled and settings.citizen_rag_enabled,
+        "tracking": settings.durable_processing_enabled and settings.citizen_lifecycle_enabled,
+    }
 
 
 @app.get("/api/v1/ready")
@@ -137,12 +188,13 @@ async def readiness(request: Request) -> Health:
     except (DatabaseError, TimeoutError):
         raise HTTPException(503, "Service unavailable") from None
     minimum = "0004"
-    if settings.report_workflow_enabled:
-        minimum = "0006"
-    if settings.citizen_lifecycle_enabled:
-        minimum = "0007"
-    if settings.citizen_rag_enabled:
-        minimum = "0008"
+    if (
+        settings.report_workflow_enabled
+        or settings.citizen_lifecycle_enabled
+        or settings.citizen_rag_enabled
+        or settings.durable_processing_enabled
+    ):
+        minimum = max(SUPPORTED_SCHEMA_REVISIONS)
     revisions = {revision for revision in SUPPORTED_SCHEMA_REVISIONS if revision >= minimum}
     if len(rows) != 1 or rows[0]["version_num"] not in revisions:
         raise HTTPException(503, "Service unavailable")
@@ -152,6 +204,9 @@ async def readiness(request: Request) -> Health:
 @app.get("/", include_in_schema=False)
 @app.get("/track", include_in_schema=False)
 @app.get("/track/{report_id}", include_in_schema=False)
+@app.get("/staff/library", include_in_schema=False)
+@app.get("/staff/analytics", include_in_schema=False)
+@app.get("/staff/overview", include_in_schema=False)
 @app.get("/staff/admin", include_in_schema=False)
 @app.get("/staff", include_in_schema=False)
 @app.get("/staff/reports/{report_id}", include_in_schema=False)

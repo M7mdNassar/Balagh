@@ -95,7 +95,7 @@ async def change_status(
                 "STAFF" if actor else "SYSTEM",
                 actor,
                 reason,
-                reason is None or reason == citizen_reason,
+                True,  # The public projection contains status and time only.
             ),
         )
     ).fetchone()

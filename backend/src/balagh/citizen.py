@@ -160,7 +160,8 @@ async def detail(report_id: UUID, request: Request) -> DictRow:
         history = await (
             await conn.execute(
                 """SELECT new_status,created_at FROM report_status_history
-               WHERE municipality_id=%s AND report_id=%s ORDER BY created_at,id LIMIT 100""",
+               WHERE municipality_id=%s AND report_id=%s AND citizen_visible ORDER BY
+                  created_at,id LIMIT 100""",
                 scope,
             )
         ).fetchall()

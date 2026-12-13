@@ -1,4 +1,5 @@
 import re
+from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
@@ -6,22 +7,17 @@ import httpx2 as http
 from fastapi import APIRouter, HTTPException, Query, Request
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from balagh.core.config import Settings
 from balagh.processing.adapters import AdapterError, check_response, storage_headers
 from balagh.processing.runtime import service_url
+from balagh.report_lifecycle import audit_report
 from balagh.staff.auth import Actor, Staff
 
 router = APIRouter(prefix="/staff/reports")
 
 # One scope used for lists and object-level checks.
-REPORT_SCOPE = """
-    r.municipality_id=%s AND (
-        %s='ADMIN' OR (%s='HEAD' AND r.current_department_id=%s)
-        OR (%s='EMPLOYEE' AND r.current_employee_id=%s AND r.current_department_id=%s)
-    )
-"""
 REPORT_COLUMNS = """
     r.id,r.reference,r.status,r.priority,r.category_id, cat.name AS category,
     r.received_at,r.review_due_at,r.resolution_due_at,r.current_department_id,
@@ -34,15 +30,28 @@ REPORT_COLUMNS = """
 
 
 def scope_args(actor: Actor) -> tuple[object, ...]:
-    return (
-        actor.municipality_id,
-        actor.role,
-        actor.role,
-        actor.department_id,
-        actor.role,
-        actor.id,
-        actor.department_id,
-    )
+    if actor.role == "ADMIN":
+        return (actor.municipality_id,)
+    if actor.role == "HEAD":
+        return actor.municipality_id, actor.department_id, actor.department_id
+    return actor.municipality_id, actor.id, actor.department_id
+
+
+def scope(actor: Actor) -> str:
+    base = "r.municipality_id=%s"
+    if actor.role == "ADMIN":
+        return base
+    if actor.role == "HEAD":
+        return (
+            base
+            + """ AND (r.current_department_id=%s OR (
+            r.current_department_id IS NULL AND r.status IN ('SUBMITTED','UNDER_REVIEW')
+            AND EXISTS(SELECT FROM category_department_mappings map
+                 JOIN departments d ON d.id=map.department_id AND d.is_active
+                 WHERE map.municipality_id=r.municipality_id
+                 AND map.category_id=r.category_id AND map.department_id=%s)))"""
+        )
+    return base + " AND r.current_employee_id=%s AND r.current_department_id=%s"
 
 
 async def authorized_report(
@@ -50,7 +59,7 @@ async def authorized_report(
 ) -> DictRow:
     row = await (
         await connection.execute(
-            f"SELECT r.* FROM reports r WHERE r.id=%s AND {REPORT_SCOPE}"
+            f"SELECT r.* FROM reports r WHERE r.id=%s AND {scope(actor)}"
             + (" FOR UPDATE OF r" if lock else ""),
             (report_id, *scope_args(actor)),
         )
@@ -62,18 +71,81 @@ async def authorized_report(
 
 @router.get("")
 async def report_queue(
-    request: Request, service: Staff, offset: int = Query(0, ge=0, le=10000)
+    request: Request,
+    service: Staff,
+    offset: int = Query(0, ge=0, le=10000),
+    q: str = Query("", max_length=80),
+    state: str = Query("", max_length=32),
+    view: Literal["all", "open", "overdue", "critical", "verification", "unassigned"] = "all",
+    order: Literal["new", "old"] = "new",
 ) -> list[DictRow]:
     async with service.database.transaction() as connection:
         actor = await service.actor(request, connection)
+        condition = {
+            "all": "true",
+            "open": "status NOT IN ('CLOSED','REJECTED')",
+            "overdue": "overdue",
+            "critical": "priority='CRITICAL' AND status NOT IN ('CLOSED','REJECTED')",
+            "verification": "status='RESOLVED'",
+            "unassigned": "status='ACCEPTED' AND current_employee_id IS NULL",
+        }[view]
+        direction = "DESC" if order == "new" else "ASC"
         return await (
             await connection.execute(
-                f"""SELECT {REPORT_COLUMNS} FROM reports r
+                f"""SELECT * FROM (SELECT {REPORT_COLUMNS} FROM reports r
                 JOIN issue_categories cat ON cat.id=r.category_id
-                WHERE {REPORT_SCOPE} ORDER BY r.received_at DESC, r.id LIMIT 50 OFFSET %s""",
-                (*scope_args(actor), offset),
+                WHERE {scope(actor)}) queue WHERE {condition}
+                  AND (%s='' OR status=%s)
+                  AND strpos(lower(reference||' '||category),lower(%s))>0
+                ORDER BY received_at {direction},id LIMIT 50 OFFSET %s""",
+                (*scope_args(actor), state, state, q.strip(), offset),
             )
         ).fetchall()
+
+
+@router.get("/overview")
+async def overview(request: Request, service: Staff) -> DictRow:
+    async with service.database.transaction() as conn:
+        actor = await service.actor(request, conn)
+        row = await (
+            await conn.execute(
+                f"""
+            WITH work AS (SELECT {REPORT_COLUMNS} FROM reports r
+                JOIN issue_categories cat ON cat.id=r.category_id
+                WHERE {scope(actor)} AND r.status NOT IN ('CLOSED','REJECTED'))
+            SELECT count(*) AS open,count(*) FILTER(WHERE overdue) AS overdue,
+             count(*) FILTER(WHERE status='RESOLVED') AS verification,
+             count(*) FILTER(WHERE priority='CRITICAL') AS critical,
+             count(*) FILTER(WHERE status='ACCEPTED' AND current_employee_id IS NULL) AS unassigned,
+             (SELECT json_agg(a) FROM (SELECT id,reference,status,overdue,priority FROM work
+               WHERE overdue OR priority='CRITICAL' OR status IN ('SUBMITTED','RESOLVED')
+               ORDER BY (priority='CRITICAL') DESC NULLS LAST,overdue DESC,received_at
+                  LIMIT 12)a) AS alerts
+            FROM work""",
+                scope_args(actor),
+            )
+        ).fetchone()
+        assert row
+        return row
+
+
+class Note(BaseModel):
+    body: str = Field(min_length=1, max_length=1500, pattern=r"^[^\x00]+$")
+
+
+@router.post("/{report_id}/notes", status_code=204)
+async def note(report_id: UUID, body: Note, request: Request, service: Staff) -> None:
+    async with service.database.transaction() as conn:
+        actor = await service.actor(request, conn, write=True)
+        report = await authorized_report(conn, actor, report_id, lock=True)
+        if not body.body.strip():
+            raise HTTPException(422, "Empty note")
+        await conn.execute(
+            """INSERT INTO report_internal_notes
+            (municipality_id,report_id,author_id,body) VALUES(%s,%s,%s,%s)""",
+            (actor.municipality_id, report_id, actor.id, body.body.strip()),
+        )
+        await audit_report(conn, report, "NOTE_ADDED", actor.id, {})
 
 
 @router.get("/{report_id}")
@@ -99,6 +171,18 @@ async def report_detail(report_id: UUID, request: Request, service: Staff) -> Di
             "current_employee_id",
         )
         result = {field: report[field] for field in fields}
+        result["assignment"] = await (
+            await connection.execute(
+                """SELECT d.name AS department,s.full_name AS employee FROM departments d
+            LEFT JOIN staff_accounts s ON s.id=%s AND s.municipality_id=d.municipality_id
+            WHERE d.id=%s AND d.municipality_id=%s""",
+                (
+                    report["current_employee_id"],
+                    report["current_department_id"],
+                    actor.municipality_id,
+                ),
+            )
+        ).fetchone()
         result["workflow_enabled"] = request.app.state.settings.report_workflow_enabled
         category = await (
             await connection.execute(

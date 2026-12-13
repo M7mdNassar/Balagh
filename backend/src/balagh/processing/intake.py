@@ -27,6 +27,8 @@ from balagh.processing.adapters import (
 from balagh.processing.adapters import image_media as validate_image
 from balagh.processing.database import Database
 from balagh.processing.jobs import IMAGE_LIMIT, Jobs, enqueue_notification
+from balagh.processing.locale import category as category_label
+from balagh.processing.locale import choose, language, tr
 from balagh.processing.telegram import (
     Button,
     Input,
@@ -152,7 +154,12 @@ class Intake:
     async def _conversation(
         self, connection: AsyncConnection[DictRow], event: Input
     ) -> DictRow | None:
-        if event.text and event.text.strip() == "/start":
+        if event.text and event.text.strip() in {
+            "/start",
+            "/start ask",
+            "/start report",
+            "/start track",
+        }:
             row = await (
                 await connection.execute(
                     """
@@ -201,8 +208,10 @@ class Intake:
         conversation = await (
             await connection.execute(
                 """
-                SELECT citizen_id,state,active_draft_id,awaiting_report_id,updated_at
-                FROM telegram_conversations WHERE citizen_id = %s AND municipality_id = %s
+                SELECT citizen_id,state,active_draft_id,awaiting_report_id,updated_at,
+                 (to_jsonb(tc)->>'question_until')::timestamptz AS question_until,
+                  to_jsonb(tc)->>'locale' AS locale
+                FROM telegram_conversations tc WHERE citizen_id = %s AND municipality_id = %s
                 FOR UPDATE
                 """,
                 (citizen_id, self.municipality_id),
@@ -293,18 +302,30 @@ class Intake:
 
         match state:
             case "IDLE":
-                text = "أهلاً بك في بلاغ. اختر بدء بلاغ جديد."
-                buttons.append(Button(text="بلاغ جديد", callback_data="new"))
+                text = tr("أهلاً بك في بلاغ. اختر بدء بلاغ جديد.")
+                buttons.append(Button(text=(tr("بلاغ جديد")), callback_data="new"))
+                if not draft.get("locale"):
+                    text = "اختر لغتك · Choose your language"
+                    buttons[0:0] = self.languages()
+                buttons.extend(
+                    [
+                        Button(text=choose("تغيير اللغة", "Language"), callback_data="language"),
+                        Button(text=choose("المساعدة", "Help"), callback_data="help"),
+                    ]
+                )
                 if self.tracking_origin:
-                    buttons.append(Button(text="تابع بلاغاتك", callback_data="track"))
+                    buttons.append(
+                        Button(text=choose("فتح الموقع", "Open website"), url=self.tracking_origin)
+                    )
+                    buttons.append(Button(text=(tr("تابع بلاغاتك")), callback_data="track"))
                 if self.citizen_rag_enabled:
-                    buttons.append(Button(text="اسأل البلدية", callback_data="ask"))
+                    buttons.append(Button(text=(tr("اسأل البلدية")), callback_data="ask"))
             case "AWAITING_CATEGORY":
-                text = "اختر تصنيف البلاغ."
+                text = tr("اختر تصنيف البلاغ.")
                 rows = await (
                     await connection.execute(
                         """
-                        SELECT id,name FROM issue_categories WHERE municipality_id = %s
+                        SELECT id,slug,name FROM issue_categories WHERE municipality_id = %s
                         AND is_active ORDER BY slug
                         """,
                         (self.municipality_id,),
@@ -312,71 +333,93 @@ class Intake:
                 ).fetchall()
                 for row in rows:
                     encoded = base64.urlsafe_b64encode(row["id"].bytes).decode().rstrip("=")
-                    button(row["name"][:64], f"c{encoded}")
+                    button(category_label(row["slug"], row["name"])[:64], f"c{encoded}")
                 if not buttons:
-                    text = "لا توجد تصنيفات متاحة الآن."
+                    text = tr("لا توجد تصنيفات متاحة الآن.")
             case "AWAITING_DESCRIPTION":
                 if isinstance(self.asr, DisabledASR):
-                    text = "اكتب وصف المشكلة بالعربية."
+                    text = tr("اكتب وصف المشكلة بالعربية.")
                 else:
-                    text = "أرسل وصفاً نصياً أو تسجيلاً صوتياً بالعربية."
+                    text = tr("أرسل وصفاً نصياً أو تسجيلاً صوتياً بالعربية.")
                     if draft["voice_file_id"]:
-                        button("إعادة المحاولة", "retry")
+                        button((tr("إعادة المحاولة")), "retry")
             case "AWAITING_VOICE_CONFIRM":
-                text = f"النص المفرّغ:\n{draft['description']}\nأكّد النص أو أرسل نسخة معدّلة منه."
-                button("تأكيد النص", "voice")
-            case "AWAITING_CLARIFICATION":
-                text = "ما المشكلة التي لاحظتها؟ أضف تفصيلاً قصيراً يساعد على فهم البلاغ."
-                button("المتابعة بالنص الحالي", "skipdetail")
-            case "AWAITING_MEDIA":
-                text = f"أرسل حتى ثلاث صور ({draft['media_count']}/3)، أو انتقل إلى الموقع."
-                if draft["media_count"]:
-                    button("متابعة بالصور المرفقة", "done")
-                else:
-                    button("متابعة بدون صور", "skip")
-            case "AWAITING_LOCATION":
-                button("أنا في مكان المشكلة", "mygps")
                 text = (
-                    "اكتب اسم الحي أو معلم قريب، مثل قرب المدرسة، أو أرسل موقعاً على الخريطة."
+                    tr("النص المفرّغ:\n")
+                    + f"{draft['description']}"
+                    + tr("\nأكّد النص أو أرسل نسخة معدّلة منه.")
+                )
+                button((tr("تأكيد النص")), "voice")
+            case "AWAITING_CLARIFICATION":
+                text = tr("ما المشكلة التي لاحظتها؟ أضف تفصيلاً قصيراً يساعد على فهم البلاغ.")
+                button((tr("المتابعة بالنص الحالي")), "skipdetail")
+            case "AWAITING_MEDIA":
+                text = (
+                    tr("أرسل حتى ثلاث صور (")
+                    + f"{draft['media_count']}"
+                    + tr("/3)، أو انتقل إلى الموقع.")
+                )
+                if draft["media_count"]:
+                    button((tr("متابعة بالصور المرفقة")), "done")
+                else:
+                    button((tr("متابعة بدون صور")), "skip")
+            case "AWAITING_LOCATION":
+                button((tr("أنا في مكان المشكلة")), "mygps")
+                text = (
+                    (tr("اكتب اسم الحي أو معلم قريب، مثل قرب المدرسة، أو أرسل موقعاً على الخريطة."))
                     if draft["location_clarified"]
-                    else "أرسل نقطة موقع المشكلة من قائمة المرفقات، أو اكتب اسم الحي ومعلماً قريباً."
+                    else (
+                        tr(
+                            "أرسل نقطة موقع المشكلة من قائمة المرفقات، أو "
+                            "اكتب اسم الحي ومعلماً قريباً."
+                        )
+                    )
                 )
             case "AWAITING_CONFIRM":
                 category = await (
                     await connection.execute(
-                        "SELECT name FROM issue_categories WHERE id = %s AND municipality_id = %s",
+                        "SELECT name,slug FROM issue_categories WHERE id = "
+                        "%s AND municipality_id = %s",
                         (draft["category_id"], self.municipality_id),
                     )
                 ).fetchone()
-                location = draft["location_text"] or "غير واضح"
+                location = draft["location_text"] or (tr("غير واضح"))
                 if draft["latitude"] is not None:
                     location = f"{draft['latitude']:.6f}, {draft['longitude']:.6f}"
-                name = category["name"][:80] if category else ""
+                name = category_label(category["slug"], category["name"])[:80] if category else ""
                 text = (
-                    f"راجع البلاغ\nالتصنيف: {name}\nالوصف: {draft['description']}\n"
-                    f"الصور: {draft['media_count']}\nالموقع: {location}\n"
-                    "تُرسل البيانات إلى البلدية لمعالجة البلاغ. هل تؤكد الإرسال؟"
+                    tr("راجع البلاغ\nالتصنيف: ")
+                    + f"{name}"
+                    + tr("\nالوصف: ")
+                    + f"{draft['description']}"
+                    + tr("\nالصور: ")
+                    + f"{draft['media_count']}"
+                    + tr("\nالموقع: ")
+                    + f"{location}"
+                    + tr("\nتُرسل البيانات إلى البلدية لمعالجة البلاغ. هل تؤكد الإرسال؟")
                 )
-                button("تأكيد الإرسال", "submit")
-                button("تعديل الوصف", "edittext")
-                button("تعديل الموقع", "editloc")
+                button((tr("تأكيد الإرسال")), "submit")
+                button((tr("تعديل الوصف")), "edittext")
+                button((tr("تعديل الموقع")), "editloc")
             case _:
-                text = "استخدم /start لاستئناف البلاغ."
+                text = tr("استخدم /start لاستئناف البلاغ.")
         titles = {
-            "AWAITING_CATEGORY": "١/٥ · التصنيف",
-            "AWAITING_DESCRIPTION": "٢/٥ · الوصف",
-            "AWAITING_VOICE_CONFIRM": "٢/٥ · مراجعة التفريغ",
-            "AWAITING_CLARIFICATION": "٢/٥ · تفاصيل البلاغ",
-            "AWAITING_MEDIA": "٣/٥ · الصور",
-            "AWAITING_LOCATION": "٤/٥ · الموقع",
-            "AWAITING_CONFIRM": "٥/٥ · التأكيد",
+            "AWAITING_CATEGORY": (tr("١/٥ · التصنيف")),
+            "AWAITING_DESCRIPTION": (tr("٢/٥ · الوصف")),
+            "AWAITING_VOICE_CONFIRM": (tr("٢/٥ · مراجعة التفريغ")),
+            "AWAITING_CLARIFICATION": (tr("٢/٥ · تفاصيل البلاغ")),
+            "AWAITING_MEDIA": (tr("٣/٥ · الصور")),
+            "AWAITING_LOCATION": (tr("٤/٥ · الموقع")),
+            "AWAITING_CONFIRM": (tr("٥/٥ · التأكيد")),
         }
         if state in titles:
             text = f"{titles[state]}\n{text}"
         if state in {"AWAITING_MEDIA", "AWAITING_LOCATION"}:
-            button("رجوع", "back")
+            button((tr("رجوع")), "back")
         if state != "IDLE":
-            button("إلغاء البلاغ", "cancel")
+            if self.citizen_rag_enabled:
+                buttons.append(Button(text=(tr("اسأل البلدية")), callback_data="ask"))
+            button((tr("إلغاء البلاغ")), "cancel")
         return Prompt(
             chat_id=recipient,
             text=f"{notice}\n\n{text}" if notice else text,
@@ -402,7 +445,9 @@ class Intake:
                 inactive = await self._read_conversation(connection, citizen_id)
                 assert inactive is not None
                 draft = inactive
-            work = await self._prepare_media(connection, event, draft, token)
+            language.set(draft["locale"] or "ar")
+            if not draft["question_until"]:
+                work = await self._prepare_media(connection, event, draft, token)
             if work is None:
                 prompt, report_id = await self._transition(connection, event, draft)
                 await self._complete(connection, event, token)
@@ -543,7 +588,7 @@ class Intake:
                     else draft["updated_at"] == work.revision
                 )
             )
-            notice = "تغيرت المسودة. تابع من الخطوة الحالية."
+            notice = tr("تغيرت المسودة. تابع من الخطوة الحالية.")
             if unchanged:
                 notice = await self._persist_media(
                     connection, draft, work, media, result, failure, duration_ms
@@ -591,9 +636,9 @@ class Intake:
             )
             state = "AWAITING_DESCRIPTION" if failure else "AWAITING_VOICE_CONFIRM"
             await self._set_state(connection, draft["citizen_id"], state, draft["id"])
-            return "تعذّر تفريغ التسجيل. أعد المحاولة أو أرسل نصاً." if failure else ""
+            return (tr("تعذّر تفريغ التسجيل. أعد المحاولة أو أرسل نصاً.")) if failure else ""
         if failure:
-            return "تعذّر حفظ الصورة. أرسل صورة صالحة بحجم لا يتجاوز ٥ ميغابايت."
+            return tr("تعذّر حفظ الصورة. أرسل صورة صالحة بحجم لا يتجاوز ٥ ميغابايت.")
         assert media is not None and work.storage_path is not None
         position = draft["media_count"] + 1
         await connection.execute(
@@ -621,6 +666,23 @@ class Intake:
         await self._set_state(connection, draft["citizen_id"], state, draft["id"])
         return ""
 
+    @staticmethod
+    def languages() -> list[Button]:
+        return [
+            Button(text="العربية", callback_data="lang:ar"),
+            Button(text="English", callback_data="lang:en"),
+        ]
+
+    async def _question_mode(
+        self, conn: AsyncConnection[DictRow], draft: DictRow, active: bool
+    ) -> None:
+        await conn.execute(
+            """UPDATE telegram_conversations
+            SET question_until=CASE WHEN %s THEN now()+interval '10 minutes' END
+            WHERE municipality_id=%s AND citizen_id=%s""",
+            (active, self.municipality_id, draft["citizen_id"]),
+        )
+
     async def _transition(
         self, connection: AsyncConnection[DictRow], event: Input, draft: DictRow
     ) -> tuple[Prompt, UUID | None]:
@@ -629,68 +691,173 @@ class Intake:
         action = self._action(event, draft)
         raw = event.text or ""
         text = raw.strip()
-        if self.tracking_origin and (text == "/track" or event.callback == "track"):
+        if text in {"/start ask", "/start report", "/start track"}:
+            text = "/" + text.split()[1]
+        if event.callback in {"lang:ar", "lang:en"}:
+            locale = event.callback[-2:]
+            await connection.execute(
+                """UPDATE telegram_conversations SET locale=%s
+              WHERE municipality_id=%s AND citizen_id=%s""",
+                (locale, self.municipality_id, draft["citizen_id"]),
+            )
+            language.set(locale)
+            draft["locale"] = locale
+            text = "/start"
+        if text == "/language" or event.callback == "language":
+            return Prompt(
+                chat_id=recipient,
+                text="اختر لغتك · Choose your language",
+                reply_markup=Keyboard(inline_keyboard=[self.languages()]),
+            ), None
+        if text == "/help" or event.callback == "help":
+            return Prompt(
+                chat_id=recipient,
+                text=choose(
+                    "أرسل /report لتقديم بلاغ أو استئنافه. استخدم /cancel "
+                    "لإلغاء العملية و /language لتغيير اللغة.",
+                    "Use /report to start or resume a report, /cancel to "
+                    "cancel and /language to switch languages.",
+                ),
+                reply_markup=Keyboard(
+                    inline_keyboard=[[Button(text=choose("رجوع", "Back"), callback_data="home")]]
+                ),
+            ), None
+        if not self.citizen_rag_enabled and (
+            text == "/ask" or text.startswith("/ask ") or event.callback == "ask"
+        ):
+            if draft["question_until"]:
+                await self._question_mode(connection, draft, False)
+            return Prompt(
+                chat_id=recipient,
+                text=choose(
+                    "خدمة الأسئلة غير متاحة الآن. أرسل /start للمتابعة.",
+                    "Questions are unavailable. Send /start to continue.",
+                ),
+            ), None
+        if text == "/track" or event.callback == "track":
+            if draft["question_until"]:
+                await self._question_mode(connection, draft, False)
+            if not self.tracking_origin:
+                return Prompt(
+                    chat_id=recipient,
+                    text=choose(
+                        "التتبع غير متاح الآن. أرسل /start للمتابعة.",
+                        "Tracking is unavailable. Send /start to continue.",
+                    ),
+                ), None
             token = await issue_token(
                 connection, self.municipality_id, draft["citizen_id"], self.tracking_ttl
             )
             return Prompt(
                 chat_id=recipient,
-                text="افتح سجل بلاغاتك. يعمل الرابط مرة واحدة وتنتهي صلاحيته خلال دقائق.",
+                text=(tr("افتح سجل بلاغاتك. يعمل الرابط مرة واحدة وتنتهي صلاحيته خلال دقائق.")),
                 reply_markup=Keyboard(
                     inline_keyboard=[
                         [
                             Button(
-                                text="عرض بلاغاتي",
+                                text=(tr("عرض بلاغاتي")),
                                 url=f"{self.tracking_origin.rstrip('/')}/track#t={token}",
                             )
                         ]
                     ]
                 ),
             ), None
-        if self.citizen_rag_enabled and (
-            text == "/ask" or text.startswith("/ask ") or event.callback == "ask"
+        asking = draft["question_until"]
+        explicit = text == "/ask" or text.startswith("/ask ") or event.callback == "ask"
+        if asking and (
+            not self.citizen_rag_enabled
+            or text in {"/cancel", "/start", "/report"}
+            or event.callback in {"qback", "new", "home"}
+            or text.startswith("/info ")
         ):
-            question = text[5:].strip() if text.startswith("/ask ") else ""
+            await self._question_mode(connection, draft, False)
+            if (
+                text == "/cancel"
+                or event.callback in {"qback", "home"}
+                or not self.citizen_rag_enabled
+            ):
+                if draft["awaiting_report_id"]:
+                    return Prompt(
+                        chat_id=recipient, text=(tr("تابع الرد على طلب المعلومات أو أرسل /start."))
+                    ), None
+                return await self._prompt(connection, recipient, draft), None
+            asking = None
+        if self.citizen_rag_enabled and (explicit or asking):
+            if asking and asking <= datetime.now(UTC) and not explicit:
+                await self._question_mode(connection, draft, False)
+                return await self._prompt(
+                    connection, recipient, draft, (tr("انتهت مهلة السؤال. لم تُحفظ الرسالة."))
+                ), None
+            question = (
+                text[5:].strip()
+                if text.startswith("/ask ")
+                else (text if not explicit and not text.startswith("/") else "")
+            )
             if not 3 <= len(question) <= 400:
+                await self._question_mode(connection, draft, True)
                 return Prompt(
                     chat_id=recipient,
                     text=(
-                        "أرسل /ask متبوعاً بسؤال للبلدية (٣–٤٠٠ حرفاً). "
-                        "تجنّب كتابة بياناتك الشخصية. يمكنك متابعة بلاغك في أي وقت."
+                        tr(
+                            "اسأل البلدية\nاكتب سؤالك هنا (٣–٤٠٠ حرفاً). "
+                            "مثال: كيف أبلغ عن تسرب المياه؟\nتجنّب كتابة بياناتك الشخصية."
+                        )
+                    ),
+                    reply_markup=Keyboard(
+                        inline_keyboard=[[Button(text=(tr("رجوع")), callback_data="qback")]]
                     ),
                 ), None
             added = await enqueue_question(
                 connection, self.municipality_id, draft["citizen_id"], event.update_id, question
             )
+            await self._question_mode(connection, draft, False)
             notice = (
-                "استلمنا استفسارك. سنرسل الإجابة هنا عند توفر الخدمة."
+                (tr("استلمنا استفسارك. سنرسل الإجابة هنا عند توفر الخدمة."))
                 if added
-                else "لديك استفسار قيد المعالجة. ستصلك الإجابة هنا."
+                else (tr("لديك استفسار قيد المعالجة. ستصلك الإجابة هنا."))
             )
-            return Prompt(chat_id=recipient, text=notice), None
+            return Prompt(
+                chat_id=recipient,
+                text=notice,
+                reply_markup=Keyboard(
+                    inline_keyboard=[
+                        [Button(text=(tr("سؤال آخر")), callback_data="ask")],
+                        [
+                            Button(
+                                text=(tr("متابعة البلاغ"))
+                                if draft["id"]
+                                else (tr("القائمة الرئيسية")),
+                                callback_data="home",
+                            )
+                        ],
+                    ]
+                ),
+            ), None
+        if event.callback in {"qback", "home"}:
+            text = "/start"
         if self.report_workflow_enabled:
             information = await self._information_response(connection, event, draft, text)
             if information:
                 return information, None
-        if text == "/start":
+        if text == "/start" or (text == "/report" and draft["id"]):
             if draft["id"]:
                 await self._set_state(connection, draft["citizen_id"], state, draft["id"])
             return await self._prompt(connection, recipient, draft), None
-        if state == "IDLE" and event.callback == "new":
+        if state == "IDLE" and (event.callback == "new" or text == "/report"):
             draft = await self._begin(connection, draft["citizen_id"])
         elif state != "IDLE" and (text == "/cancel" or action == "cancel"):
             return Prompt(
                 chat_id=recipient,
-                text="هل تريد إلغاء هذا البلاغ؟",
+                text=(tr("هل تريد إلغاء هذا البلاغ؟")),
                 reply_markup=Keyboard(
                     inline_keyboard=[
                         [
                             Button(
-                                text="نعم، ألغِ البلاغ",
+                                text=(tr("نعم، ألغِ البلاغ")),
                                 callback_data=f"discard:{draft['client_nonce'].hex}",
                             ),
                             Button(
-                                text="متابعة البلاغ",
+                                text=(tr("متابعة البلاغ")),
                                 callback_data=f"resume:{draft['client_nonce'].hex}",
                             ),
                         ]
@@ -703,38 +870,64 @@ class Intake:
             return Prompt(
                 chat_id=recipient,
                 text=(
-                    "شارك موقعك الحالي إذا كنت في مكان المشكلة. "
-                    "يمكنك أيضاً كتابة اسم الحي والمعلم القريب."
+                    tr(
+                        "شارك موقعك الحالي إذا كنت في مكان المشكلة. يمكنك "
+                        "أيضاً كتابة اسم الحي والمعلم القريب."
+                    )
                 ),
                 reply_markup=LocationKeyboard(
-                    keyboard=[[LocationButton(text="مشاركة موقعي الحالي")]]
+                    keyboard=[[LocationButton(text=(tr("مشاركة موقعي الحالي")))]]
                 ),
             ), None
         elif event.photo and (state != "AWAITING_MEDIA" or draft["media_count"] >= 3):
             return await self._prompt(
-                connection, recipient, draft, "لم تُضف الصورة. الحد ثلاث صور."
+                connection, recipient, draft, (tr("لم تُضف الصورة. الحد ثلاث صور."))
             ), None
         elif state == "AWAITING_CONFIRM" and action == "submit":
             report_id = await self._submit(connection, draft)
             if report_id:
                 reference = report_reference(report_id)
-                text = f"تم حفظ البلاغ. الرقم المرجعي: {reference}"
+                text = tr("تم حفظ البلاغ. الرقم المرجعي: ") + f"{reference}"
                 text += (
-                    "\nالبلاغ بانتظار البلدية. احتفظ بالرقم للمتابعة."
+                    (tr("\nالبلاغ بانتظار البلدية. احتفظ بالرقم للمتابعة."))
                     if draft["latitude"] is not None or draft["area"]
-                    else "\nاحتفظ بالرقم. قد تطلب البلدية معلومات إضافية عن الموقع."
+                    else (tr("\nاحتفظ بالرقم. قد تطلب البلدية معلومات إضافية عن الموقع."))
                 )
                 if draft["media_count"]:
-                    text += "\nقد يتأخر التحليل الآلي للصور دون أن يؤثر ذلك على حفظ البلاغ."
+                    text += tr("\nقد يتأخر التحليل الآلي للصور دون أن يؤثر ذلك على حفظ البلاغ.")
                 if self.tracking_origin:
-                    text += "\nاستخدم /track لمتابعة البلاغ."
+                    text += tr("\nاستخدم /track لمتابعة البلاغ.")
                 if self.report_workflow_enabled and draft["latitude"] is None and not draft["area"]:
-                    text += f"\nلتحديد الموقع، أرسل:\n/info {reference}"
+                    text += tr("\nلتحديد الموقع، أرسل:\n/info ") + f"{reference}"
                 return Prompt(
                     chat_id=recipient,
                     text=text,
+                    reply_markup=Keyboard(
+                        inline_keyboard=(
+                            [
+                                [
+                                    Button(
+                                        text=choose("متابعة البلاغ", "Track my reports"),
+                                        callback_data="track",
+                                    )
+                                ]
+                            ]
+                            if self.tracking_origin
+                            else []
+                        )
+                        + [
+                            [
+                                Button(
+                                    text=choose("القائمة الرئيسية", "Main menu"),
+                                    callback_data="home",
+                                )
+                            ]
+                        ]
+                    ),
                 ), report_id
-            return await self._prompt(connection, recipient, draft, "التصنيف لم يعد متاحاً."), None
+            return await self._prompt(
+                connection, recipient, draft, (tr("التصنيف لم يعد متاحاً."))
+            ), None
         else:
             notice = await self._apply_input(connection, event, draft, action, raw)
             current = await self._read_conversation(connection, draft["citizen_id"])
@@ -762,12 +955,12 @@ class Intake:
             return Prompt(chat_id=event.sender.id, text=message)
 
         if command == "/info" and draft["id"]:
-            return reply("أكمل مسودة البلاغ الحالية أو ألغها قبل إرسال معلومات إضافية.")
+            return reply(tr("أكمل مسودة البلاغ الحالية أو ألغها قبل إرسال معلومات إضافية."))
         if waiting and command == "/cancel":
             await self._end_information(connection, citizen)
-            return reply("تم إلغاء الرد. يمكنك العودة من خلال أمر البلاغ.")
+            return reply(tr("تم إلغاء الرد. يمكنك العودة من خلال أمر البلاغ."))
         if command == "/info" and not re.fullmatch(r"BLG-[A-F0-9]{32}", reference):
-            return reply("استخدم أمر /info متبوعاً بالرقم المرجعي الوارد في الإشعار.")
+            return reply(tr("استخدم أمر /info متبوعاً بالرقم المرجعي الوارد في الإشعار."))
         criteria, value = (
             ("reference", reference) if command == "/info" else ("id", draft["awaiting_report_id"])
         )
@@ -782,7 +975,7 @@ class Intake:
         if report is None:
             if waiting and command != "/info":
                 await self._end_information(connection, citizen)
-            return reply("لا يوجد طلب معلومات نشط لهذا البلاغ.")
+            return reply(tr("لا يوجد طلب معلومات نشط لهذا البلاغ."))
         if command == "/info":
             await connection.execute(
                 """UPDATE telegram_conversations SET state='AWAITING_INFO_RESPONSE',
@@ -791,10 +984,10 @@ class Intake:
             )
         if command in {"/info", "/start"}:
             return reply(
-                report["information_prompt"] or "أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً."
+                report["information_prompt"] or (tr("أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً."))
             )
         if (not text or text.startswith("/") or len(text) > 600) and not event.location:
-            return reply("أرسل المعلومات المطلوبة في رسالة نصية قصيرة أو أرسل نقطة الموقع.")
+            return reply(tr("أرسل المعلومات المطلوبة في رسالة نصية قصيرة أو أرسل نقطة الموقع."))
         fields: dict[str, object] = {"information_due_at": None}
         notes = text
         if event.location:
@@ -805,10 +998,10 @@ class Intake:
                 area=None,
                 location_confidence="EXACT",
             )
-            notes = "أرسل المواطن نقطة موقع."
+            notes = tr("أرسل المواطن نقطة موقع.")
         elif report["location_confidence"] not in {"EXACT", "APPROXIMATE"}:
             if not has_written_landmark(normalize_arabic(text).casefold()):
-                return reply("الموقع غير واضح. أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً.")
+                return reply(tr("الموقع غير واضح. أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً."))
             fields.update(location_text=text, area=text, location_confidence="APPROXIMATE")
         if report["information_requested_at"]:
             pause = datetime.now(UTC) - report["information_requested_at"]
@@ -819,7 +1012,7 @@ class Intake:
             connection, report, "SUBMITTED", action="INFO_PROVIDED", reason=notes, fields=fields
         )
         await self._end_information(connection, citizen)
-        return reply("حُفظت المعلومات الإضافية وعاد البلاغ إلى قائمة المراجعة.")
+        return reply(tr("حُفظت المعلومات الإضافية وعاد البلاغ إلى قائمة المراجعة."))
 
     async def _end_information(self, connection: AsyncConnection[DictRow], citizen: UUID) -> None:
         await connection.execute(
@@ -839,12 +1032,12 @@ class Intake:
         state = draft["state"]
         next_state = ""
         if event.callback and not action:
-            return "هذا الزر لا يخص المسودة الحالية."
+            return tr("هذا الزر لا يخص المسودة الحالية.")
         if state == "AWAITING_CATEGORY" and action.startswith("c") and len(action) == 23:
             try:
                 category = UUID(bytes=base64.urlsafe_b64decode(action[1:] + "=="))
             except ValueError:
-                return "التصنيف غير متاح."
+                return tr("التصنيف غير متاح.")
             valid = await (
                 await connection.execute(
                     """
@@ -856,20 +1049,20 @@ class Intake:
                 )
             ).fetchone()
             if valid is None:
-                return "التصنيف غير متاح."
+                return tr("التصنيف غير متاح.")
             next_state = "AWAITING_DESCRIPTION"
         elif state in {"AWAITING_DESCRIPTION", "AWAITING_VOICE_CONFIRM", "AWAITING_CLARIFICATION"}:
             next_state = await self._description(connection, draft, raw, action)
             if not next_state and len(raw) > MAX_DESCRIPTION:
-                return "الوصف طويل جداً. أرسل وصفاً أقصر."
+                return tr("الوصف طويل جداً. أرسل وصفاً أقصر.")
             if event.voice:
                 if isinstance(self.asr, DisabledASR):
-                    return "التسجيل الصوتي غير متاح حالياً. اكتب وصف المشكلة."
-                return "أرسل تسجيلاً صوتياً لا يتجاوز دقيقة واحدة و٥ ميغابايت، أو أرسل نصاً."
+                    return tr("التسجيل الصوتي غير متاح حالياً. اكتب وصف المشكلة.")
+                return tr("أرسل تسجيلاً صوتياً لا يتجاوز دقيقة واحدة و٥ ميغابايت، أو أرسل نصاً.")
         elif state == "AWAITING_MEDIA" and action in {"done", "skip"}:
             next_state = "AWAITING_LOCATION"
         elif state == "AWAITING_MEDIA" and event.photo:
-            return "لم تُضف الصورة. الحد ٥ ميغابايت لكل صورة."
+            return tr("لم تُضف الصورة. الحد ٥ ميغابايت لكل صورة.")
         elif state == "AWAITING_MEDIA" and action == "back":
             next_state = "AWAITING_DESCRIPTION"
         elif state == "AWAITING_LOCATION" and action == "back":

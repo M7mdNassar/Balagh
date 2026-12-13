@@ -43,6 +43,7 @@ class Actor(BaseModel):
 class Identity(BaseModel):
     staff: Actor
     csrf_token: str
+    library_enabled: bool = False
     administration_enabled: bool = False
 
 
@@ -203,6 +204,7 @@ async def login(
     return Identity(
         staff=actor,
         csrf_token=service.csrf(token),
+        library_enabled=request.app.state.settings.citizen_lifecycle_enabled,
         administration_enabled=actor.role == "ADMIN"
         and request.app.state.settings.citizen_lifecycle_enabled,
     )
@@ -215,6 +217,7 @@ async def me(request: Request, service: Staff) -> Identity:
     return Identity(
         staff=actor,
         csrf_token=service.csrf(request.cookies[COOKIE]),
+        library_enabled=request.app.state.settings.citizen_lifecycle_enabled,
         administration_enabled=actor.role == "ADMIN"
         and request.app.state.settings.citizen_lifecycle_enabled,
     )
