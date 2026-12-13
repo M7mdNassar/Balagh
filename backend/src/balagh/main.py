@@ -86,7 +86,7 @@ app.include_router(staff_workflow_router, prefix="/api/v1")
 
 
 PRIVATE_PATHS = ("/api/v1/auth/", "/api/v1/staff/", "/api/v1/reports/", "/api/v1/citizen/")
-SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005", "0006", "0007", "0008", "0009"}
+SUPPORTED_SCHEMA_REVISIONS = {"0004", "0005", "0006", "0007", "0008", "0009", "0010"}
 
 
 @app.middleware("http")
@@ -163,7 +163,7 @@ async def readiness(request: Request) -> Health:
     if settings.citizen_lifecycle_enabled:
         minimum = "0007"
     if settings.citizen_rag_enabled:
-        minimum = "0008"
+        minimum = "0010"
     revisions = {revision for revision in SUPPORTED_SCHEMA_REVISIONS if revision >= minimum}
     if len(rows) != 1 or rows[0]["version_num"] not in revisions:
         raise HTTPException(503, "Service unavailable")

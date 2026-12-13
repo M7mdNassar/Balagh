@@ -201,8 +201,9 @@ class Intake:
         conversation = await (
             await connection.execute(
                 """
-                SELECT citizen_id,state,active_draft_id,awaiting_report_id,updated_at
-                FROM telegram_conversations WHERE citizen_id = %s AND municipality_id = %s
+                SELECT citizen_id,state,active_draft_id,awaiting_report_id,updated_at,
+                 (to_jsonb(tc)->>'question_until')::timestamptz AS question_until
+                FROM telegram_conversations tc WHERE citizen_id = %s AND municipality_id = %s
                 FOR UPDATE
                 """,
                 (citizen_id, self.municipality_id),
@@ -376,6 +377,8 @@ class Intake:
         if state in {"AWAITING_MEDIA", "AWAITING_LOCATION"}:
             button("رجوع", "back")
         if state != "IDLE":
+            if self.citizen_rag_enabled:
+                buttons.append(Button(text="اسأل البلدية", callback_data="ask"))
             button("إلغاء البلاغ", "cancel")
         return Prompt(
             chat_id=recipient,
@@ -402,7 +405,8 @@ class Intake:
                 inactive = await self._read_conversation(connection, citizen_id)
                 assert inactive is not None
                 draft = inactive
-            work = await self._prepare_media(connection, event, draft, token)
+            if not draft["question_until"]:
+                work = await self._prepare_media(connection, event, draft, token)
             if work is None:
                 prompt, report_id = await self._transition(connection, event, draft)
                 await self._complete(connection, event, token)
@@ -621,6 +625,16 @@ class Intake:
         await self._set_state(connection, draft["citizen_id"], state, draft["id"])
         return ""
 
+    async def _question_mode(
+        self, conn: AsyncConnection[DictRow], draft: DictRow, active: bool
+    ) -> None:
+        await conn.execute(
+            """UPDATE telegram_conversations
+            SET question_until=CASE WHEN %s THEN now()+interval '10 minutes' END
+            WHERE municipality_id=%s AND citizen_id=%s""",
+            (active, self.municipality_id, draft["citizen_id"]),
+        )
+
     async def _transition(
         self, connection: AsyncConnection[DictRow], event: Input, draft: DictRow
     ) -> tuple[Prompt, UUID | None]:
@@ -647,27 +661,75 @@ class Intake:
                     ]
                 ),
             ), None
-        if self.citizen_rag_enabled and (
-            text == "/ask" or text.startswith("/ask ") or event.callback == "ask"
+        asking = draft["question_until"]
+        explicit = text == "/ask" or text.startswith("/ask ") or event.callback == "ask"
+        if asking and (
+            not self.citizen_rag_enabled
+            or text in {"/cancel", "/start", "/report"}
+            or event.callback in {"qback", "new", "home"}
+            or text.startswith("/info ")
         ):
-            question = text[5:].strip() if text.startswith("/ask ") else ""
+            await self._question_mode(connection, draft, False)
+            if (
+                text == "/cancel"
+                or event.callback in {"qback", "home"}
+                or not self.citizen_rag_enabled
+            ):
+                if draft["awaiting_report_id"]:
+                    return Prompt(
+                        chat_id=recipient, text="تابع الرد على طلب المعلومات أو أرسل /start."
+                    ), None
+                return await self._prompt(connection, recipient, draft), None
+            asking = None
+        if self.citizen_rag_enabled and (explicit or asking):
+            if asking and asking <= datetime.now(UTC) and not explicit:
+                await self._question_mode(connection, draft, False)
+                return await self._prompt(
+                    connection, recipient, draft, "انتهت مهلة السؤال. لم تُحفظ الرسالة."
+                ), None
+            question = (
+                text[5:].strip()
+                if text.startswith("/ask ")
+                else (text if not explicit and not text.startswith("/") else "")
+            )
             if not 3 <= len(question) <= 400:
+                await self._question_mode(connection, draft, True)
                 return Prompt(
                     chat_id=recipient,
                     text=(
-                        "أرسل /ask متبوعاً بسؤال للبلدية (٣–٤٠٠ حرفاً). "
-                        "تجنّب كتابة بياناتك الشخصية. يمكنك متابعة بلاغك في أي وقت."
+                        "اسأل البلدية\nاكتب سؤالك هنا (٣–٤٠٠ حرفاً). مثال: كيف أبلغ عن تسرب المياه؟"
+                        "\nتجنّب كتابة بياناتك الشخصية."
+                    ),
+                    reply_markup=Keyboard(
+                        inline_keyboard=[[Button(text="رجوع", callback_data="qback")]]
                     ),
                 ), None
             added = await enqueue_question(
                 connection, self.municipality_id, draft["citizen_id"], event.update_id, question
             )
+            await self._question_mode(connection, draft, False)
             notice = (
                 "استلمنا استفسارك. سنرسل الإجابة هنا عند توفر الخدمة."
                 if added
                 else "لديك استفسار قيد المعالجة. ستصلك الإجابة هنا."
             )
-            return Prompt(chat_id=recipient, text=notice), None
+            return Prompt(
+                chat_id=recipient,
+                text=notice,
+                reply_markup=Keyboard(
+                    inline_keyboard=[
+                        [Button(text="سؤال آخر", callback_data="ask")],
+                        [
+                            Button(
+                                text="متابعة البلاغ" if draft["id"] else "القائمة الرئيسية",
+                                callback_data="home",
+                            )
+                        ],
+                    ]
+                ),
+            ), None
+        if event.callback in {"qback", "home"}:
+            text = "/start"
         if self.report_workflow_enabled:
             information = await self._information_response(connection, event, draft, text)
             if information:

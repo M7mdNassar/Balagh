@@ -49,6 +49,29 @@ class Answer(BaseModel):
     evidence: list[Evidence] = Field(max_length=6)
 
 
+def topics(text: str) -> set[str]:
+    """Match significant words across common Arabic clitics, including أتابع / متابعة."""
+    words = re.findall(r"[a-z]+|[ء-ي]+", text.lower().translate(str.maketrans("أإآى", "اااي")))
+    skip = {
+        "كيف",
+        "هل",
+        "اين",
+        "ماذا",
+        "متي",
+        "البلدية",
+        "بلدية",
+        "جنين",
+        "التي",
+        "الذي",
+        "what",
+        "the",
+        "how",
+        "where",
+        "can",
+    }
+    return {word[i : i + 4] for word in words if word not in skip for i in range(len(word) - 3)}
+
+
 def numbers(text: str) -> set[str]:
     normalized = "".join(
         str(unicodedata.decimal(char)) if char.isdecimal() else char for char in text
@@ -115,7 +138,7 @@ class Knowledge:
                 AND attempts=3 AND lease_until<=now() LIMIT 50 FOR UPDATE SKIP LOCKED
             )
             UPDATE knowledge_questions AS q SET finished_at=now(),question='',
-                answer=NULL,cited_document_ids='{}',lease_owner=NULL,lease_until=NULL
+                answer=NULL,outcome='INTERRUPTED',lease_owner=NULL,lease_until=NULL
             FROM expired WHERE q.id=expired.id""")
             job = await (
                 await conn.execute(
@@ -132,6 +155,8 @@ class Knowledge:
             ).fetchone()
         if not job:
             return False
+        outcome = "INELIGIBLE"
+        generating = False
         retry = False
         retry_delay = 30 * job["attempts"]
         try:
@@ -140,7 +165,9 @@ class Knowledge:
                 if recipient:
                     answer, sources = job["answer"], job["cited_document_ids"]
                     if answer is None:
+                        generating = True
                         answer, sources = await self.answer(job, encoder, version)
+                        generating = False
                         async with self.db.transaction() as conn:
                             await conn.execute(
                                 """UPDATE knowledge_questions SET answer=%s,cited_document_ids=%s
@@ -153,7 +180,9 @@ class Knowledge:
                         answer = NO_ANSWER
                     if await self.recipient(job, token):
                         await self.telegram.send(recipient, answer)
+                        outcome = "ABSTAINED" if answer == NO_ANSWER else "ANSWERED"
         except (AdapterError, TimeoutError, ValidationError, ValueError) as error:
+            outcome = "GENERATION_FAILED" if generating else "DELIVERY_FAILED"
             transient = not isinstance(error, AdapterError) or error.transient
             retry = transient and job["attempts"] < 3
             if isinstance(error, AdapterError) and error.retry_after:
@@ -175,9 +204,9 @@ class Knowledge:
                    finished_at=CASE WHEN %s THEN NULL ELSE now() END,
                    question=CASE WHEN %s THEN question ELSE '' END,
                    answer=CASE WHEN %s THEN answer END,
-                   cited_document_ids=CASE WHEN %s THEN cited_document_ids ELSE '{}' END
+                   outcome=CASE WHEN %s THEN NULL ELSE %s END
                    WHERE id=%s AND lease_owner=%s AND lease_until>now()""",
-                (retry_delay, retry, retry, retry, retry, job["id"], token),
+                (retry_delay, retry, retry, retry, retry, outcome, job["id"], token),
             )
         return True
 
@@ -204,6 +233,9 @@ class Knowledge:
         rows = await retrieve(self.db, job["municipality_id"], version, embedding, job["question"])
         if not rows or not self.prompt:
             return NO_ANSWER, []
+        terms = topics(job["question"])
+        if terms and not any(terms & topics(row["content"]) for row in rows):
+            return NO_ANSWER, []
         context = [
             {"source": n, "text": row["content"], "verification": row["verification"]}
             for n, row in enumerate(rows, 1)
@@ -228,7 +260,7 @@ class Knowledge:
             return NO_ANSWER, []
         if re.search(r"https?://|t\.me/|www\.", answer.answer, re.I):
             return NO_ANSWER, []
-        cited: dict[tuple[str, str | None], DictRow] = {}
+        cited: dict[tuple[UUID, int], DictRow] = {}
         seen_numbers: set[str] = set()
         for evidence in answer.evidence:
             if evidence.source > len(rows):
@@ -238,16 +270,25 @@ class Knowledge:
             if len(quote) < 10 or quote not in " ".join(row["content"].split()):
                 return NO_ANSWER, []
             seen_numbers |= numbers(quote)
-            cited[(row["source_id"], row["source_url"])] = row
+            cited[(row["document_id"], row["ordinal"])] = row
+            before = row["content"].split(quote[:10], 1)[0]
+            headings = [line for line in before.splitlines() if " › " in line]
+            row["section"] = (
+                headings[-1].split(" › ")[-1][:55] if headings else str(row["ordinal"] + 1)
+            )
+        if terms and not any(terms & topics(row["content"]) for row in cited.values()):
+            return NO_ANSWER, []
         if not numbers(answer.answer) <= seen_numbers:
             return NO_ANSWER, []
         references = [
-            f"• {row['title']}" + (f" — {row['source_url']}" if row["source_url"] else "")
+            f"• {row['document_title'][:65]} · {row['section']} · {row['content_hash'][:8]} "
+            f"({row['title']})" + (f" — {row['source_url']}" if row["source_url"] else "")
             for row in cited.values()
         ]
         notice = ""
         if any(row["verification"] == "OFFICIAL_BUT_RECHECK" for row in cited.values()):
             notice = "\n\nهذه المعلومات قابلة للتغيير. يرجى تأكيدها من البلدية."
-        return answer.answer.strip() + notice + "\n\nالمصادر\n" + "\n".join(references), [
-            rows[evidence.source - 1]["document_id"] for evidence in answer.evidence
-        ]
+        response = answer.answer.strip() + notice + "\n\nالمصادر\n" + "\n".join(references)
+        if len(response.encode("utf-16-le")) > 8192:
+            return NO_ANSWER, []
+        return response, [rows[evidence.source - 1]["document_id"] for evidence in answer.evidence]

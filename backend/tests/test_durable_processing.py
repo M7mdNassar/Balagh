@@ -605,3 +605,23 @@ def test_notification_cannot_send_another_citizens_reference(
     assert len(adapters.deliveries) == 1
     recipient, message = adapters.deliveries[0]
     assert recipient == 42 and report[0] in message and "LOCAL-UNTRUSTED" not in message
+
+
+def test_question_preserves_draft(
+    services: tuple[Runtime, LocalAdapters], postgres: dict[str, str]
+) -> None:
+    runtime, _ = services
+    runtime.intake.citizen_rag_enabled = True
+    with TestClient(app) as client, psycopg.connect(**postgres) as conn:
+        open_draft(client)
+        before = conn.execute("SELECT id,client_nonce FROM report_drafts").fetchone()
+        assert "اكتب سؤالك" in post(client, 4, button="ask")["text"]
+        assert "استلمنا" in post(client, 5, text="كيف أتابع بلاغي؟")["text"]
+        assert post(client, 5, text="كيف أتابع بلاغي؟") == {"ok": True}
+        assert "قيد المعالجة" in post(client, 6, text="/ask سؤال آخر")["text"]
+        post(client, 7, button="ask")
+        assert "وصف" in post(client, 8, text="/cancel")["text"]
+        assert conn.execute("SELECT question FROM knowledge_questions").fetchall() == [
+            ("كيف أتابع بلاغي؟",)
+        ]
+        assert conn.execute("SELECT id,client_nonce FROM report_drafts").fetchone() == before

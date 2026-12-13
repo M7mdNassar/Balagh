@@ -173,7 +173,10 @@ def test_production_permissions_and_bootstrap(
 
         asyncio.run(run_jobs())
         assert len(adapters.deliveries) == 1
-        assert saved.split()[-1] in adapters.deliveries[0][1]
+        assert (
+            next(word for word in saved.split() if word.startswith("BLG-"))
+            in adapters.deliveries[0][1]
+        )
         origin = {"Origin": "https://testserver"}
         login = client.post(
             "/api/v1/auth/staff/login",

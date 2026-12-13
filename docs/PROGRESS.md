@@ -90,3 +90,7 @@ startup hints, report creation auditing (0009), notification wording, disabled
 vision cancellation and session cache cleanup. Issue 18 requires an explicit
 timezone-aware REPORT_ANALYSIS_FROM on both runtimes before hosted analysis.
 These are candidate changes, separate from the last observed live revision 0008.
+
+Issue 25 adds a ten-minute question input mode, durable sanitized outcomes,
+source section/version citations and expiry checks. The new worker requires
+0010 for Q&A. No change to the seven existing publications is required.
