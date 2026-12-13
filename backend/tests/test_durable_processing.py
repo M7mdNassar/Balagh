@@ -332,7 +332,10 @@ def test_voice_images_and_atomic_submission(
         assert connection.execute("SELECT count(*) FROM image_analyses").fetchone() == (3,)
 
     refused = migrate(postgres, "downgrade", "0001")
-    assert refused.returncode != 0 and "populated durable processing state" in refused.stderr
+    # Revision 0015 now protects the queued report scan before the 0002 guard runs.
+    assert refused.returncode != 0
+    guard = "RaiseException: Preserve report decisions and jobs with a forward repair"
+    assert guard in refused.stderr
 
 
 def test_text_fallback_expiry_and_restart(
