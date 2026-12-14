@@ -6,7 +6,118 @@ from approval for remote inspection, GitHub publication, database changes, Rende
 deployment, webhook cutover, or hosted AI. Use synthetic reports for the first
 live rehearsal.
 
+## Controlled cutover to 0020
+
+**Current candidate. Owner approval pending.** The older sections below are
+historical. Do not replay them. No webhook change, new credentials, new
+service or reimport is required by this revision. Do not sync the reference
+`render.yaml` to an existing blueprint. Keep the existing Render Free web
+service and its health probe. Only the owner deploys and controls the Mac worker.
+
+1. After the reviewed branch is merged and the owner approves the window,
+   record the merged SHA and compare with the intended Render commit.
+   Check pending questions, media, analyses and notifications before allowing
+   provider calls. A cutoff on reports does not exclude queued photos or Q&A.
+   Use the pilot checkout, never a temporary development worktree.
+
+   ```sh
+   cd "/Users/mac/Cellula Projects/Balagh"
+   git status --short
+   git switch main
+   git pull --ff-only
+   git rev-parse HEAD
+   balagh-worker stop
+   balagh-worker status
+   cd backend
+   uv sync --locked --group migrations --group embeddings
+   uv run --no-sync alembic -c ../supabase/alembic.ini current
+   ```
+
+2. Use the existing private operator `DATABASE_URL` with verified TLS,
+   the correct project and psycopg driver. Require separate authorization
+   for production DB access and upgrade. From a single 0018 or 0019 head,
+   Alembic applies only outstanding revisions. At 0020 skip the upgrade.
+   Stop on another revision or a failed statement. Replace YOUR_OPERATOR_ID
+   with the acting operator identifier.
+
+   ```sh
+   uv run --no-sync alembic -c ../supabase/alembic.ini -x deployer=YOUR_OPERATOR_ID upgrade 0020
+   uv run --no-sync alembic -c ../supabase/alembic.ini current
+   ```
+
+   Confirm a single 0020 and the corresponding MIGRATION_APPLIED upgrade
+   entries for 0019 and 0020. The old readiness endpoint can fail during
+   this window. Do not replay migrations, drop receipts or reset history.
+
+3. Compare both runtimes with the table below. Keep approved values and
+   permissions. Enable hosted paths only after explicit approval. If a cap
+   must apply before any inference, keep hosted flags off until an
+   administrator saves the cap in the updated UI. Set the existing analysis
+   control independently. This release introduces **no new environment keys**.
+
+   | Runtime | Required configuration for full acceptance |
+   | --- | --- |
+   | Render | Keep restricted `PROCESSING_DATABASE_URL`, CA file, Telegram token and webhook secret, private Storage credentials, municipality, session secret and allowed origin. `APP_BASE_URL=https://balagh-web.onrender.com`. `DURABLE_PROCESSING_ENABLED=true`, `STAFF_REVIEW_ENABLED=true`, `REPORT_WORKFLOW_ENABLED=true`, `USE_FIXTURE_ADAPTERS=false`, `REPORT_AUTO_CLOSE_ENABLED=false`. For speech use `GROQ_ASR_ENABLED=true` and server-only `GROQ_API_KEY`. |
+   | Both | `CITIZEN_LIFECYCLE_ENABLED=true`, `CITIZEN_RAG_ENABLED=true`, `REPORT_ANALYSIS_ENABLED=true` and identical approved UTC `REPORT_ANALYSIS_FROM`. Keep the original cutoff. |
+   | Mac | In `~/.local/share/balagh/production-runtime.env` keep `BALAGH_WORKER_DATABASE_URL`, private storage access and local `GROQ_API_KEY`. Use `GROQ_VISION_ENABLED=true`, `EMPLOYEE_RAG_ENABLED=true` and `BALAGH_EMBEDDING_MODEL_DIR` pointing to the cached E5 assets. Check the private prompt at `~/.local/share/balagh/knowledge/jenin/00_system_prompt.md`. Keep the manual launcher argument `--enable-workflow` and omit `--enable-auto-close`. |
+
+4. Owner deploys the exact merged SHA in **balagh-web → Manual Deploy**.
+   Check the release header against that SHA and require HTTP 200 and the
+   intended tracking and question capabilities. Preserve all pending updates.
+
+   ```sh
+   curl -fsS -D - https://balagh-web.onrender.com/api/v1/health -o /dev/null | grep -i '^x-balagh-release:'
+   curl -fsS https://balagh-web.onrender.com/api/v1/ready
+   curl -fsS https://balagh-web.onrender.com/api/v1/services
+   ```
+
+5. In staff administration check municipal analysis permission and the AI
+   controls. Set the approved monthly Groq request count. Blank leaves this
+   local cap unset. Zero blocks hosted calls. Check feature permissions and
+   reconcile provider-side quotas separately. After configuration and
+   activation approval the owner runs `balagh-worker start` then
+   `balagh-worker status`. Require a fresh heartbeat, workflow on and automatic
+   closure off. Missing capabilities or a stale sample are unresolved.
+
+### Evidence required for acceptance
+
+Record the date, web and worker SHA, head, role, redacted scenario result,
+observed model and any failure/recovery for each row. Never paste citizen
+data or keys. Use synthetic inputs only after live verification approval.
+The expected historical inventories are seven public documents / 27 chunks
+and nine unofficial staff guides / 118 chunks. Confirm current approval,
+validity and visibility before accepting differences. Do not rebuild them.
+
+| Capability | Evidence required beyond configuration |
+| --- | --- |
+| Speech and image | Correct and confirm a `whisper-large-v3-turbo` transcript. Attach a synthetic photo. Check a staff-only `qwen/qwen3.8-27b` description and both model outcomes. |
+| Analysis | On an eligible submitted report check `openai/gpt-oss-20b` triage and priority, deterministic location, policy evidence, independent agent statuses and a human decision. A reanalysis version must preserve the decision. |
+| Embeddings | Verify Mac-only `intfloat/multilingual-e5-small` query, indexing and duplicate operations. Check lexical fallback and a staff-confirmed relationship with synthetic reports. |
+| Citizen Q&A | Ask an answerable Arabic public question during a draft, an unsupported question and one limited to internal guidance. Require public citations or abstention, continued draft and no internal disclosure. |
+| Staff Q&A | Check `openai/gpt-oss-120b` receipts separately for citizen and staff answers. Staff guidance is unofficial. Confirm citations and permission filtering. Ordinary restricted departmental excerpts remain local. |
+| Operations | Compare monthly attempts, blocks, measured token counts and provider usage. Test a failed edition retry with an approved synthetic edition. Confirm stale requests are rejected and non-administrators cannot edit controls. |
+| End-to-end | Use the [synthetic walkthrough](#live-acceptance-with-synthetic-reports) and [SRS coverage table](IMPLEMENTATION_ROADMAP.md). Include both languages, RTL/LTR, keyboard focus, narrow layouts, map fallback, CSV and printable reports. Verify denial of cross-scope actions, protected media, single-use tracking, logout and audit history. |
+
+For NFR-1–18 attach available timing and capacity evidence against §13,
+including cold starts, recovery after interruption, duplicate delivery,
+bounded retries, approved usage ceiling, data retention and an isolated
+restore record (24-hour RPO, one-business-day RTO). Missing evidence stays
+open. Do not run load or recovery drills on Production.
+
+If a model fails, pause that hosted path or set its municipal allowance to
+zero, check the sanitized error and domain job, and restore only after
+authorization. Existing in-flight calls may finish. Recheck blocked images
+after the hourly deferral. Retry a failed edition from the library and
+request a new analysis version only when needed. Review notification
+eligibility before retry because Telegram delivery can repeat. Keep
+report intake available. For a release fault, owner stops the worker,
+retains the database and coordinates a compatible forward fix. Older images
+can reject 0020 and downgrade refuses retained accounting data.
+
 ## Phase 2 cutover to 0019
+
+**Historical, superseded by the controlled cutover above.**
+
 
 Owner action after review and merge. No new environment variables, provider
 keys, document imports or Telegram changes. Keep existing workflow flags,

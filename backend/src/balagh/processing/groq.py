@@ -13,6 +13,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from balagh.processing.adapters import AdapterError, Media, MediaResult, check_response, image_media
+from balagh.processing.usage import tokens
 
 ASR_MODEL = "whisper-large-v3-turbo"
 VISION_MODEL = "qwen/qwen3.8-27b"
@@ -65,6 +66,8 @@ class Groq:
                     count = usage.get(key)
                     if type(count) is int and 0 <= count <= 10_000_000:
                         fields[key] = count
+                        if key == "total_tokens":
+                            tokens.set(count)
             return result
         except AdapterError as exc:
             fields["transport"] = exc.code

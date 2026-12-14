@@ -1,6 +1,7 @@
 """Bounded report cohorts and predefined, read-only municipal tools."""
 
 from datetime import date, datetime, timedelta
+from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -18,6 +19,7 @@ router = APIRouter(prefix="/staff/analytics")
 class Filters(BaseModel):
     start: date
     end: date
+    period: Literal["week", "month"] | None = None
     category: UUID | None = None
     department: UUID | None = None
     question: str = Field(default="", max_length=160, pattern=r"^[^\x00-\x1f]*$")
@@ -169,12 +171,20 @@ async def dashboard(request: Request, service: Staff, body: Filters) -> DictRow:
             and (not actor.department_id or body.department not in {None, actor.department_id})
         ):
             raise HTTPException(403)
+        if body.period:
+            today = datetime.now(ZoneInfo("Asia/Hebron")).date()
+            until = today if body.period == "week" else today.replace(day=1)
+            end = until - timedelta(days=1)
+            first = until - timedelta(days=7) if body.period == "week" else end.replace(day=1)
+            body = body.model_copy(update={"start": first, "end": end, "question": ""})
         text = " ".join(body.question.casefold().split()).rstrip("?؟.")
         tools = (
             [k for k, v in TOOLS.items() if text in v]
             if body.question.strip()
             else [k for k in QUERIES if k not in {"department_overdue", "category_growth"}]
         )
+        if body.period:
+            tools.remove("employee_load")
         if text and not tools:
             categories = await (
                 await conn.execute(

@@ -135,8 +135,13 @@ async def catalog(request: Request, service: Staff) -> list[dict[str, object]]:
         return await (
             await conn.execute(
                 """SELECT id,title,visibility,department_id,
-            number,state,valid_until,series,operator_guidance IS NOT NULL AS guidance
-            FROM knowledge_editions WHERE municipality_id=%s
+            number,state,valid_until,series,operator_guidance IS NOT NULL AS guidance,
+            attempts,CASE WHEN state='FAILED' THEN coalesce(
+                (SELECT x.error_code FROM ai_executions x
+                 WHERE x.municipality_id=e.municipality_id AND x.subject_id=e.id
+                 AND x.operation='index' ORDER BY started_at DESC LIMIT 1),'index_interrupted')
+                 END AS failure
+            FROM knowledge_editions e WHERE municipality_id=%s
             AND state<>'ARCHIVED' ORDER BY due_at DESC,id LIMIT 100""",
                 (actor.municipality_id,),
             )

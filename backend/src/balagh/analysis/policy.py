@@ -15,6 +15,7 @@ from balagh.knowledge.publication import PUBLICATION_FILTER, REGISTRY_KEY
 from balagh.knowledge.search import INTERNAL_FILTER, PUBLICATION_JOIN, StaffScope, retrieve
 from balagh.knowledge.service import Embedder, topics
 from balagh.processing.database import Database
+from balagh.processing.usage import execution
 from balagh.staff.auth import Actor
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,8 @@ async def enrich(
             subject = f"{category[:60]} {suggested} {snapshot.description[:200]}"
             priority = next((i["value"] for i in choices if i["kind"] == "PRIORITY"), "")
             query = f"{subject} {priority} تصنيف الأولوية إجراء priority procedure"
-            vector = await asyncio.to_thread(lambda: encoder().encode(query, query=True))
+            async with execution(db, snapshot.municipality_id, analysis_id, "policy"):
+                vector = await asyncio.to_thread(lambda: encoder().encode(query, query=True))
             terms = topics(subject)
             refs = []
             for scope in (StaffScope(False, snapshot.current_department_id), None):

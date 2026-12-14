@@ -11,6 +11,7 @@ from psycopg.rows import DictRow
 
 from balagh.knowledge.publication import Block, Citation, Document, passages
 from balagh.processing.database import Database
+from balagh.processing.usage import execution
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,8 @@ async def index_one(db: Database, encoder: Indexer, version: str) -> bool:
     if not job:
         return False
     try:
-        chunks = await asyncio.to_thread(prepare, job, encoder, separate_sections=True)
+        async with execution(db, job["municipality_id"], job["id"], "index"):
+            chunks = await asyncio.to_thread(prepare, job, encoder, separate_sections=True)
     except Exception as exc:
         logger.warning("edition_index_failed error=%s", type(exc).__name__)
         async with db.transaction() as conn:

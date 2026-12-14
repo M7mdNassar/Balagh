@@ -26,6 +26,7 @@ from balagh.processing.adapters import (
 )
 from balagh.processing.adapters import image_media as validate_image
 from balagh.processing.database import Database
+from balagh.processing.groq import ASR_MODEL, Groq
 from balagh.processing.jobs import IMAGE_LIMIT, Jobs, enqueue_notification
 from balagh.processing.locale import category as category_label
 from balagh.processing.locale import choose, language, tr
@@ -37,6 +38,7 @@ from balagh.processing.telegram import (
     LocationKeyboard,
     Prompt,
 )
+from balagh.processing.usage import execution
 from balagh.report_lifecycle import change_status, information_fields
 
 logger = logging.getLogger(__name__)
@@ -545,11 +547,19 @@ class Intake:
                     audio = await self.telegram.download(work.file_id, MAX_VOICE_BYTES)
                     if not audio.startswith(b"OggS") or b"OpusHead" not in audio[:128]:
                         raise AdapterError("unsupported_audio", transient=False)
-                    result = MediaResult.model_validate(
-                        (await self.asr.transcribe(Media(audio, "audio/ogg"))).model_dump()
-                    )
-                    if len(result.text) > MAX_DESCRIPTION:
-                        raise AdapterError("invalid_asr_result")
+                    async with execution(
+                        self.database,
+                        self.municipality_id,
+                        work.draft_id,
+                        "speech",
+                        ASR_MODEL,
+                        enabled=isinstance(self.asr, Groq),
+                    ):
+                        result = MediaResult.model_validate(
+                            (await self.asr.transcribe(Media(audio, "audio/ogg"))).model_dump()
+                        )
+                        if len(result.text) > MAX_DESCRIPTION:
+                            raise AdapterError("invalid_asr_result")
                 else:
                     assert work.storage_path is not None
                     content = await self.telegram.download(work.file_id, IMAGE_LIMIT)

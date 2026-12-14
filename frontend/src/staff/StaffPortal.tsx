@@ -697,7 +697,8 @@ function Review({
           <ul className="staff-agents">
             {selected.agents.map((agent) => (
               <li key={agent.name}>
-                {label(agent.name)} · {label(agent.status)} {t('· المحاولات:')} {agent.attempts}
+                {label(agent.name)} · {label(agent.status)} {t('· المحاولات:')} {agent.attempts}{' '}
+                {agent.error && <bdi>{agent.error}</bdi>}
               </li>
             ))}
           </ul>
@@ -1224,7 +1225,34 @@ function Detail({
             {data.assignment.department} · {data.assignment.employee || pick('غير مسند', 'Unassigned')}
           </p>
         )}
+        {data.priority === 'CRITICAL' && !['REJECTED', 'CLOSED'].includes(data.status) && (
+          <p className="staff-warning">
+            {pick('أولوية حرجة · تتطلب متابعة عاجلة', 'Critical priority · urgent follow-up required')}
+          </p>
+        )}
         <dl className="staff-facts">
+          {data.workflow_enabled &&
+            ['SUBMITTED', 'UNDER_REVIEW'].includes(data.status) &&
+            data.review_due_at && (
+              <div>
+                <dt>{pick('موعد المراجعة', 'Review due')}</dt>
+                <dd>{date(data.review_due_at)}</dd>
+              </div>
+            )}
+          {data.workflow_enabled &&
+            ['ACCEPTED', 'IN_PROGRESS', 'RESOLVED'].includes(data.status) &&
+            data.resolution_due_at && (
+              <div>
+                <dt>{pick('موعد الحل', 'Resolution due')}</dt>
+                <dd>{date(data.resolution_due_at)}</dd>
+              </div>
+            )}
+          {data.status === 'NEEDS_INFORMATION' && (
+            <div>
+              <dt>{pick('مهلة المعالجة', 'Service clock')}</dt>
+              <dd>{pick('متوقفة حتى وصول الرد', 'Paused until reply')}</dd>
+            </div>
+          )}
           <div>
             <dt>{t('الحالة الرسمية')}</dt>
             <dd>{label(data.status)}</dd>
@@ -1264,6 +1292,20 @@ function Detail({
               ))}
             </ul>
           </>
+        )}
+        {!!data.assignments?.length && (
+          <details>
+            <summary>{pick('سجل الإسناد', 'Assignment history')}</summary>
+            <ol>
+              {data.assignments.map((a, i) => (
+                <li key={i}>
+                  {date(a.created_at)} · <bdi>{a.department}</bdi> ·{' '}
+                  <bdi>{a.employee ?? pick('دون موظف', 'Unassigned')}</bdi> · {pick('بواسطة', 'by')}{' '}
+                  <bdi>{a.assigned_by}</bdi>
+                </li>
+              ))}
+            </ol>
+          </details>
         )}
         {data.history.length > 0 && (
           <>

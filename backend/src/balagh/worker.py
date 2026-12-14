@@ -114,7 +114,11 @@ async def run_analysis(analysis: Analysis, stopped: asyncio.Event) -> None:
 
 
 async def run_library(
-    database: Database, settings: Settings, stopped: asyncio.Event, client: http.AsyncClient
+    database: Database,
+    settings: Settings,
+    stopped: asyncio.Event,
+    client: http.AsyncClient,
+    health: dict[str, bool],
 ) -> None:
     try:
         from balagh.knowledge.editions import run_editions
@@ -123,6 +127,9 @@ async def run_library(
 
         if settings.balagh_embedding_model_dir:
             encoder = await asyncio.to_thread(shared, settings.balagh_embedding_model_dir)
+            health["index"] = settings.citizen_lifecycle_enabled
+            health["semantic"] = settings.report_workflow_enabled
+            health["policy"] = health["analysis"]
             async with asyncio.TaskGroup() as tasks:
                 if settings.citizen_lifecycle_enabled:
                     tasks.create_task(run_editions(database, encoder, VERSION, stopped))
@@ -131,17 +138,23 @@ async def run_library(
                         if settings.employee_rag_enabled and settings.groq_api_key
                         else None
                     )
+                    health["employee"] = generator is not None
                     tasks.create_task(run_searches(database, encoder, VERSION, stopped, generator))
                 if settings.report_workflow_enabled:
                     tasks.create_task(run_scans(database, stopped, encoder))
     except Exception as exc:
+        for name in ("employee", "index", "semantic", "policy"):
+            health[name] = False
         logger.error("library_unavailable error=%s", type(exc).__name__)
 
 
-async def run_knowledge(knowledge: Knowledge, stopped: asyncio.Event) -> None:
+async def run_knowledge(
+    knowledge: Knowledge, stopped: asyncio.Event, health: dict[str, bool]
+) -> None:
     try:
-        await knowledge.run(stopped)
+        await knowledge.run(stopped, health)
     except (ImportError, OSError, RuntimeError, ValueError) as error:
+        health["citizen"] = False
         # Missing or corrupt model assets must not stop delivery of report references.
         logger.error("knowledge_paused_model_unavailable error=%s", type(error).__name__)
 
@@ -204,9 +217,11 @@ async def main() -> None:
                     )
                 else:
                     logger.warning("knowledge_disabled_missing_configuration")
+            health = dict.fromkeys(("citizen", "index", "semantic", "employee", "policy"), False)
+            health["analysis"] = analysis is not None and not settings.use_fixture_adapters
             async with asyncio.TaskGroup() as tasks:
                 if knowledge:
-                    tasks.create_task(run_knowledge(knowledge, stopped))
+                    tasks.create_task(run_knowledge(knowledge, stopped, health))
                 if settings.durable_processing_enabled:
                     consumer = build_consumer(settings, client)
                     if settings.report_workflow_enabled:
@@ -215,9 +230,11 @@ async def main() -> None:
                         settings.citizen_lifecycle_enabled or settings.report_workflow_enabled
                     ) and not settings.use_fixture_adapters:
                         tasks.create_task(
-                            run_library(consumer.jobs.database, settings, stopped, client)
+                            run_library(consumer.jobs.database, settings, stopped, client, health)
                         )
                     separate_images = settings.groq_vision_enabled and bool(settings.groq_api_key)
+                    health["vision"] = separate_images and not settings.use_fixture_adapters
+                    consumer.jobs.capabilities = health
                     if separate_images:
                         tasks.create_task(run_images(consumer, stopped))
                     tasks.create_task(

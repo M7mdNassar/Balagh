@@ -270,7 +270,12 @@ async def transition(
                 closed_at=None, closure_type=None, resolved_at=None, information_due_at=None
             )
         if request.app.state.settings.citizen_lifecycle_enabled:
-            if action == "verify":
+            if action == "reject":
+                # Use only the explicitly citizen-facing message, never history notes.
+                fields["public_resolution"] = body.reason
+            elif action == "reopen_rejected":
+                fields["public_resolution"] = None
+            elif action == "verify":
                 if not body.public_summary:
                     raise HTTPException(422, "A citizen-facing summary is required")
                 fields["public_resolution"] = body.public_summary
