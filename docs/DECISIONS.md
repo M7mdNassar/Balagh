@@ -117,6 +117,23 @@ Q&A. Model availability does not authorize other data or tools.
 - The two-second webhook target applies to intake. Readiness gets a separate
   five-second deadline for a single version read with connection timing.
 
+## Phase 2 implementation decisions · pending review
+
+- The browser uses native print-to-PDF for Arabic shaping and selection.
+  A separate print projection excludes citizen text and identifying fields.
+  Lazy PDF.js is the only new direct dependency. It runs on the importing
+  administrator's device so original PDFs stay outside API and worker storage.
+- Use the existing constrained analytics tools and municipal category catalog.
+  An explicit relative period replaces the form dates and appears in results.
+  Conflicting or unsupported filters cause refusal.
+- Keep policy comparison extractive. The worker uses actual triage and
+  priority outputs to retrieve passages locally. The review screen shows
+  source text alongside suggestions. No new hosted processing of internal
+  documents is authorized.
+- Revision 0019 adds ARCHIVED and limited notification privileges. Previously
+  the API could insert and check idempotency keys only. Keep payloads,
+  recipient IDs, delivery tokens and attempt logs outside the API projection.
+
 ## Pending decisions
 
 | Question | Impact and decision point |
