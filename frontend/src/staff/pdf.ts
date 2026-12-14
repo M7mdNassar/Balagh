@@ -1,3 +1,4 @@
+import { lineText, type Fragment } from './pdfText'
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 GlobalWorkerOptions.workerSrc = workerUrl
@@ -31,15 +32,23 @@ export async function extractPdf(file: File): Promise<string> {
       const page = await pdf.getPage(n)
       const reader = page.streamTextContent().getReader()
       let body = ''
+      let line: Fragment[] = []
+      let size = 0
       for (;;) {
         const { value, done } = await reader.read()
         if (done) break
         for (const item of value.items) {
           if (!('str' in item)) continue
-          body += item.str + (item.hasEOL ? '\n' : ' ')
-          if (body.length + output.length > 32000) throw Error()
+          size += Math.max(1, item.str.length)
+          if (size + output.length > 32000) throw Error()
+          line.push(item)
+          if (item.hasEOL) {
+            body += lineText(line) + '\n'
+            line = []
+          }
         }
       }
+      body += lineText(line)
       page.cleanup()
       body = body
         .normalize('NFKC')
@@ -50,6 +59,7 @@ export async function extractPdf(file: File): Promise<string> {
       if (
         body.includes('\0') ||
         letters.length < 12 ||
+        !/\p{L}{3}/u.test(body) ||
         letters.length < body.length * 0.25 ||
         /[\p{Co}\uFFFD\u202A-\u202E]/u.test(body)
       )
