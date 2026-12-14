@@ -1,5 +1,36 @@
 # Progress
 
+**14 December 2026 · Completion candidate · Phase 1 local review**
+
+**Prepared PR** · Municipal AI controls, operational visibility and staff
+workflow completion. Refs [#18](https://github.com/M7mdNassar/Balagh/issues/18),
+[#17](https://github.com/M7mdNassar/Balagh/issues/17), #25–#32.
+Branch `feature/18-operational-completion` from merged #37 (`7c7a609`).
+SRS §§4.2–4.9, 5, 9.5, 12–15. The additive 0020 revision and application
+changes share hosted allowance across API and worker, retain attempt
+references, expose scoped controls and fresh capabilities, and preserve
+human decisions. Includes edition recovery visibility, critical escalation,
+assignment history, service deadlines, safe public rejection outcomes and
+scoped management periods. The previous ten-day deliverables are reused.
+
+15 distinct focused backend cases passed across development batches using
+synthetic fixtures and disposable PostgreSQL 17 where needed. Coverage
+includes migration round trip, readiness, caps across both roles, access,
+duplicate and image pauses, retries, public and internal sources, policy
+evidence, staff workflow, management periods and closure switches.
+Ten targeted Python files and seven changed TypeScript modules passed
+type checks. No full suite, lint, build, benchmark, browser or live provider
+exercise in this task.
+
+| State | Evidence for this candidate |
+| --- | --- |
+| Implemented | Local commits `5b05dae` and `98d23ab`, migration and release instructions. |
+| Configured | Templates and gates documented. Live settings and monthly allowance unconfirmed. |
+| Deployed | No production action. Last documented database head 0018. Check current before any upgrade. |
+| Enabled | No activation performed. Existing flags unverified. Automatic closure remains excluded. |
+| Verified | Focused local checks only. Phase 2 [owner cutover and acceptance](PRODUCTION_PILOT.md#controlled-cutover-to-0020) pending review and approval. |
+
+
 **14 December 2026 · Phase 2 after maps · #18, #25, #29, #30, #32**
 
 Review candidate based on the merge of #36. Added filtered staff CSV,

@@ -2,10 +2,10 @@ services:
   - type: web
     name: balagh-web
     runtime: docker
-    plan: 0.5c-512mb
+    plan: free
     branch: main
     autoDeployTrigger: 'off'
-    healthCheckPath: /api/v1/ready
+    healthCheckPath: /api/v1/health
     envVars:
       - key: PROCESSING_DATABASE_URL
         sync: false
@@ -23,7 +23,7 @@ services:
         sync: false
       - key: TELEGRAM_WEBHOOK_SECRET
         sync: false
-      - key: TELEGRAM_ALLOWED_USER_IDS
+      - key: APP_BASE_URL
         sync: false
       - key: PRIVATE_MEDIA_BUCKET
         value: balagh-private-media
@@ -33,30 +33,19 @@ services:
         value: 'true'
       - key: USE_FIXTURE_ADAPTERS
         value: 'false'
-  - type: worker
-    name: balagh-worker
-    runtime: docker
-    plan: 0.5c-512mb
-    branch: main
-    autoDeployTrigger: 'off'
-    dockerCommand: python -m balagh.worker
-    maxShutdownDelaySeconds: 60
-    envVars:
-      - key: PROCESSING_DATABASE_URL
+      - key: CITIZEN_LIFECYCLE_ENABLED
         sync: false
-      - key: SUPABASE_URL
+      - key: REPORT_WORKFLOW_ENABLED
         sync: false
-      - key: SUPABASE_SECRET_KEY
+      - key: REPORT_ANALYSIS_ENABLED
         sync: false
-      - key: TELEGRAM_BOT_TOKEN
+      - key: REPORT_ANALYSIS_FROM
         sync: false
-      - key: APP_BASE_URL
+      - key: CITIZEN_RAG_ENABLED
         sync: false
-      - key: PRIVATE_MEDIA_BUCKET
-        value: balagh-private-media
-      - key: DURABLE_PROCESSING_ENABLED
-        value: 'true'
-      - key: USE_FIXTURE_ADAPTERS
+      - key: GROQ_ASR_ENABLED
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: REPORT_AUTO_CLOSE_ENABLED
         value: 'false'
-      - key: WORKER_MODE
-        value: 'true'

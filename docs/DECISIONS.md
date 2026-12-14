@@ -134,6 +134,24 @@ Q&A. Model availability does not authorize other data or tools.
   the API could insert and check idempotency keys only. Keep payloads,
   recipient IDs, delivery tokens and attempt logs outside the API projection.
 
+## Completion decisions · implemented locally, pending rollout
+
+- Keep the existing queues and use an additive execution ledger for FR-48,
+  FR-59 and NFR-17. A request cap is enforceable across Render and Mac
+  without a separate service. Provider prices, audio billing and missing
+  token counts make an inferred currency total unreliable. Review actual
+  spend with the provider. Preserve the existing allowance until the
+  administrator explicitly sets a cap. Zero blocks hosted inference.
+- Limit staff generation to matching operator-approved guidance. Ordinary
+  departmental evidence remains local. Existing document editions and
+  embeddings are retained. Keep the report analysis switch separate from
+  the advisory feature controls.
+- Preserve owner control of FR-25. Do not activate automatic NO_RESPONSE
+  closure. An expired response deadline is never approval to close.
+- Keep the existing manually deployed Render web service and manually
+  controlled Mac worker. The repository blueprint documents the web
+  service only. Never sync it over existing managed resources.
+
 ## Pending decisions
 
 | Question | Impact and decision point |

@@ -136,3 +136,33 @@ requeued for three further attempts. The write checks tenant, DEAD state,
 attempt number, administrator and CSRF, then audits in the same transaction.
 Superseded status events and blocked recipients are ineligible for dashboard
 retry. Delivery remains at least once.
+
+## Municipal AI controls and accounting
+
+The API transcribes confirmed-path Telegram voice inputs before the user
+reviews the transcript. The Mac worker performs all other hosted inference
+and local E5 work. Existing domain queues and fenced results own retries.
+Revision 0020 adds one execution receipt per instrumented attempt, linked by
+subject UUID to a draft, job, analysis, question, search, edition or report.
+A receipt describes model execution. Check the domain record for publication,
+citation validation, delivery or a staff decision. No prompt, transcript,
+provider body, key or contact details enter the ledger.
+
+The restricted API can initiate and finalize speech receipts and the worker
+can do so for other operations. Both count hosted reservations. The FastAPI
+administrator endpoint restricts aggregates to the acting municipality and
+returns no subject IDs. The monthly counter uses Asia/Hebron boundaries.
+A short transaction serializes hosted reservations and audited policy edits
+per municipality. Provider I/O occurs after commit. A blocked call cannot
+consume the cap. A crash after reservation still counts, and unfinished
+receipts older than ten minutes display as interrupted. A failed final
+receipt update is logged without forcing a repeated provider call.
+
+Server flags and presence of credentials bound what the municipal controls
+can allow. The existing report analysis control remains separate. Pausing
+semantic matching suppresses existing vector scores and new embedding
+claims while lexical and geographic matching continue. Paused image jobs
+stay queued. A quota refusal releases the image lease and defers it one
+hour without spending an attempt. The receipt records the refusal.
+Management reports use the previous seven complete local days or previous
+calendar month, preserve department/category scope and omit employee load.
