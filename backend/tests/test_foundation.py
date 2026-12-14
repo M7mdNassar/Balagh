@@ -35,14 +35,14 @@ def test_readiness_slow_database_and_failure_modes(monkeypatch: pytest.MonkeyPat
 
     async def slow_read() -> list[tuple[str]]:
         await asyncio.sleep(2.05)
-        return [("0018",)]
+        return [("0019",)]
 
     fetch = connection.execute.return_value.fetchall
     fetch.side_effect = slow_read
     with TestClient(app) as client:
         assert client.get("/api/v1/ready").status_code == 200
         fetch.side_effect = None
-        for rows in ([], [("0017",)], [("0018",), ("0017",)]):
+        for rows in ([], [("0018",)], [("0019",), ("0018",)]):
             fetch.return_value = rows
             assert client.get("/api/v1/ready").status_code == 503
         for failure in (TimeoutError(), psycopg.OperationalError("fixture")):

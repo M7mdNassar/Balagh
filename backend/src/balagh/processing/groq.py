@@ -3,7 +3,9 @@
 import asyncio
 import base64
 import json
+import logging
 from io import BytesIO
+from time import monotonic
 from typing import Any
 
 import httpx2 as http
@@ -34,6 +36,15 @@ class Groq:
         self.headers = {"Authorization": f"Bearer {key}"}
 
     async def _post(self, endpoint: str, **kwargs: Any) -> dict[str, Any]:
+        started = monotonic()
+        model = (kwargs.get("json") or kwargs.get("data") or {}).get("model")
+        fields: dict[str, object] = {
+            "provider": "groq",
+            "model": model
+            if model in (ASR_MODEL, VISION_MODEL, ANALYSIS_MODEL, ANSWER_MODEL)
+            else "unknown",
+            "transport": "failed",
+        }
         try:
             async with self.client.stream(
                 "POST", BASE_URL + endpoint, headers=self.headers, **kwargs
@@ -47,11 +58,25 @@ class Groq:
             result: Any = json.loads(content)
             if not isinstance(result, dict):
                 raise ValueError
+            fields["transport"] = "received"
+            usage = result.get("usage")
+            if isinstance(usage, dict):
+                for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                    count = usage.get(key)
+                    if type(count) is int and 0 <= count <= 10_000_000:
+                        fields[key] = count
             return result
+        except AdapterError as exc:
+            fields["transport"] = exc.code
+            raise
         except http.RequestError:
             raise AdapterError("upstream_transport_error") from None
         except (ValueError, UnicodeError):
             raise AdapterError("invalid_provider_output") from None
+
+        finally:
+            fields["duration_ms"] = int((monotonic() - started) * 1000)
+            logging.getLogger(__name__).info("provider_request", extra={"fields": fields})
 
     async def structured(
         self,

@@ -299,6 +299,14 @@ def test_catalog_and_scope(release: Release) -> None:
         assert response.status_code == 201
     sign_in(client, "waterhead")
     assert client.get(admin + "/controls").status_code == 403
+    assert client.get(admin + "/operations").status_code == 403
+    assert client.get(admin + "/events").status_code == 403
+    assert (
+        client.post(
+            admin + "/notifications/" + keys[0], json={"action": "retry", "attempts": 3}
+        ).status_code
+        == 403
+    )
     assert client.get(reports_path).json() == []
     assert client.get(reports_path + "/export").json() == []
     assert client.get(reports_path + "/" + keys[0] + "/duplicates").status_code == 404
@@ -510,3 +518,86 @@ def test_policy_context(release: Release) -> None:
         conn.execute("UPDATE reports SET current_department_id=NULL WHERE id=%s", (keys[0],))
     assert client.post(f"{path}/{public}/retire").status_code == 204
     assert not evidence(keys[0])
+    stats = client.get("/api/v1/staff/admin/operations").json()
+    assert {a["operation"] for a in stats["agents"]} == {"triage", "priority", "location"}
+    assert all(a["runs"] == 3 for a in stats["agents"])
+    assert "التسرب" not in str(stats)
+
+
+def test_evidence_outage_is_advisory(release: Release) -> None:
+    from balagh.analysis.service import Analysis
+    from balagh.processing.jobs import Jobs
+
+    client, db, tenant, owner = release
+    keys = reports(release)
+    with psycopg.connect(owner) as conn:
+        conn.execute(
+            """INSERT INTO app_config(municipality_id,key,value,category)
+        VALUES (%s,'report_analysis_enabled','true','ai')""",
+            (tenant,),
+        )
+        conn.execute("UPDATE reports SET received_at=now() WHERE id=%s", (keys[0],))
+
+    def unavailable() -> Model:
+        raise RuntimeError("unavailable")
+
+    worker = Analysis(Jobs(db), encoder=unavailable)
+    assert asyncio.run(worker.reconcile()) == 3
+    assert asyncio.run(worker.process_one())
+    with psycopg.connect(owner) as conn:
+        row = conn.execute("SELECT report_id FROM ai_jobs WHERE status='SUCCEEDED'").fetchone()
+        assert row
+    result = client.get(f"/api/v1/staff/reports/{row[0]}/analysis").json()["analyses"][0]
+    assert result["status"] == "COMPLETE" and result["policy_state"] == "UNAVAILABLE"
+    assert result["sources"] == []
+    detail = client.get(f"/api/v1/staff/reports/{row[0]}").json()
+    assert detail["status"] == "UNDER_REVIEW" and detail["priority"] is None
+
+
+def test_operations(release: Release) -> None:
+    client, db, tenant, owner = release
+    reports(release)
+    admin = "/api/v1/staff/admin"
+    with psycopg.connect(owner) as conn:
+        jobs = conn.execute(
+            """INSERT INTO notification_jobs(municipality_id,recipient_citizen_id,
+          notification_type,idempotency_key,report_id,status,attempt_count,last_error,payload)
+          SELECT municipality_id,citizen_id,'SUBMITTED',reference,id,'DEAD',3,'rate_limited',
+          '{"private":"fixture"}' FROM reports WHERE municipality_id=%s RETURNING id""",
+            (tenant,),
+        ).fetchall()
+    data = client.get(admin + "/operations")
+    assert data.status_code == 200, data.text
+    assert data.json()["dead"][0]["error"] == "rate_limited"
+    assert len(data.json()["dead"]) == 3 and "private" not in data.text
+    for i, action in enumerate(["retry", "archive"]):
+        path = admin + "/notifications/" + str(jobs[i][0])
+        body = {"action": action, "attempts": 3}
+        assert client.post(path, json=dict(body, attempts=1)).status_code == 409
+        assert client.post(path, json=body).status_code == 204
+        assert client.post(path, json=body).status_code == 409
+    assert len(client.get(admin + "/operations").json()["dead"]) == 1
+    events = client.get(admin + "/events?action=notification").json()
+    assert {e["action"] for e in events} == {"NOTIFICATION_REQUEUED", "NOTIFICATION_ARCHIVED"}
+    assert "metadata" not in events[0]
+    from balagh.processing.jobs import Jobs, Queue
+
+    claim = asyncio.run(Jobs(db).claim(Queue.NOTIFICATION))
+    assert claim and claim.job_id == jobs[0][0] and claim.attempt == 4
+    with psycopg.connect(owner) as conn:
+        assert conn.execute(
+            "SELECT max_attempts FROM notification_jobs WHERE id=%s", (jobs[0][0],)
+        ).fetchone() == (6,)
+        assert conn.execute(
+            "SELECT count(*) FROM audit_logs WHERE metadata->>'revision'='0019'"
+            " AND metadata->>'direction'='upgrade'"
+        ).fetchone() == (1,)
+        conn.execute("SET LOCAL ROLE balagh_api")
+        assert (
+            conn.execute(
+                "UPDATE notification_jobs SET status='ARCHIVED' WHERE status='PENDING'"
+            ).rowcount
+            == 0
+        )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT payload FROM notification_jobs")

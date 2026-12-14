@@ -312,7 +312,11 @@ class Analysis:
             error = "invalid_provider_output"
         except AdapterError as failure:
             # The adapter's raw message is never retained.
-            error = "rate_limited" if failure.code == "rate_limited" else "provider_unavailable"
+            error = (
+                failure.code
+                if failure.code in {"rate_limited", "invalid_provider_output", "provider_timeout"}
+                else "provider_unavailable"
+            )
             retry = failure.transient
         status = (
             ("RETRY_PENDING" if retry and row["attempt_count"] < 3 else "FAILED")
