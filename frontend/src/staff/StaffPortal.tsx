@@ -657,6 +657,43 @@ function Review({
           </select>
           <p role="status">{label(selected.status === 'PENDING' ? selected.job_status : selected.status)}</p>
           {selected.summary_text && <p>{selected.summary_text}</p>}
+          {selected.sources?.length ? (
+            <section>
+              <h3>
+                {pick('مراجع لمراجعة التصنيف والأولوية', 'Evidence for classification and priority review')}
+              </h3>
+              <p>
+                {pick(
+                  'نصوص من المصادر للمقارنة بمقترحات الذكاء الاصطناعي. القرار للموظف.',
+                  'Compare these source passages with the AI suggestions. Staff decide.',
+                )}
+              </p>
+              {selected.sources.map((s, i) => (
+                <details id={'source-' + i} key={i}>
+                  <summary>
+                    {s.guidance
+                      ? pick('إرشاد غير رسمي', 'Unofficial guidance')
+                      : s.visibility === 'PUBLIC'
+                        ? pick('عام', 'Public')
+                        : pick('داخلي', 'Internal')}{' '}
+                    · <bdi>{s.title}</bdi> · §{s.ordinal + 1} · <bdi>{s.content_hash.slice(0, 8)}</bdi>
+                  </summary>
+                  <blockquote dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
+                    {s.content}
+                  </blockquote>
+                </details>
+              ))}
+            </section>
+          ) : (
+            selected.policy_state &&
+            selected.policy_state !== 'SKIPPED' && (
+              <p>
+                {selected.policy_state === 'UNAVAILABLE'
+                  ? pick('تعذّر استرجاع المراجع', 'Retrieval unavailable')
+                  : pick('لا يوجد مرجع متاح', 'No eligible reference available')}
+              </p>
+            )
+          )}
           <ul className="staff-agents">
             {selected.agents.map((agent) => (
               <li key={agent.name}>
@@ -679,6 +716,16 @@ function Review({
                 <span>{label(item.status)}</span>
               </div>
               <p>{item.reason}</p>
+              {item.suggestion_type !== 'LOCATION' &&
+                selected.sources?.map((s, i) => (
+                  <a
+                    key={i}
+                    href={'#source-' + i}
+                    onClick={() => document.getElementById('source-' + i)?.setAttribute('open', '')}
+                  >
+                    {pick('قارن بالمصدر', 'Compare with source')} · <bdi>{s.title}</bdi> §{s.ordinal + 1}{' '}
+                  </a>
+                ))}
               <p>
                 {t('عدم اليقين:')} {label(item.uncertainty)} {t('· الأدلة:')}{' '}
                 {item.evidence

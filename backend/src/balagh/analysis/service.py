@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from time import monotonic
 from typing import TypedDict
@@ -23,6 +24,8 @@ from balagh.analysis.contracts import (
     location,
     validate,
 )
+from balagh.analysis.policy import enrich
+from balagh.knowledge.service import Embedder
 from balagh.processing.adapters import AdapterError
 from balagh.processing.jobs import Claim, Jobs, Queue, while_leased
 
@@ -43,6 +46,7 @@ class GraphState(TypedDict):
     priority: str
     location: str
     aggregate: str
+    policy: DictRow | None
 
 
 class LeaseLost(Exception):
@@ -96,8 +100,14 @@ async def add_analysis(
 
 class Analysis:
     def __init__(
-        self, jobs: Jobs, model: Model | None = None, *, eligible_from: datetime | None = None
+        self,
+        jobs: Jobs,
+        model: Model | None = None,
+        *,
+        eligible_from: datetime | None = None,
+        encoder: Callable[[], Embedder] | None = None,
     ) -> None:
+        self.encoder = encoder
         self.eligible_from = eligible_from
         self.jobs = jobs
         self.database = jobs.database
@@ -170,6 +180,7 @@ class Analysis:
                 await connection.execute(
                     f"""
                 SELECT r.id AS report_id,r.municipality_id,r.description,r.category_id,r.priority,
+                       r.current_department_id,
                        r.area,r.location_text,r.location_confidence,r.latitude,r.longitude,
                        ({ENABLED} AND r.received_at >= coalesce(%s::timestamptz,
                   '-infinity')) AS enabled FROM reports r
@@ -230,6 +241,7 @@ class Analysis:
             "priority": "",
             "location": "",
             "aggregate": "",
+            "policy": None,
         }
 
     async def triage_node(self, state: GraphState) -> dict[str, str]:
@@ -241,11 +253,16 @@ class Analysis:
     async def location_node(self, state: GraphState) -> dict[str, str]:
         return {"location": await self._agent(state, "location")}
 
-    async def aggregate_node(self, state: GraphState) -> dict[str, str]:
+    async def aggregate_node(self, state: GraphState) -> DictRow:
         # Publication is transactional with the job outcome after the graph returns.
         if any(state[agent] == "RETRY_PENDING" for agent in AGENTS):
             return {"aggregate": "RETRY_PENDING"}
-        return {"aggregate": "COMPLETE"}
+        context = None
+        if self.encoder and "SUCCEEDED" in (state["triage"], state["priority"]):
+            context = await enrich(
+                self.database, state["snapshot"], self.encoder, state["analysis_id"]
+            )
+        return {"aggregate": "COMPLETE", "policy": context}
 
     async def _agent(self, state: GraphState, name: AgentName) -> str:
         claim = state["claim"]
@@ -321,7 +338,11 @@ class Analysis:
         return status
 
     async def _publish(
-        self, connection: AsyncConnection[DictRow], job: DictRow, reason: str | None
+        self,
+        connection: AsyncConnection[DictRow],
+        job: DictRow,
+        reason: str | None,
+        policy: DictRow | None = None,
     ) -> None:
         analysis_id = job["analysis_id"]
         await connection.execute(
@@ -348,7 +369,7 @@ class Analysis:
         if analysis is None:
             return
         inputs = analysis["snapshot"] or {}
-        providers = {}
+        providers = {"policy": policy} if policy else {}
         for node in successful:
             result = node["structured_result"]
             providers[node["agent_name"]] = {
@@ -407,7 +428,9 @@ class Analysis:
         )
         logger.info("analysis_finished job_id=%s status=%s", job["id"], status)
 
-    async def _finish(self, claim: Claim, reason: str | None = None) -> None:
+    async def _finish(
+        self, claim: Claim, reason: str | None = None, policy: DictRow | None = None
+    ) -> None:
         async with self.database.transaction() as connection:
             job = await self._lock_claim(connection, claim)
             retry = await (
@@ -436,7 +459,7 @@ class Analysis:
                     (reason or "agent_retry", delay, job["id"]),
                 )
             else:
-                await self._publish(connection, job, reason)
+                await self._publish(connection, job, reason, policy)
 
     async def finalize_expired(self) -> None:
         """Publish durable partial results when the last worker claim was abandoned."""
@@ -453,21 +476,22 @@ class Analysis:
             for job in rows:
                 await self._publish(connection, job, "lease_expired")
 
-    async def _execute(self, claim: Claim) -> str | None:
+    async def _execute(self, claim: Claim) -> tuple[str | None, DictRow | None]:
         state = await self._load_state(claim)
         if state is None:
-            return "analysis_disabled"
+            return "analysis_disabled", None
         with tracing_context(enabled=False):
             output = await self.graph.ainvoke(state)
-        return "agent_retry" if output["aggregate"] == "RETRY_PENDING" else None
+        return ("agent_retry" if output["aggregate"] == "RETRY_PENDING" else None), output["policy"]
 
     async def process_one(self) -> bool:
         claim = await self.jobs.claim(Queue.IMAGE, job_type="ORCHESTRATION")
         if claim is None:
             return False
+        policy = None
         try:
             try:
-                reason = await while_leased(self.jobs, claim, self._execute(claim))
+                reason, policy = await while_leased(self.jobs, claim, self._execute(claim))
             except TimeoutError:
                 reason = "provider_timeout"
             except (AdapterError, DatabaseError, LeaseLost):
@@ -479,7 +503,7 @@ class Analysis:
                     type(error).__name__,
                 )
                 reason = "analysis_execution_error"
-            await self._finish(claim, reason)
+            await self._finish(claim, reason, policy)
         except LeaseLost:
             logger.info("analysis_lease_lost job_id=%s", claim.job_id)
         except AdapterError as error:

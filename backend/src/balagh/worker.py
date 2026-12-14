@@ -174,10 +174,20 @@ async def main() -> None:
                 if dsn and settings.use_fixture_adapters:
                     analysis = Analysis(Jobs(Database(dsn.get_secret_value())))
                 elif dsn and settings.groq_api_key and settings.report_analysis_from:
+                    from balagh.knowledge.service import Embedder
+
+                    def local_model() -> Embedder:
+                        from balagh.knowledge.embeddings import shared
+
+                        directory = settings.balagh_embedding_model_dir
+                        assert directory
+                        return shared(directory)
+
                     analysis = Analysis(
                         Jobs(Database(dsn.get_secret_value())),
                         GroqReview(Groq(client, settings.groq_api_key.get_secret_value())),
                         eligible_from=settings.report_analysis_from,
+                        encoder=local_model if settings.balagh_embedding_model_dir else None,
                     )
                 else:
                     logger.warning("analysis_disabled_missing_configuration")

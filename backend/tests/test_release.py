@@ -459,3 +459,54 @@ def test_questions(release: Release) -> None:
         "select * from reports",
     ]:
         assert ask(text)["refused"]
+
+
+def test_policy_context(release: Release) -> None:
+    from balagh.analysis.service import Analysis
+    from balagh.processing.jobs import Jobs
+
+    client, db, tenant, owner = release
+    keys = reports(release)
+    path = "/api/v1/staff/library"
+    dept = client.post("/api/v1/staff/admin/departments", json={"name": "Water"}).json()["id"]
+    public = ""
+    for scope in ("PUBLIC", "INTERNAL"):
+        result = client.post(
+            path,
+            json={
+                "title": "Water " + scope,
+                "markdown": "# صفحة / Page 1\nالمياه وإصلاح التسرب حسب الأولوية",
+                "visibility": scope,
+                "department_id": dept if scope == "INTERNAL" else None,
+            },
+        )
+        doc = result.json()["id"]
+        if scope == "PUBLIC":
+            public = doc
+        assert client.post(f"{path}/{doc}/approve").status_code == 204
+        assert asyncio.run(index_one(db, Model(), VERSION))
+    with psycopg.connect(owner) as conn:
+        conn.execute(
+            """INSERT INTO app_config(municipality_id,key,value,category)
+            VALUES (%s,'report_analysis_enabled','true','ai')""",
+            (tenant,),
+        )
+        conn.execute("UPDATE reports SET current_department_id=%s WHERE id=%s", (dept, keys[0]))
+    worker = Analysis(Jobs(db), encoder=Model)
+    assert asyncio.run(worker.reconcile()) == 3
+    for _ in keys:
+        assert asyncio.run(worker.process_one())
+
+    def evidence(key: str) -> list[str]:
+        res = client.get(f"/api/v1/staff/reports/{key}/analysis")
+        assert res.status_code == 200, res.text
+        analysis = res.json()["analyses"][0]
+        assert analysis["status"] == "COMPLETE"
+        return sorted(item["visibility"] for item in analysis["sources"])
+
+    assert evidence(keys[0]) == ["INTERNAL", "PUBLIC"]
+    assert evidence(keys[1]) == ["PUBLIC"]
+    with psycopg.connect(owner) as conn:
+        conn.execute("UPDATE reports SET current_department_id=NULL WHERE id=%s", (keys[0],))
+    assert client.post(f"{path}/{public}/retire").status_code == 204
+    assert not evidence(keys[0])

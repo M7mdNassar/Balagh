@@ -70,10 +70,10 @@ def interpret(
     periods = set()
     for period, phrases in PERIODS.items():
         for phrase in phrases:
-            key = " " + " ".join(words(phrase)) + " "
-            if key in tokens:
+            phrase_key = " " + " ".join(words(phrase)) + " "
+            if phrase_key in tokens:
                 periods.add(period)
-                tokens = tokens.replace(key, " ")
+                tokens = tokens.replace(phrase_key, " ")
     if len(periods) > 1:
         return None
     if periods:
