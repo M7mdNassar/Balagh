@@ -97,6 +97,8 @@ def test_citizen_tracking_with_restricted_api(
         detail = client.get(path)
         assert detail.headers["Cache-Control"] == "no-store"
         assert detail.json()["resolution"] == "ملخص عام"
+        assert (detail.json()["latitude"], detail.json()["longitude"]) == (32, 35)
+        assert "latitude" not in client.get("/api/v1/citizen/reports").json()[0]
         assert "Private data" not in detail.text
         assert (
             client.post(path + "/feedback", json={"rating": 5}, headers=ORIGIN).status_code == 204

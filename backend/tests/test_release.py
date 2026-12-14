@@ -200,6 +200,53 @@ def test_metrics(release: Release) -> None:
         ).fetchone() == (3,)
 
 
+def test_hotspot_scope_and_threshold(release: Release) -> None:
+    from datetime import date, timedelta
+
+    client, _, tenant, owner = release
+    reports(release)
+    path = "/api/v1/staff/analytics"
+    today = date.today()
+    dates = dict(start=str(today - timedelta(days=2)), end=str(today + timedelta(days=1)))
+    with psycopg.connect(owner) as conn:
+        dept = conn.execute(
+            "INSERT INTO departments(municipality_id,name) VALUES (%s,'Field') RETURNING id",
+            (tenant,),
+        ).fetchone()
+        assert dept
+        conn.execute(
+            """UPDATE reports SET current_department_id=%s,latitude=32.1212,longitude=35.2544
+               WHERE reference IN ('BLG-1','BLG-2')""",
+            (dept[0],),
+        )
+        conn.execute("UPDATE reports SET latitude=32.119,longitude=35.25 WHERE reference='BLG-3'")
+        for role in ("HEAD", "EMPLOYEE"):
+            conn.execute(
+                """INSERT INTO staff_accounts
+                   (municipality_id,username,full_name,role,department_id,password_hash)
+                   VALUES(%s,%s,'Test',%s,%s,%s)""",
+                (tenant, "geo" + role.lower(), role, dept[0], PASSWORDS.hash("fixture password")),
+            )
+    expected = [{"label": "32.12, 35.25", "reports": 3}]
+    assert client.post(path, json=dates).json()["results"]["geographic_aggregation"] == expected
+    for filters in (
+        dict(department=str(dept[0])),
+        dict(category=str(tenant)),
+        dict(start="2000-01-01", end="2000-01-02"),
+    ):
+        result = client.post(path, json={**dates, **filters}).json()
+        assert result["results"]["geographic_aggregation"] == []
+    sign_in(client, "geohead")
+    assert client.post(path, json=dates).json()["results"]["geographic_aggregation"] == []
+    with psycopg.connect(owner) as conn:
+        conn.execute(
+            "UPDATE reports SET current_department_id=%s WHERE reference='BLG-3'", (dept[0],)
+        )
+    assert client.post(path, json=dates).json()["results"]["geographic_aggregation"] == expected
+    sign_in(client, "geoemployee")
+    assert client.post(path, json=dates).status_code == 403
+
+
 def test_catalog_and_scope(release: Release) -> None:
     from balagh.processing.jobs import Jobs
 

@@ -141,7 +141,7 @@ async def owned(
     row = await (
         await conn.execute(
             """SELECT id,municipality_id,citizen_id,reference,status,received_at,closure_type,
-                  information_prompt,public_resolution FROM reports
+                  information_prompt,public_resolution,latitude,longitude FROM reports
            WHERE municipality_id=%s AND citizen_id=%s AND id=%s"""
             + (" FOR UPDATE" if lock else ""),
             (actor["municipality_id"], actor["citizen_id"], report_id),
@@ -188,6 +188,8 @@ async def detail(report_id: UUID, request: Request) -> DictRow:
             "status": report["status"],
             "received_at": report["received_at"],
             "history": history,
+            "latitude": report["latitude"],
+            "longitude": report["longitude"],
             "information_prompt": report["information_prompt"]
             if report["status"] == "NEEDS_INFORMATION"
             else None,

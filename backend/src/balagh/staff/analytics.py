@@ -81,8 +81,8 @@ QUERIES = {
        FROM selected WHERE due<now() GROUP BY status""",
     "geographic_aggregation": """SELECT concat(round(latitude::numeric,2),', ',
        round(longitude::numeric,2)) AS label,count(*) AS reports FROM selected
-       WHERE latitude IS NOT NULL GROUP BY label HAVING count(*)>=3
-       ORDER BY reports DESC LIMIT 60""",
+       WHERE latitude IS NOT NULL AND longitude IS NOT NULL GROUP BY label HAVING count(*)>=3
+       ORDER BY reports DESC,label LIMIT 60""",
     "category_distribution": """SELECT category AS label,count(*) FILTER(WHERE current) AS reports,
        count(*) FILTER(WHERE NOT current) AS previous,
        round(100.0*count(*) FILTER(WHERE current)
