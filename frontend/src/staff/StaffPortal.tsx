@@ -1,7 +1,9 @@
 import { t, pick, useLanguage, locale, LanguageSwitch, catalogName } from '../i18n'
+import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useLocation, useMatch } from 'react-router'
 import { ReportMap } from '../ReportMap'
+import { csvCell } from './csv'
 import Analytics from './Analytics'
 import Library from './Library'
 import Admin from './Admin'
@@ -246,6 +248,132 @@ function Overview() {
   )
 }
 
+function Exports({ path }: { path: string }) {
+  const [busy, setBusy] = useState(false)
+  const [error, fail] = useState('')
+  async function download() {
+    setBusy(true)
+    fail('')
+    try {
+      const rows = await api<
+        Pick<QueueReport, 'reference' | 'status' | 'priority' | 'category' | 'received_at' | 'overdue'>[]
+      >('/staff/reports/export?' + path)
+      const values = [
+        [
+          t('الرقم المرجعي'),
+          t('الحالة'),
+          pick('التصنيف', 'Category'),
+          pick('الأولوية', 'Priority'),
+          pick('الاستلام', 'Received'),
+          t('متأخر'),
+        ],
+        ...rows.map((r) => [
+          r.reference,
+          label(r.status),
+          catalogName(r.category),
+          label(r.priority),
+          r.received_at,
+          r.overdue ? pick('نعم', 'Yes') : pick('لا', 'No'),
+        ]),
+      ]
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(
+        new Blob(['\uFEFF' + values.map((row) => row.map(csvCell).join(',')).join('\r\n')], {
+          type: 'text/csv;charset=utf-8',
+        }),
+      )
+      link.download = 'balagh-reports.csv'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    } catch (e) {
+      fail(
+        e instanceof ApiError && e.status === 422
+          ? pick('قلّل النتائج إلى ألف بلاغ أو أقل', 'Narrow results to 1,000 reports or fewer')
+          : message(e),
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <button disabled={busy} onClick={download}>
+        {pick('تنزيل النتائج المصفاة', 'Download filtered results')} · CSV
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </>
+  )
+}
+
+function PrintSummary({ id }: { id: string }) {
+  const [summary, setSummary] = useState<Report>()
+  const [error, fail] = useState('')
+  useEffect(() => {
+    if (!summary) return
+    const prior = document.title
+    document.title = summary.reference
+    const reset = () => setSummary(undefined)
+    window.addEventListener('afterprint', reset)
+    try {
+      window.print()
+    } catch {
+      reset()
+      fail(pick('تعذّرت الطباعة', 'Printing unavailable'))
+    }
+    return () => {
+      document.title = prior
+      window.removeEventListener('afterprint', reset)
+    }
+  }, [summary])
+  return (
+    <>
+      <button
+        onClick={async () => {
+          fail('')
+          try {
+            setSummary(await api<Report>('/staff/reports/' + id))
+          } catch (e) {
+            fail(message(e))
+          }
+        }}
+      >
+        {pick('طباعة أو حفظ بصيغة PDF', 'Print or save as PDF')}
+      </button>
+      {error && <span role="alert">{error}</span>}
+      {summary &&
+        createPortal(
+          <article className="print-summary">
+            <h1>{pick('بلاغ · ملخص البلاغ', 'Balagh · Report summary')}</h1>
+            <p>
+              <bdi dir="ltr">{summary.reference}</bdi> · {date(summary.received_at)}
+            </p>
+            <p>
+              {t('التصنيف الرسمي')} · {catalogName(summary.category)}
+            </p>
+            <p>
+              {t('الحالة الرسمية')} · {label(summary.status)}
+            </p>
+            <p>
+              {t('الأولوية الرسمية')} · {label(summary.priority)}
+            </p>
+            <p>
+              {pick('القسم', 'Department')} · {summary.assignment?.department ?? '—'}
+            </p>
+            <h2>{pick('سجل الحالات', 'Status history')}</h2>
+            <ol>
+              {summary.history.map((event, i) => (
+                <li key={i}>
+                  {date(event.created_at)} · {label(event.new_status)}
+                </li>
+              ))}
+            </ol>
+          </article>,
+          document.body,
+        )}
+    </>
+  )
+}
+
 function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => void }) {
   const offset = useQueueOffset()
   const location = useLocation()
@@ -257,6 +385,7 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
   return (
     <section className="staff-card">
       <h1>{t('قائمة البلاغات')}</h1>
+      {data && <Exports path={params.toString()} />}
       <form
         key={location.search}
         className="staff-actions filters"
@@ -1040,6 +1169,7 @@ function Detail({
           >
             {t('نسخ الرقم المرجعي')}
           </button>
+          <PrintSummary id={reportId} />
           {copyStatus && <span role="status">{copyStatus}</span>}
         </div>
         {data.assignment && (

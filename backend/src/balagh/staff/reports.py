@@ -69,6 +69,7 @@ async def authorized_report(
     return row
 
 
+@router.get("/export", name="queue_export")
 @router.get("")
 async def report_queue(
     request: Request,
@@ -90,17 +91,29 @@ async def report_queue(
             "unassigned": "status='ACCEPTED' AND current_employee_id IS NULL",
         }[view]
         direction = "DESC" if order == "new" else "ASC"
-        return await (
+        exporting = request.scope["route"].name == "queue_export"
+        fields = "reference,status,category,priority,received_at,overdue" if exporting else "*"
+        rows = await (
             await connection.execute(
-                f"""SELECT * FROM (SELECT {REPORT_COLUMNS} FROM reports r
+                f"""SELECT {fields} FROM (SELECT {REPORT_COLUMNS} FROM reports r
                 JOIN issue_categories cat ON cat.id=r.category_id
                 WHERE {scope(actor)}) queue WHERE {condition}
                   AND (%s='' OR status=%s)
                   AND strpos(lower(reference||' '||category),lower(%s))>0
-                ORDER BY received_at {direction},id LIMIT 50 OFFSET %s""",
-                (*scope_args(actor), state, state, q.strip(), offset),
+                ORDER BY received_at {direction},id LIMIT %s OFFSET %s""",
+                (
+                    *scope_args(actor),
+                    state,
+                    state,
+                    q.strip(),
+                    1001 if exporting else 50,
+                    0 if exporting else offset,
+                ),
             )
         ).fetchall()
+        if len(rows) > 1000:
+            raise HTTPException(422, "Narrow the queue to 1000 reports")
+        return rows
 
 
 @router.get("/overview")

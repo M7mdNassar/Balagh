@@ -294,6 +294,7 @@ def test_catalog_and_scope(release: Release) -> None:
     sign_in(client, "waterhead")
     assert client.get(admin + "/controls").status_code == 403
     assert client.get(reports_path).json() == []
+    assert client.get(reports_path + "/export").json() == []
     assert client.get(reports_path + "/" + keys[0] + "/duplicates").status_code == 404
     assert (
         client.post(
@@ -304,6 +305,12 @@ def test_catalog_and_scope(release: Release) -> None:
     )
     sign_in(client, "roadhead")
     assert len(client.get(reports_path).json()) == 3
+    export = reports_path + "/export?state=UNDER_REVIEW&view=open&order=old&offset=50"
+    rows = client.get(export).json()
+    assert [r["reference"] for r in rows] == ["BLG-1", "BLG-2", "BLG-3"]
+    assert set(rows[0]) == {"reference", "category", "received_at", "priority", "status", "overdue"}
+    assert client.get(export + "&q=BLG-2").json() == rows[1:2]
+    assert client.get(reports_path + "/export?view=verification").json() == []
     detail = client.get(reports_path + "/" + keys[0])
     assert detail.status_code == 200 and detail.json()["notes"][0]["body"] == "Internal only"
 
@@ -408,3 +415,41 @@ def test_employee_guidance(release: Release) -> None:
             "UPDATE knowledge_editions SET state='RETIRED' WHERE operator_guidance IS NOT NULL"
         )
     assert client.get(url).json() == {"state": "READY", "hits": [], "answer": None}
+
+
+def test_questions(release: Release) -> None:
+    from datetime import date, timedelta
+
+    from psycopg.rows import DictRow
+
+    client, _, _, _ = release
+    reports(release)
+
+    def ask(question: str) -> DictRow:
+        answer = client.post(
+            "/api/v1/staff/analytics",
+            json={
+                "question": question,
+                "start": str(date.today() - timedelta(days=2)),
+                "end": str(date.today() + timedelta(days=1)),
+            },
+        )
+        assert answer.status_code == 200, answer.text
+        return dict(answer.json())
+
+    for text, tool in [
+        ("Which department has the most overdue reports?", "department_overdue"),
+        ("ما متوسط وقت المراجعة؟", "timing"),
+        ("Which issue category increased this month?", "category_growth"),
+        ("أين تتركز بلاغات الطرق؟", "geographic_aggregation"),
+        ("How many road reports did we receive?", "report_statistics"),
+    ]:
+        assert list(ask(text)["results"]) == [tool]
+    for text in [
+        "reports for Sam",
+        "reports or ratings and timing",
+        "كم عدد بلاغات المياه؟",
+        "show reports today last month",
+        "select * from reports",
+    ]:
+        assert ask(text)["refused"]

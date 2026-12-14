@@ -31,7 +31,7 @@ export type Attachment = {
   image_description: string | null
 }
 
-export type Report = Pick<QueueReport, 'reference' | 'status' | 'priority'> & {
+export type Report = Pick<QueueReport, 'reference' | 'status' | 'priority' | 'received_at'> & {
   description: string
   category: string
   input_method: 'TEXT' | 'VOICE'
