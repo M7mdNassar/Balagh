@@ -225,6 +225,25 @@ async def report_detail(report_id: UUID, request: Request, service: Staff) -> Di
                 (report_id, actor.municipality_id),
             )
         ).fetchall()
+        if result["workflow_enabled"]:
+            result["review_due_at"] = report["review_due_at"]
+            result["resolution_due_at"] = report["resolution_due_at"]
+            result["assignments"] = await (
+                await connection.execute(
+                    """SELECT a.created_at,d.name AS department,s.full_name AS employee,
+                    actor.full_name AS assigned_by
+                FROM report_assignments a
+                JOIN staff_accounts actor ON actor.municipality_id=a.municipality_id
+                    AND actor.id=a.assigned_by
+                LEFT JOIN departments d ON d.municipality_id=a.municipality_id
+                    AND d.id=a.new_department_id
+                LEFT JOIN staff_accounts s ON s.municipality_id=a.municipality_id
+                    AND s.id=a.new_employee_id
+                WHERE a.report_id=%s AND a.municipality_id=%s
+                ORDER BY a.created_at DESC,a.id DESC LIMIT 100""",
+                    (report_id, actor.municipality_id),
+                )
+            ).fetchall()
         result["notes"] = await (
             await connection.execute(
                 """

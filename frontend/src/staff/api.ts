@@ -43,6 +43,14 @@ export type Report = Pick<QueueReport, 'reference' | 'status' | 'priority' | 're
   history: { new_status: string; created_at: string; reason: string | null }[]
   notes: { body: string; created_at: string }[]
   assignment?: { department: string; employee: string | null } | null
+  assignments?: {
+    created_at: string
+    department: string | null
+    employee: string | null
+    assigned_by: string
+  }[]
+  review_due_at?: string | null
+  resolution_due_at?: string | null
   workflow_enabled?: boolean
 }
 

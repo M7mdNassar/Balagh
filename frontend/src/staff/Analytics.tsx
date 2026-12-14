@@ -11,6 +11,7 @@ type Filter = {
   department: string | null
   category: string | null
   question: string
+  period?: string | null
 }
 type Value = number | string | null
 type Row = Record<string, Value>
@@ -88,7 +89,8 @@ function exportFile(data: Output) {
       type: 'text/csv;charset=utf-8',
     }),
   )
-  link.download = 'balagh-' + start + '-' + end + '.csv'
+  link.download =
+    'balagh-' + (data.filters.period ? data.filters.period + '-' : '') + start + '-' + end + '.csv'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
@@ -130,6 +132,7 @@ export default function Analytics({ identity }: { identity: Identity }) {
             const fields = new FormData(e.currentTarget)
             const value = (key: string) => String(fields.get(key) ?? '')
             const next = {
+              period: (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') || null,
               start: value('start'),
               end: value('end'),
               department: value('department') || null,
@@ -183,7 +186,19 @@ export default function Analytics({ identity }: { identity: Identity }) {
             ))}
           </datalist>
           <button disabled={dashboard.isFetching}>{pick('عرض النتائج', 'Show results')}</button>
+          <button disabled={dashboard.isFetching} value="week">
+            {pick('تقرير آخر سبعة أيام مكتملة', 'Report · last 7 complete days')}
+          </button>
+          <button disabled={dashboard.isFetching} value="month">
+            {pick('تقرير الشهر السابق', 'Report · previous month')}
+          </button>
         </form>
+        <p>
+          {pick(
+            'تستخدم التقارير الدورية القسم والتصنيف فقط وتستبعد أسماء الموظفين.',
+            'Periodic reports use the department and category filters and exclude employee names.',
+          )}
+        </p>
         <p>
           {pick(
             'تُسجّل الأسئلة للتدقيق. لا تكتب بيانات شخصية.',
@@ -204,6 +219,22 @@ export default function Analytics({ identity }: { identity: Identity }) {
         )}
         {data && !data.refused && (
           <>
+            {data.filters.period && (
+              <section aria-live="polite">
+                <h2>
+                  {data.filters.period === 'month'
+                    ? pick('التقرير الشهري', 'Monthly management report')
+                    : pick('التقرير الأسبوعي', 'Weekly management report')}
+                </h2>
+                <p>{summary('date_range_comparison', data.results.date_range_comparison)}</p>
+                <p>
+                  {name('overdue_reports')} ·{' '}
+                  {data.results.overdue_reports.reduce((total, row) => total + Number(row.reports), 0)}
+                </p>
+                <p>{summary('timing', data.results.timing)}</p>
+                <p>{summary('feedback_analysis', data.results.feedback_analysis)}</p>
+              </section>
+            )}
             <h2>{data.filters.question || pick('النتائج', 'Results')}</h2>
             <p>
               <bdi>

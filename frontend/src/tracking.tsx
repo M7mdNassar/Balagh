@@ -1,4 +1,4 @@
-import { t, useLanguage, locale, LanguageSwitch, catalogName } from './i18n'
+import { t, pick, useLanguage, locale, LanguageSwitch, catalogName } from './i18n'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -95,7 +95,11 @@ function Report({ reportId }: { reportId: string }) {
           )}
           {query.data.resolution && (
             <section>
-              <h2>{t('نتيجة المعالجة')}</h2>
+              <h2>
+                {query.data.status === 'REJECTED'
+                  ? pick('سبب الرفض', 'Reason for rejection')
+                  : t('نتيجة المعالجة')}
+              </h2>
               <p>{query.data.resolution}</p>
             </section>
           )}

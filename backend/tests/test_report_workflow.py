@@ -162,7 +162,11 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
         )
         version = move("review", version + 1, admin)
         version = move("accept", version, admin, department_id=str(department))
-        assert client.get(path).json()["current_employee_id"] is None
+        initial = client.get(path).json()
+        assert initial["current_employee_id"] is None
+        assert initial["assignments"][0]["department"] == "Roads"
+        assert initial["assignments"][0]["employee"] is None
+        assert initial["resolution_due_at"]
         assert {row["id"] for row in client.get(f"{path}/workflow").json()["employees"]} == {
             employee_id,
             str(other[0]),
@@ -212,6 +216,7 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
             version += 1
             detail = client.get(path).json()
             assert detail["status"] == state and detail["current_employee_id"] == employee_id
+            assert len(detail["assignments"]) == 3
             with psycopg.connect(owner_dsn) as conn:
                 after = conn.execute(
                     "SELECT review_due_at,resolution_due_at,information_due_at "

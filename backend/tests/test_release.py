@@ -163,9 +163,17 @@ def test_duplicates(release: Release) -> None:
     assert result.status_code == 200, result.text
     assert len(result.json()["candidates"]) == 2
     assert result.json()["candidates"][0]["semantic"] is None
+    controls = "/api/v1/staff/admin/ai"
+    original = client.get(controls).json()["controls"]
+    paused = dict(original, disabled=["semantic"])
+    assert client.put(controls, json=dict(previous=original, updated=paused)).status_code == 204
+    assert not asyncio.run(embed(db, Model()))
+    assert client.put(controls, json=dict(previous=paused, updated=original)).status_code == 204
     for _ in range(3):
         assert asyncio.run(embed(db, Model()))
     assert client.get(path).json()["candidates"][0]["semantic"] == 1
+    assert client.put(controls, json=dict(previous=original, updated=paused)).status_code == 204
+    assert client.get(path).json()["candidates"][0]["semantic"] is None
     body = {"version": 1, "candidate_version": 1, "candidate": first, "reason": "Checked records"}
     assert client.post(path, json=dict(body, action="reject")).status_code == 204
     assert len(client.get(path).json()["candidates"]) == 1
@@ -300,6 +308,8 @@ def test_catalog_and_scope(release: Release) -> None:
     sign_in(client, "waterhead")
     assert client.get(admin + "/controls").status_code == 403
     assert client.get(admin + "/operations").status_code == 403
+    assert client.get(admin + "/ai").status_code == 403
+    assert client.put(admin + "/ai", json={"previous": {}, "updated": {}}).status_code == 403
     assert client.get(admin + "/events").status_code == 403
     assert (
         client.post(
@@ -400,7 +410,8 @@ def test_employee_guidance(release: Release) -> None:
         return http.Response(
             200,
             json={
-                "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(payload)}}]
+                "usage": {"total_tokens": 43},
+                "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(payload)}}],
             },
         )
 
@@ -417,6 +428,10 @@ def test_employee_guidance(release: Release) -> None:
 
     url = ask()
     asyncio.run(process())
+    with psycopg.connect(owner) as conn:
+        assert conn.execute(
+            "SELECT tokens FROM ai_executions WHERE operation='employee' AND outcome='SUCCEEDED'"
+        ).fetchone() == (43,)
     result = client.get(url).json()
     assert result["answer"] == "ابتعد عن التسرب"
     assert result["hits"][0]["section"] == "السلامة"
@@ -601,3 +616,135 @@ def test_operations(release: Release) -> None:
         )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("SELECT payload FROM notification_jobs")
+
+
+def test_municipal_controls_and_shared_budget(release: Release) -> None:
+    from uuid import uuid4
+
+    from balagh.processing.adapters import AdapterError
+    from balagh.processing.groq import ANSWER_MODEL, ASR_MODEL
+    from balagh.processing.jobs import Jobs
+    from balagh.processing.usage import execution, tokens
+
+    client, worker, tenant, owner = release
+    web = Database(make_conninfo(owner, user="api_login"))
+    path = "/api/v1/staff/admin/ai"
+    jobs = Jobs(worker)
+    jobs.capabilities = {"citizen": True, "employee": False}
+    asyncio.run(jobs.sample(True))
+    current = client.get(path).json()
+    assert current["worker"]["fresh"] and current["worker"]["capabilities"]["citizen"]
+    update = {
+        "previous": current["controls"],
+        "updated": {"monthly_requests": 1, "disabled": ["vision"]},
+    }
+    assert client.put(path, json=update).status_code == 204
+    assert client.put(path, json=update).status_code == 409
+    assert client.put(path, json=dict(update, updated={"monthly_requests": -1})).status_code == 422
+
+    async def request(speech: bool) -> str:
+        try:
+            async with execution(
+                web if speech else worker,
+                tenant,
+                uuid4(),
+                "speech" if speech else "citizen",
+                ASR_MODEL if speech else ANSWER_MODEL,
+            ):
+                tokens.set(72)
+                await asyncio.sleep(0.02)
+                return "allowed"
+        except AdapterError as exc:
+            return exc.code
+
+    async def check() -> None:
+        assert sorted(await asyncio.gather(request(True), request(False))) == [
+            "allowed",
+            "monthly_limit",
+        ]
+        with pytest.raises(AdapterError, match="municipal_pause"):
+            async with execution(worker, tenant, uuid4(), "vision", "vision-model"):
+                pytest.fail("paused provider was reached")
+        with pytest.raises(ValueError):
+            async with execution(worker, tenant, uuid4(), "index"):
+                raise ValueError("synthetic private document")
+
+    asyncio.run(check())
+    data = client.get(path).json()
+    assert data["used"] == 1 and "private document" not in str(data)
+    assert sum(r["tokens"] or 0 for r in data["usage"]) == 72
+    assert {r["state"] for r in data["usage"]} == {"SUCCEEDED", "BLOCKED", "FAILED"}
+    with psycopg.connect(owner) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM audit_logs WHERE action='AI_CONTROLS_CHANGED'"
+        ).fetchone() == (1,)
+        conn.execute("SET LOCAL ROLE balagh_api")
+        assert conn.execute("UPDATE ai_executions SET outcome='FAILED'").rowcount == 0
+
+
+def test_management_and_public_outcome(release: Release) -> None:
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    client, _, _, owner = release
+    key = reports(release)[0]
+    today = datetime.now(ZoneInfo("Asia/Hebron")).date()
+    path = "/api/v1/staff/analytics"
+    for period in ["week", "month"]:
+        response = client.post(
+            path,
+            json=dict(start="2000-01-01", end="2000-01-02", question="All names", period=period),
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()
+        end = (today if period == "week" else today.replace(day=1)) - timedelta(days=1)
+        start = end - timedelta(days=6) if period == "week" else end.replace(day=1)
+        assert data["filters"]["start"] == str(start) and data["filters"]["end"] == str(end)
+        assert "employee_load" not in data["results"] and not data["filters"]["question"]
+    path = f"/api/v1/staff/reports/{key}"
+    for action, expected in [("reject", "public explanation"), ("reopen_rejected", None)]:
+        version = client.get(path + "/workflow").json()["version"]
+        response = client.post(
+            path + "/transitions",
+            json=dict(action=action, version=version, reason=expected or "internal only"),
+        )
+        assert response.status_code == 200, response.text
+        with psycopg.connect(owner) as conn:
+            assert conn.execute(
+                "SELECT public_resolution FROM reports WHERE id=%s", (key,)
+            ).fetchone() == (expected,)
+
+
+def test_vision_pause_and_quota_recovery(release: Release) -> None:
+    from balagh.processing.adapters import AdapterError
+    from balagh.processing.jobs import Jobs, Queue
+
+    client, db, tenant, owner = release
+    report = reports(release)[0]
+    with psycopg.connect(owner) as conn:
+        conn.execute(
+            """WITH media AS (
+          INSERT INTO report_attachments(municipality_id,report_id,storage_path,media_type,
+             mime_type,file_size,display_order)
+          VALUES (%s,%s,'private/fixture','IMAGE','image/jpeg',12,1)
+          RETURNING id, municipality_id,report_id)
+          INSERT INTO ai_jobs(municipality_id,report_id,attachment_id,idempotency_key)
+          SELECT municipality_id,report_id,id,'fixture-image' FROM media""",
+            (tenant, report),
+        )
+    jobs = Jobs(db)
+    path = "/api/v1/staff/admin/ai"
+    original = client.get(path).json()["controls"]
+    paused = dict(original, disabled=["vision"])
+    assert client.put(path, json=dict(previous=original, updated=paused)).status_code == 204
+    assert not asyncio.run(jobs.claim(Queue.IMAGE))
+    assert client.put(path, json=dict(previous=paused, updated=original)).status_code == 204
+    claim = asyncio.run(jobs.claim(Queue.IMAGE))
+    assert claim and claim.attempt == 1
+    assert asyncio.run(jobs.finish(claim, error=AdapterError("monthly_limit", transient=False)))
+    with psycopg.connect(owner) as conn:
+        assert conn.execute(
+            """SELECT status,attempt_count,lease_owner,run_after>now()
+            FROM ai_jobs WHERE id=%s""",
+            (claim.job_id,),
+        ).fetchone() == ("RETRY_PENDING", 0, None, True)
