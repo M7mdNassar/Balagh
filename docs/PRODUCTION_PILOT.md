@@ -6,6 +6,75 @@ from approval for remote inspection, GitHub publication, database changes, Rende
 deployment, webhook cutover, or hosted AI. Use synthetic reports for the first
 live rehearsal.
 
+## Phase 1 acceptance on 0018
+
+Use this section for the current pilot. Earlier rollout instructions describe
+previous releases. Skip migrations and knowledge imports.
+
+1. Once the PR merges, deploy the merged commit on Render. Keep the health
+   probe on `/api/v1/health` and compare its `X-Balagh-Release` with the SHA.
+   Verify `/api/v1/ready`. The five-second readiness budget includes connection
+   and version lookup. The `readiness_database` log separates connection and
+   query times. A successful query can still return an incompatible revision.
+2. Set `REPORT_WORKFLOW_ENABLED=true` on Render. Retain the 0018 settings
+   below, including matching analysis cutoffs. Check that the API startup
+   log shows workflow and ASR enabled and that tracking and questions are
+   available at `/api/v1/services`. Keep E5 and hosted answer generation on
+   the Mac. Leave Telegram registration unchanged.
+3. On the pilot Mac, run these commands together. Earlier worker releases
+   **also closed overdue reports** when workflow was enabled. The guard checks
+   for the new launcher before making any change to the private agent.
+
+```sh
+(
+  set -e
+  cd "/Users/mac/Cellula Projects/Balagh"
+  git switch main
+  git pull --ff-only
+  grep -q -- '--enable-auto-close' ops/local-worker/start.py || exit 1
+  agent="$HOME/.local/share/balagh/org.balagh.worker.plist"
+  args=$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments' "$agent")
+  case "$args" in *--enable-auto-close*) echo "Review closure settings first"; exit 1;; esac
+  balagh-worker stop
+  (cd backend && uv sync --locked --group migrations --group embeddings)
+  case "$args" in
+    *--enable-workflow*) ;;
+    *) /usr/libexec/PlistBuddy -c 'Add :ProgramArguments: string --enable-workflow' "$agent" ;;
+  esac
+  plutil -lint "$agent"
+  balagh-worker start
+  balagh-worker status
+)
+```
+
+Confirm a fresh worker sample in staff administration. The worker startup
+log should show `workflow=true` and `auto_close=false`. Stop manually with
+`balagh-worker stop`. Before reverting to older code, stop the worker and
+remove the workflow argument to prevent unexpected closures.
+
+Automatic closure requires both workflow and a **separate owner decision**.
+Keep `--enable-auto-close` absent. Enabling it can immediately close existing
+overdue NEEDS_INFORMATION reports as NO_RESPONSE in batches of 20, with audit
+and citizen notifications. Review the affected count again before approval.
+Pausing closure does not extend the reply deadline.
+
+### Live acceptance with synthetic reports
+
+Use an administrator, a head and two employees in one mapped department for
+reassignment. Use separate browser sessions. Leave real reports untouched.
+
+- Confirm a corrected voice draft, add a photo and location, receive one
+  reference and open personal tracking. Confirm AI suggestions are advisory.
+- Have the head review, accept and reassign. The assignee asks for information.
+  Use the bot's `/info` instruction. Verify the same employee and work state
+  return, with the resolution target shifted by the waiting time.
+- Resolve with evidence, request reopening, approve it and resolve again.
+  Verify as head with a public summary. Check notifications and feedback.
+- Check duplicate review with a second synthetic report. Ask a supported
+  public question with Telegram `/ask`, then an internal-only one. Confirm
+  abstention. Check authorized citations at `/staff/library`. Avoid personal
+  data in assistant questions. Record results on #17 without private payloads.
+
 ## Staff assistant release (0018)
 
 Production has already advanced from 0017 to 0018. Do not repeat the upgrade
@@ -16,7 +85,7 @@ starting the manual Mac worker. Check the release header and readiness.
 - On Render retain the existing Groq key for speech. Set `GROQ_ASR_ENABLED`,
   `CITIZEN_LIFECYCLE_ENABLED`, `CITIZEN_RAG_ENABLED` and `REPORT_ANALYSIS_ENABLED`
   to `true`. Use the exact Mac `REPORT_ANALYSIS_FROM` UTC value. Keep durable
-  processing and staff review on, fixtures off and the workflow flag unchanged.
+  processing and staff review on and fixtures off. Follow Phase 1 above for workflow.
 - On the Mac use the same lifecycle, citizen Q&A and analysis settings plus
   `EMPLOYEE_RAG_ENABLED=true`, `GROQ_VISION_ENABLED=true`, the existing key,
   E5 directory and private citizen prompt. The audited Jenin analysis switch

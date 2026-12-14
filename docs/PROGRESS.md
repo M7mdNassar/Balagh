@@ -1,5 +1,14 @@
 # Progress
 
+**14 December 2026 · [Phase 1 / #17](https://github.com/M7mdNassar/Balagh/issues/17)**
+The acceptance branch separates automatic closure from workflow scans, resumes
+assigned work after information requests and bounds the readiness query.
+Twelve distinct focused checks passed with local fixtures, including an end-to-end
+PostgreSQL 17 workflow through reassignment, evidence, reopening and feedback.
+Production inspection before cutover confirmed 0018 and the previous main
+release. The worker was polling with workflow off. Owner deployment, manual
+worker cutover and live acceptance remain pending. See the pilot runbook.
+
 **13 December 2026 · [#30](https://github.com/M7mdNassar/Balagh/issues/30)**
 Production Alembic 0018 and its upgrade audit are verified. Published nine
 owner-authorized unofficial staff editions with 118 local E5 vectors.

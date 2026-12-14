@@ -1,6 +1,13 @@
+import asyncio
 import selectors
 import subprocess
 import sys
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from balagh import worker
+from balagh.core.config import Settings
 
 
 def test_worker_lifecycle() -> None:
@@ -20,3 +27,26 @@ def test_worker_lifecycle() -> None:
         finally:
             if worker.poll() is None:
                 worker.kill()
+
+
+@pytest.mark.parametrize("workflow,auto_close", [(False, True), (True, False), (True, True)])
+def test_worker_closure_requires_both_switches(
+    monkeypatch: pytest.MonkeyPatch, workflow: bool, auto_close: bool
+) -> None:
+    assert not Settings().report_auto_close_enabled
+    stopped = asyncio.Event()
+    consumer = Mock()
+    consumer.jobs = AsyncMock()
+    consumer.jobs.notification_health.return_value = {}
+    consumer.process_one = AsyncMock(return_value=True)
+    close = AsyncMock()
+    monkeypatch.setattr(worker, "expire_drafts", AsyncMock())
+    monkeypatch.setattr(worker, "close_unanswered_reports", close)
+    monkeypatch.setattr(
+        worker, "purge_old_drafts", AsyncMock(side_effect=lambda *a, **kw: stopped.set())
+    )
+    asyncio.run(
+        worker.run(consumer, stopped, workflow_enabled=workflow, auto_close_enabled=auto_close)
+    )
+    consumer.jobs.sample.assert_awaited_once_with(workflow)
+    assert close.await_count == int(workflow and auto_close)

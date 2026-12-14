@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     report_analysis_from: AwareDatetime | None = None
     report_analysis_enabled: bool = False
     report_workflow_enabled: bool = False
+    report_auto_close_enabled: bool = False
     citizen_lifecycle_enabled: bool = False
     employee_rag_enabled: bool = False
     citizen_rag_enabled: bool = False

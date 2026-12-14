@@ -1003,15 +1003,41 @@ class Intake:
             if not has_written_landmark(normalize_arabic(text).casefold()):
                 return reply(tr("الموقع غير واضح. أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً."))
             fields.update(location_text=text, area=text, location_confidence="APPROXIMATE")
+        resume = "SUBMITTED"
+        if report["current_employee_id"]:
+            # The report lock covers the latest transition into this wait.
+            history = await (
+                await connection.execute(
+                    """SELECT previous_status FROM report_status_history
+                    WHERE municipality_id=%s AND report_id=%s AND new_status='NEEDS_INFORMATION'
+                    ORDER BY created_at DESC,id DESC LIMIT 1""",
+                    (self.municipality_id, report["id"]),
+                )
+            ).fetchone()
+            if not history or history["previous_status"] not in {"ACCEPTED", "IN_PROGRESS"}:
+                return reply(
+                    choose(
+                        "تعذّر استئناف العمل. راجع البلدية.",
+                        "Contact the municipality to resume work.",
+                    )
+                )
+            resume = history["previous_status"]
         if report["information_requested_at"]:
             pause = datetime.now(UTC) - report["information_requested_at"]
-            for target in ("review_due_at", "resolution_due_at"):
-                if report[target]:
-                    fields[target] = report[target] + pause
+            target = "review_due_at" if resume == "SUBMITTED" else "resolution_due_at"
+            if report[target]:
+                fields[target] = report[target] + pause
         await change_status(
-            connection, report, "SUBMITTED", action="INFO_PROVIDED", reason=notes, fields=fields
+            connection, report, resume, action="INFO_PROVIDED", reason=notes, fields=fields
         )
         await self._end_information(connection, citizen)
+        if resume != "SUBMITTED":
+            return reply(
+                choose(
+                    "حُفظت المعلومات الإضافية وعاد البلاغ إلى الموظف المسؤول.",
+                    "Your reply was saved and returned to the assigned employee.",
+                )
+            )
         return reply(tr("حُفظت المعلومات الإضافية وعاد البلاغ إلى قائمة المراجعة."))
 
     async def _end_information(self, connection: AsyncConnection[DictRow], citizen: UUID) -> None:
