@@ -113,7 +113,13 @@ def test_editions(release: Release) -> None:
     doc = publish("PUBLIC")
     assert len(lookup()) == 1
     assert asyncio.run(sources_active(db, tenant, [UUID(doc)]))
-    changed = publish("PUBLIC", doc)
+    assert (
+        client.post(
+            path, json={"title": "Copy", "visibility": "PUBLIC", "markdown": "# Guide\nالمياه"}
+        ).status_code
+        == 409
+    )
+    changed = publish("PUBLIC", doc, "معلومات المياه الجديدة")
     assert not asyncio.run(sources_active(db, tenant, [UUID(doc)]))
     assert len(lookup()) == 1
     assert client.post(f"{path}/{changed}/retire").status_code == 204
