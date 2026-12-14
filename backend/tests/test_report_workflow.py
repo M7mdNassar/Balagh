@@ -53,6 +53,18 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
         ).fetchone()
         assert row is not None
         employee_id = str(row[0])
+        conn.execute(
+            """INSERT INTO staff_accounts (municipality_id,username,full_name,password_hash,role,
+            department_id) VALUES (%s,'head','Head',%s,'HEAD',%s)""",
+            (tenant, digest, department),
+        )
+        other = conn.execute(
+            """INSERT INTO staff_accounts (municipality_id,username,full_name,password_hash,role,
+            department_id) VALUES (%s,'alternate','Alternate',%s,'EMPLOYEE',%s) RETURNING id""",
+            (tenant, digest, department),
+        ).fetchone()
+        assert other
+        conn.execute("UPDATE issue_categories SET requires_evidence=true")
 
     api_dsn = make_conninfo(owner_dsn, user="api_login")
     web_db = Database(api_dsn)
@@ -68,6 +80,7 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
             DisabledASR(),
             tenant,
             report_workflow_enabled=True,
+            tracking_origin="https://testserver",
         ),
         consumer,
     )
@@ -80,9 +93,14 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
         "ALLOWED_ORIGINS": "https://testserver",
         "SESSION_SECRET": "x" * 32,
         "REPORT_WORKFLOW_ENABLED": "true",
+        "CITIZEN_LIFECYCLE_ENABLED": "true",
+        "SUPABASE_URL": "https://fixture.invalid",
+        "SUPABASE_SECRET_KEY": "fixture",
+        "PRIVATE_MEDIA_BUCKET": "fixture",
     }.items():
         monkeypatch.setenv(key, value)
 
+    monkeypatch.setattr("balagh.staff.workflow.SupabaseStorage", lambda *_: adapters)
     origin = {"Origin": "https://testserver"}
     with TestClient(app, base_url="https://testserver") as client:
         assert client.get("/api/v1/ready").status_code == 200
@@ -145,16 +163,83 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
         version = move("review", version + 1, admin)
         version = move("accept", version, admin, department_id=str(department))
         assert client.get(path).json()["current_employee_id"] is None
-        assert client.get(f"{path}/workflow").json()["employees"][0]["id"] == employee_id
+        assert {row["id"] for row in client.get(f"{path}/workflow").json()["employees"]} == {
+            employee_id,
+            str(other[0]),
+        }
+        head = login("head")
         assigned = client.post(
             f"{path}/assignments",
-            headers=admin,
-            json={"version": version, "employee_id": employee_id},
+            headers=head,
+            json={"version": version, "employee_id": str(other[0])},
+        )
+        assert assigned.status_code == 200
+        assigned = client.post(
+            f"{path}/assignments",
+            headers=head,
+            json={
+                "version": assigned.json()["version"],
+                "employee_id": employee_id,
+                "reason": "Shift change",
+            },
         )
         assert assigned.status_code == 200
         version = assigned.json()["version"]
+        old_employee = login("alternate")
+        assert (
+            client.post(
+                f"{path}/transitions",
+                headers=old_employee,
+                json={"action": "ask_information", "reason": "Who?", "version": version},
+            ).status_code
+            == 404
+        )
         employee = login("employee")
-        version = move("start_work", version, employee)
+        for offset, state in [(13, "ACCEPTED"), (16, "IN_PROGRESS")]:
+            if state == "IN_PROGRESS":
+                version = move("start_work", version, employee)
+            assert "ask_information" in client.get(f"{path}/workflow").json()["actions"]
+            with psycopg.connect(owner_dsn) as conn:
+                before = conn.execute(
+                    "SELECT review_due_at, resolution_due_at FROM reports WHERE id=%s",
+                    (report["id"],),
+                ).fetchone()
+            version = move("ask_information", version, employee, reason="ما لون الباب؟")
+            assert client.get(path).json()["status"] == "NEEDS_INFORMATION"
+            assert "الباب" in post(client, offset, text=f"/info {reference}")["text"]
+            assert "الموظف" in post(client, offset + 1, text="أزرق")["text"]
+            assert post(client, offset + 1, text="أزرق") == {"ok": True}
+            version += 1
+            detail = client.get(path).json()
+            assert detail["status"] == state and detail["current_employee_id"] == employee_id
+            with psycopg.connect(owner_dsn) as conn:
+                after = conn.execute(
+                    "SELECT review_due_at,resolution_due_at,information_due_at "
+                    "FROM reports WHERE id=%s",
+                    (report["id"],),
+                ).fetchone()
+            assert (
+                before
+                and after
+                and before[0] == after[0]
+                and after[1] > before[1]
+                and after[2] is None
+            )
+        assert (
+            client.post(
+                f"{path}/transitions",
+                headers=employee,
+                json={"action": "resolve", "version": version, "reason": "no evidence"},
+            ).status_code
+            == 409
+        )
+        for position in ("before", "after"):
+            assert (
+                client.post(
+                    f"{path}/evidence/{position}", headers=employee, content=adapters.files["image"]
+                ).status_code
+                == 204
+            )
         version = move("resolve", version, employee, reason="Private resolution note.")
         assert (
             client.post(
@@ -164,9 +249,38 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
             ).status_code
             == 403
         )
-        admin = login("admin")
-        move("verify", version, admin, reason="Private verification note.")
+        track = post(client, 20, text="/track")
+        token = track["reply_markup"]["inline_keyboard"][0][0]["url"].split("#t=")[1]
+        assert (
+            client.post(
+                "/api/v1/citizen/exchange", headers=origin, json={"token": token}
+            ).status_code
+            == 204
+        )
+        citizen = f"/api/v1/citizen/reports/{report['id']}"
+        assert (
+            client.post(
+                citizen + "/reopen", headers=origin, json={"reason": "Still damaged"}
+            ).status_code
+            == 204
+        )
+        head = login("head")
+        pending = client.get(f"{path}/workflow").json()["pending_reopen"]
+        reopened = client.post(
+            f"{path}/reopen/{pending['id']}",
+            headers=head,
+            json={"version": version, "approve": True, "reason": "Inspect again"},
+        )
+        assert reopened.status_code == 200
+        version = move("resolve", reopened.json()["version"], head, reason="Private second note.")
+        move("verify", version, head, reason="Private verification note.", public_summary="Fixed")
         assert client.get(path).json()["status"] == "CLOSED"
+        public = client.get(citizen)
+        assert public.json()["resolution"] == "Fixed" and "Private" not in public.text
+        assert (
+            client.post(citizen + "/feedback", headers=origin, json={"rating": 5}).status_code
+            == 204
+        )
         submit_report(40, unclear=True)
 
     with psycopg.connect(owner_dsn) as conn:
@@ -184,8 +298,10 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
     asyncio.run(drain())
     assert any("/info" in message and reference in message for _, message in adapters.deliveries)
     assert all("Private" not in message for _, message in adapters.deliveries)
+    assert sum("وصل ردك" in message for _, message in adapters.deliveries) == 2
+    assert sum("تم قبول البلاغ" in message for _, message in adapters.deliveries) == 1
     with psycopg.connect(owner_dsn) as conn:
-        assert conn.execute("SELECT count(*) FROM report_assignments").fetchone() == (2,)
+        assert conn.execute("SELECT count(*) FROM report_assignments").fetchone() == (3,)
         assert conn.execute(
             "SELECT count(*) FROM audit_logs WHERE action='AUTO_CLOSED'"
         ).fetchone() == (1,)

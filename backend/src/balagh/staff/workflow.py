@@ -48,7 +48,13 @@ REQUIRED_REASON = {
 }
 SOURCES = {
     "review": {"SUBMITTED"},
-    "ask_information": {"SUBMITTED", "UNDER_REVIEW", "NEEDS_INFORMATION"},
+    "ask_information": {
+        "SUBMITTED",
+        "UNDER_REVIEW",
+        "NEEDS_INFORMATION",
+        "ACCEPTED",
+        "IN_PROGRESS",
+    },
     "accept": {"UNDER_REVIEW"},
     "reject": {"UNDER_REVIEW"},
     "start_work": {"ACCEPTED"},
@@ -103,7 +109,7 @@ def require_enabled(request: Request) -> None:
 def staff_can(actor: Actor, action: Action) -> bool:
     if action in {"administrative_close", "reopen_rejected"}:
         return actor.role == "ADMIN"
-    return actor.role != "EMPLOYEE" or action in {"start_work", "resolve"}
+    return actor.role != "EMPLOYEE" or action in {"start_work", "resolve", "ask_information"}
 
 
 def can_assign(actor: Actor, report: DictRow) -> bool:
@@ -115,8 +121,11 @@ def can_transition(report: DictRow, action: Action) -> bool:
         return False
     if report["status"] not in SOURCES[action]:
         return False
-    if action == "ask_information" and report["status"] == "NEEDS_INFORMATION":
-        return report["information_due_at"] is None
+    if action == "ask_information":
+        if report["status"] == "NEEDS_INFORMATION":
+            return report["information_due_at"] is None
+        if report["status"] in {"ACCEPTED", "IN_PROGRESS"}:
+            return report["current_employee_id"] is not None
     return True
 
 

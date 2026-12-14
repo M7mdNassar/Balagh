@@ -26,6 +26,7 @@ async def run(
     stopped: asyncio.Event,
     *,
     workflow_enabled: bool = False,
+    auto_close_enabled: bool = False,
     separate_images: bool = False,
 ) -> None:
     jobs = consumer.jobs
@@ -56,7 +57,7 @@ async def run(
                     logger.warning("metrics_unavailable error=%s", type(error).__name__)
             if not stopped.is_set() and monotonic() >= next_cleanup:
                 next_cleanup = monotonic() + 60
-                if workflow_enabled:
+                if workflow_enabled and auto_close_enabled:
                     await close_unanswered_reports(jobs.database)
                 await purge_old_drafts(jobs.database, consumer.storage, stopped=stopped)
             outage_delay = 0
@@ -152,7 +153,16 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stopped.set)
-    logger.info("Worker started")
+    logger.info(
+        "Worker started",
+        extra={
+            "fields": {
+                "workflow": settings.report_workflow_enabled,
+                "auto_close": settings.report_workflow_enabled
+                and settings.report_auto_close_enabled,
+            }
+        },
+    )
     try:
         if not (settings.durable_processing_enabled or settings.report_analysis_enabled):
             await stopped.wait()
@@ -205,6 +215,7 @@ async def main() -> None:
                             consumer,
                             stopped,
                             workflow_enabled=settings.report_workflow_enabled,
+                            auto_close_enabled=settings.report_auto_close_enabled,
                             separate_images=separate_images,
                         )
                     )

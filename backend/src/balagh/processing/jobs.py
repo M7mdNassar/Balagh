@@ -71,7 +71,13 @@ def report_status_message(reference: str, payload: object) -> str:
         key = "DUPLICATE_LINKED"
     if key not in messages:
         raise AdapterError("invalid_report_notification", transient=False)
-    text = f"{messages[key]}" + tr("\nالرقم المرجعي: ") + f"{reference}"
+    message = messages[key]
+    if payload.get("reply_received") and status in {"ACCEPTED", "IN_PROGRESS"}:
+        message = choose(
+            "وصل ردك إلى الموظف المسؤول عن البلاغ.",
+            "Your reply reached the assigned employee.",
+        )
+    text = message + tr("\nالرقم المرجعي: ") + reference
     reason = payload.get("reason")
     if status in {"NEEDS_INFORMATION", "REJECTED"} and isinstance(reason, str):
         text += f"\n{reason[:600]}"

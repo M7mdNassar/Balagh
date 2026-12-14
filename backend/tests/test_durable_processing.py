@@ -147,7 +147,7 @@ def action(prompt: dict[str, Any], prefix: str) -> str:
     result = [
         row[0]["callback_data"]
         for row in prompt["reply_markup"]["inline_keyboard"]
-        if row[0]["callback_data"].startswith(prefix)
+        if row[0].get("callback_data", "").startswith(prefix)
     ]
     assert len(result) == 1
     return str(result[0])

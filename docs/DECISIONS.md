@@ -103,6 +103,20 @@ Groq for staff answers. Do not enter personal data or case details.
 The owner separately approved speech, vision, advisory analysis and public
 Q&A. Model availability does not authorize other data or tools.
 
+## Accepted Phase 1 decisions · 14 December 2026
+
+- SRS Table 3.1 allows assigned employees to request information. Table 5.2
+  only specifies pre-assignment requests. Preserve SUBMITTED on those replies.
+  For assigned ACCEPTED or IN_PROGRESS work, restore the previous state from
+  history under the report lock, retain the employee and pause only the
+  resolution clock. The existing audited notification transaction applies.
+- Separate the approval to run duplicate scans from approval to close
+  unanswered reports. The latter defaults off even when workflow is active.
+  This protects existing pilot records during rollout while keeping the
+  seven-day default and the SRS no-response behavior available by opt-in.
+- The two-second webhook target applies to intake. Readiness gets a separate
+  five-second deadline for a single version read with connection timing.
+
 ## Pending decisions
 
 | Question | Impact and decision point |

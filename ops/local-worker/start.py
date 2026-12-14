@@ -19,7 +19,10 @@ def main() -> None:
     parser.add_argument("--project-ref", required=True)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--enable-workflow", action="store_true")
+    parser.add_argument("--enable-auto-close", action="store_true")
     args = parser.parse_args()
+    if args.enable_auto_close and not args.enable_workflow:
+        parser.error("--enable-auto-close requires --enable-workflow")
     root = Path(__file__).resolve().parents[2]
     private = Path.home() / ".local/share/balagh"
     runtime_file = private / "production-runtime.env"
@@ -81,6 +84,7 @@ def main() -> None:
         DURABLE_PROCESSING_ENABLED="true",
         REPORT_ANALYSIS_ENABLED="false",
         REPORT_WORKFLOW_ENABLED="true" if args.enable_workflow else "false",
+        REPORT_AUTO_CLOSE_ENABLED="true" if args.enable_auto_close else "false",
         USE_FIXTURE_ADAPTERS="false",
         WORKER_LOG_FILE=str(private / "worker.jsonl"),
     )

@@ -120,6 +120,7 @@ async def change_status(
         report["id"],
         {
             "status": status,
+            "reply_received": action == "INFO_PROVIDED",
             "reason": citizen_reason,
             "closure_type": updates.get("closure_type"),
         },

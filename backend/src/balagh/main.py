@@ -3,6 +3,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from time import monotonic
 from typing import Literal
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ import httpx2 as http
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
+from psycopg import AsyncConnection
 from psycopg import Error as DatabaseError
 from pydantic import BaseModel
 from starlette.middleware.base import RequestResponseEndpoint
@@ -19,7 +21,6 @@ from starlette.staticfiles import StaticFiles
 from balagh.citizen import router as citizen_router
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
-from balagh.processing.database import Database
 from balagh.processing.runtime import build_runtime
 from balagh.processing.webhook import TelegramIngress
 from balagh.processing.webhook import router as telegram_router
@@ -181,13 +182,37 @@ async def readiness(request: Request) -> Health:
     dsn = settings.processing_database_url
     if not dsn:
         raise HTTPException(503, "Service unavailable")
+    # One fully qualified read avoids transaction setup and commit round trips.
+    started = monotonic()
+    connected = None
+    outcome = "unavailable"
     try:
-        async with asyncio.timeout(2), Database(dsn.get_secret_value()).transaction() as connection:
-            rows = await (
-                await connection.execute("SELECT version_num FROM alembic_version")
-            ).fetchall()
-    except (DatabaseError, TimeoutError):
+        async with asyncio.timeout(5):
+            async with await AsyncConnection.connect(
+                dsn.get_secret_value(), autocommit=True, connect_timeout=5
+            ) as connection:
+                connected = monotonic()
+                rows = await (
+                    await connection.execute(
+                        "SELECT version_num FROM public.alembic_version LIMIT 2"
+                    )
+                ).fetchall()
+        outcome = "ok"
+    except (DatabaseError, TimeoutError) as exc:
+        outcome = type(exc).__name__
         raise HTTPException(503, "Service unavailable") from None
+    finally:
+        finished = monotonic()
+        logging.getLogger(__name__).info(
+            "readiness_database",
+            extra={
+                "fields": {
+                    "connect_ms": int(((connected or finished) - started) * 1000),
+                    "query_ms": int((finished - connected) * 1000) if connected else None,
+                    "outcome": outcome,
+                }
+            },
+        )
     minimum = "0004"
     if (
         settings.report_workflow_enabled
@@ -197,7 +222,7 @@ async def readiness(request: Request) -> Health:
     ):
         minimum = max(SUPPORTED_SCHEMA_REVISIONS)
     revisions = {revision for revision in SUPPORTED_SCHEMA_REVISIONS if revision >= minimum}
-    if len(rows) != 1 or rows[0]["version_num"] not in revisions:
+    if len(rows) != 1 or rows[0][0] not in revisions:
         raise HTTPException(503, "Service unavailable")
     return Health()
 
