@@ -96,3 +96,43 @@ received-date cohort in Asia/Hebron. Geographic cells require at least three
 reports. The staff browser can export the returned aggregates without a
 background export service. Only the backend can authorize the tool and
 record its audit entry.
+
+## Phase 2 review candidate
+
+**SRS §8.12.** Both report list routes use the same authorization and filter
+query. The export projection covers all matching pages in one statement,
+rejects more than 1,000 rows and omits IDs, coordinates and free text.
+React produces quoted UTF-8 CSV. The print action reloads the scoped report
+and renders its reference, official fields, department and status timestamps
+in an isolated print view. Choose Save as PDF in the system dialog.
+Arabic and English questions select allowlisted aggregates with validated
+dates and category IDs. The read-only SQL role and audit path remain shared.
+Use the date inputs for other periods. Department rankings count assigned
+reports only. Growth compares the preceding equal interval.
+
+**SRS §§8.3 and 8.10.** An administrator can import text PDFs up to 5 MiB,
+40 pages and 32,000 extracted characters. Verify reading order, title,
+scope, expiration and page headings before approval. Rejecting a page
+rejects the file. For scans or ambiguous layouts use privately reviewed
+OCR text with page headings. No original file goes to the server. Draft
+creation serializes duplicate checks per municipality and scope. Approval
+uses the existing durable version job and atomic activation. New editions
+keep page and section chunks separate. Existing documents stay untouched.
+
+After successful analysis branches, local E5 retrieves a bounded selection
+using the report and suggested catalog labels. The worker retains document
+IDs, ordinals and digests in job metadata. The staff API rechecks scope,
+current department, publication and validity before returning source text.
+Compare the literal passage with the advisory reason. A topical match
+does not prove a recommendation. Telegram uses independently checked
+public citations and optional HTTPS links. No reference grants access.
+
+**SRS §§12.3–12.5.** Administrators can inspect seven-day job outcomes,
+attempts, errors and p95 durations, recent worker contact, incomplete
+analysis links and filtered audit events. Provider logs include model,
+transport outcome, latency and numeric usage when returned. They exclude
+request and response bodies. Dead letters can be archived or, when eligible,
+requeued for three further attempts. The write checks tenant, DEAD state,
+attempt number, administrator and CSRF, then audits in the same transaction.
+Superseded status events and blocked recipients are ineligible for dashboard
+retry. Delivery remains at least once.

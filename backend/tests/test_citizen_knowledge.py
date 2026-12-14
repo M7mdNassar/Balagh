@@ -169,7 +169,7 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
     owner = make_conninfo(**postgres)
     vector = "[" + ",".join(["1", *(["0"] * 383)]) + "]"
     with psycopg.connect(owner) as conn:
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0018",)
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0019",)
         conn.execute("SET LOCAL search_path=pg_catalog,public,extensions")
         conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
         conn.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")
@@ -298,3 +298,22 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
     with psycopg.connect(make_conninfo(owner, user="api_login")) as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("SELECT title FROM knowledge_documents")
+
+
+def test_reference_requires_source_and_validates_link() -> None:
+    from psycopg.rows import DictRow
+
+    from balagh.knowledge.service import public_reference
+
+    row: DictRow = dict(
+        title="Guide v2",
+        document_title="Guide",
+        number=2,
+        section="صفحة / Page 3",
+        content_hash="a" * 64,
+        source_url="https://example.org/guide",
+    )
+    reference = public_reference(row)
+    assert reference and "Page 3" in reference and "v2" in reference and "https://" in reference
+    assert "http:" not in (public_reference(dict(row, source_url="http://example.org")) or "")
+    assert not public_reference(dict(row, title=None))

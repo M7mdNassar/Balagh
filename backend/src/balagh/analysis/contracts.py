@@ -34,6 +34,7 @@ class Snapshot(BaseModel):
     categories: list[Category]
     images: list[ImageEvidence]
     missing_images: int = 0
+    current_department_id: UUID | None = None
 
     def evidence(self) -> set[str]:
         items = {"description", "category"}

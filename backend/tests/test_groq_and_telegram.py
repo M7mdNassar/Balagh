@@ -14,7 +14,13 @@ from balagh.processing.groq import ASR_MODEL, VISION_MODEL, Groq
 from balagh.processing.telegram import Input, Prompt
 
 
-def test_groq_media_models_and_validated_arabic() -> None:
+def test_groq_media_models_and_validated_arabic(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging
+    from unittest.mock import Mock
+
+    logged = Mock()
+    monkeypatch.setattr(logging.getLogger("balagh.processing.groq"), "info", logged)
+
     def upstream(request: http.Request) -> http.Response:
         assert request.url.host == "api.groq.com"
         if request.url.path.endswith("/audio/transcriptions"):
@@ -28,12 +34,13 @@ def test_groq_media_models_and_validated_arabic() -> None:
         return http.Response(
             200,
             json={
+                "usage": {"total_tokens": 120, "other": "sensitive"},
                 "choices": [
                     {
                         "message": {"content": '{"description":"صورة طريق"}'},
                         "finish_reason": "stop",
                     }
-                ]
+                ],
             },
         )
 
@@ -54,6 +61,9 @@ def test_groq_media_models_and_validated_arabic() -> None:
             assert error.value.transient
 
     asyncio.run(verify())
+    fields = [call.kwargs["extra"]["fields"] for call in logged.call_args_list]
+    assert fields[1]["total_tokens"] == 120 and fields[2]["transport"] == "rate_limited"
+    assert all(word not in str(fields) for word in ("fixture", "sensitive", "المدرسة", "صورة"))
 
 
 def test_ack_runs_while_webhook_processing_is_pending(monkeypatch: pytest.MonkeyPatch) -> None:

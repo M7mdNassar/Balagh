@@ -169,6 +169,14 @@ export default function Library({ identity }: { identity: Identity }) {
           <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
             {hit.quote || hit.content}
           </p>
+          {hit.quote && (
+            <details>
+              <summary>{pick('عرض المقطع الأصلي', 'View source passage')}</summary>
+              <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
+                {hit.content}
+              </p>
+            </details>
+          )}
         </blockquote>
       ))}
       {enabled && (
@@ -307,20 +315,26 @@ export default function Library({ identity }: { identity: Identity }) {
                   <input type="date" name="until" defaultValue={preview?.valid_until ?? ''} />
                 </label>
                 <label>
-                  {pick('استيراد ملف نصي', 'Import Markdown or text')}
+                  {pick(
+                    'استيراد نص أو PDF · راجع ترتيب الصفحات والنص قبل الاعتماد',
+                    'Import Markdown, text or PDF · check text and reading order before approval',
+                  )}
                   <input
                     type="file"
-                    accept=".md,.txt"
+                    accept=".md,.txt,.pdf"
+                    disabled={busy}
                     onChange={async (event) => {
                       const input = event.currentTarget,
                         file = input.files?.[0],
                         area = input.form?.elements.namedItem('markdown')
                       if (!file || !(area instanceof HTMLTextAreaElement)) return
+                      lock(true)
                       try {
-                        if (!/\.(txt|md)$/i.test(file.name) || file.size > 128000) throw Error()
-                        const body = new TextDecoder('utf-8', { fatal: true }).decode(
-                          await file.arrayBuffer(),
-                        )
+                        const pdf = /\.pdf$/i.test(file.name)
+                        if (!pdf && (!/\.(txt|md)$/i.test(file.name) || file.size > 128000)) throw Error()
+                        const body = pdf
+                          ? await (await import('./pdf')).extractPdf(file)
+                          : new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
                         if (!body.trim() || body.length > 32000 || body.includes('\0')) throw Error()
                         area.value = body
                         fail('')
@@ -328,10 +342,12 @@ export default function Library({ identity }: { identity: Identity }) {
                         input.value = ''
                         fail(
                           pick(
-                            'اختر ملفاً نصياً صالحاً حتى ٣٢٠٠٠ حرف.',
-                            'Choose valid UTF-8 text up to 32,000 characters.',
+                            'تعذر الاستخراج. استخدم PDF نصياً حتى ٥ ميغابايت و٤٠ صفحة أو نصاً مراجعاً حتى ٣٢٠٠٠ حرف. حوّل الصور إلى نص أولاً.',
+                            'Use a text PDF (5 MiB, 40 pages) or reviewed UTF-8 text (32,000 characters). OCR scans privately first.',
                           ),
                         )
+                      } finally {
+                        lock(false)
                       }
                     }}
                   />

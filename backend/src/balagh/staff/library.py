@@ -114,8 +114,17 @@ async def results(query: UUID, request: Request, service: Staff) -> dict[str, ob
                 ),
             )
         ).fetchall()
+        for row in rows:
+            heading = row["content"].splitlines()[0]
+            row["section"] = heading.split(" › ")[-1][:120] if " › " in heading else None
+            if row["quote"] and row["quote"] not in " ".join(row["content"].split()):
+                row["quote"] = None
         # Suppress the entire generated answer if even one source lost eligibility.
-        answer = job["answer"] if rows and len(rows) == len(job["matches"]) else None
+        answer = (
+            job["answer"]
+            if rows and len(rows) == len(job["matches"]) and all(r["quote"] for r in rows)
+            else None
+        )
         return {"state": "READY", "hits": rows, "answer": answer}
 
 
@@ -164,10 +173,21 @@ async def draft(request: Request, service: Staff, body: Draft) -> dict[str, UUID
         if body.department_id:
             await department_exists(conn, actor, body.department_id)
         series, number = uuid4(), 1
-        if body.previous:
+        await conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("library:" + str(tenant),)
+        )
+        duplicate = await (
             await conn.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("library:" + str(tenant),)
+                """SELECT id FROM knowledge_editions WHERE municipality_id=%s
+            AND state IN ('DRAFT','QUEUED','INDEXING','ACTIVE')
+            AND visibility=%s AND department_id IS NOT DISTINCT FROM %s
+            AND markdown=%s AND valid_until IS NOT DISTINCT FROM %s LIMIT 1""",
+                (tenant, body.visibility, body.department_id, body.markdown, body.valid_until),
             )
+        ).fetchone()
+        if duplicate:
+            raise HTTPException(409, "Edition already exists")
+        if body.previous:
             prior = await (
                 await conn.execute(
                     """SELECT series,number FROM knowledge_editions e

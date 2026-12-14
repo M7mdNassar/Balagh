@@ -31,7 +31,7 @@ export type Attachment = {
   image_description: string | null
 }
 
-export type Report = Pick<QueueReport, 'reference' | 'status' | 'priority'> & {
+export type Report = Pick<QueueReport, 'reference' | 'status' | 'priority' | 'received_at'> & {
   description: string
   category: string
   input_method: 'TEXT' | 'VOICE'
@@ -51,6 +51,15 @@ export type Analysis = {
   status: string
   job_status: string
   summary_text: string | null
+  policy_state?: string
+  sources?: {
+    title: string
+    visibility: string
+    guidance: boolean
+    content: string
+    ordinal: number
+    content_hash: string
+  }[]
   agents: { name: string; status: string; attempts: number; error: string | null }[]
 }
 

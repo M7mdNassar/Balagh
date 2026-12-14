@@ -1,3 +1,4 @@
+import Operations from './Operations'
 import { t, pick, locale } from '../i18n'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -244,6 +245,7 @@ function Controls({ identity, departments }: { identity: Identity; departments: 
   const { categories, analysis, worker, events } = query.data
   return (
     <section className="controls">
+      <Operations identity={identity} />
       <h2>{pick('إعدادات الخدمات', 'Service settings')}</h2>
       <p role="status">{notice}</p>
       <details>

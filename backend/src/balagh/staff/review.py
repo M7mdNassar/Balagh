@@ -7,6 +7,7 @@ from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
+from balagh.analysis.policy import resolve
 from balagh.analysis.service import add_analysis, enabled
 from balagh.core.config import Settings
 from balagh.staff.auth import Actor, Staff
@@ -41,7 +42,7 @@ async def analyses(report_id: UUID, request: Request, service: Staff) -> DictRow
             await connection.execute(
                 """
             SELECT a.id,a.analysis_version,a.status,a.summary_text,a.created_at,a.finished_at,
-                   j.status AS job_status,j.last_error,
+                   j.status AS job_status,j.last_error,j.provider_metadata->'policy' AS policy,
                    COALESCE((SELECT jsonb_agg(jsonb_build_object(
                        'name', n.agent_name, 'status', n.status, 'attempts', n.attempt_count,
                        'error', n.error_code, 'duration_ms', n.duration_ms
@@ -54,6 +55,7 @@ async def analyses(report_id: UUID, request: Request, service: Staff) -> DictRow
                 (report_id, actor.municipality_id),
             )
         ).fetchall()
+        await resolve(connection, actor, report["current_department_id"], rows)
         is_enabled = runtime_enabled(request, report) and await enabled(
             connection, actor.municipality_id
         )

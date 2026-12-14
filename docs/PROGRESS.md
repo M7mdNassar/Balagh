@@ -1,5 +1,21 @@
 # Progress
 
+**14 December 2026 · Phase 2 after maps · #18, #25, #29, #30, #32**
+
+Review candidate based on the merge of #36. Added filtered staff CSV,
+print-to-PDF summaries, bilingual aggregate planning, local PDF text
+import, authorized analysis evidence, citations and scoped operations.
+Alembic 0019 is required for dead-letter recovery. The
+[pilot cutover](PRODUCTION_PILOT.md#phase-2-cutover-to-0019) is pending.
+
+Fifteen distinct focused backend checks passed across the batches with
+synthetic fixtures, including PostgreSQL 17 revision round trip, scope,
+withdrawal, provider failure, retries and archive. Two Node regressions,
+changed-file lint, mypy, TypeScript and Vite build passed. Local Chrome
+verified the summary PDF, omission of private text, spreadsheet protection,
+Arabic and English extraction, blank and malformed PDF rejection and
+the operations view. Live integration remains an owner acceptance step.
+
 **14 December 2026 · [Phase 2A maps / #32](https://github.com/M7mdNassar/Balagh/issues/32)**
 Added opt-in bilingual report maps for staff and citizen tracking and
 filtered grid overlays for authorized analytics users. Three focused

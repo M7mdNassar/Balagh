@@ -1,3 +1,4 @@
+import { csvCell } from './csv'
 import { useState } from 'react'
 import { HotspotMap } from '../ReportMap'
 import { useQuery } from '@tanstack/react-query'
@@ -24,6 +25,9 @@ const labels: Record<string, [string, string]> = {
   category_distribution: ['توزيع التصنيفات', 'Category distribution'],
   feedback_analysis: ['رضا المواطنين', 'Citizen feedback'],
   employee_load: ['عبء العمل المفتوح حسب الموظف', 'Open workload by employee'],
+  department_overdue: ['البلاغات المتأخرة حسب القسم المسند إليه', 'Overdue by assigned department'],
+  category_growth: ['التصنيفات التي زادت', 'Growing categories'],
+  increase: ['الزيادة', 'Increase'],
   agents: ['معالجة الذكاء الاصطناعي', 'AI processing'],
   suggestions: ['المقترحات', 'Suggestions'],
   timing: ['الأوقات والأهداف', 'Times and targets'],
@@ -69,10 +73,6 @@ const name = (k: string) => (labels[k] ? pick(...labels[k]) : catalogName(k))
 const asDate = (before: number) =>
   new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Hebron' }).format(Date.now() - before * 86400000)
 function exportFile(data: Output) {
-  const cell = (value: Value) => {
-    const raw = String(value ?? '')
-    return '"' + (/^[\s\uFEFF]*[=+@-]/.test(raw) ? "'" : '') + raw.replaceAll('"', '""') + '"'
-  }
   const rows: Value[][] = [['start', 'end', 'department', 'category', 'metric', 'group', 'field', 'value']]
   const { start, end, department, category } = data.filters
   for (const [metric, groups] of Object.entries(data.results)) {
@@ -84,7 +84,7 @@ function exportFile(data: Output) {
   }
   const link = document.createElement('a')
   link.href = URL.createObjectURL(
-    new Blob(['\uFEFF' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], {
+    new Blob(['\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n')], {
       type: 'text/csv;charset=utf-8',
     }),
   )
@@ -171,7 +171,10 @@ export default function Analytics({ identity }: { identity: Identity }) {
             </select>
           </label>
           <label>
-            {pick('سؤال اختياري من القائمة', 'Optional question from list')}
+            {pick(
+              'سؤال اختياري · المدة في السؤال تحل محل التاريخين',
+              'Optional question · named periods override dates',
+            )}
             <input name="question" list="tools" maxLength={160} />
           </label>
           <datalist id="tools">
@@ -194,8 +197,8 @@ export default function Analytics({ identity }: { identity: Identity }) {
         {data?.refused && (
           <p role="status">
             {pick(
-              'هذا السؤال غير مدعوم. اختر من القائمة.',
-              'Unsupported question. Choose a listed question.',
+              'السؤال غير واضح أو غير مدعوم. اسأل عن مؤشر واحد أو اختر مثالاً.',
+              'Unsupported or ambiguous. Ask for one metric or choose an example.',
             )}
           </p>
         )}
@@ -234,6 +237,7 @@ export default function Analytics({ identity }: { identity: Identity }) {
         Object.entries(data.results).map(([tool, rows]) => (
           <section key={tool} className="staff-card">
             <h2>{name(tool)}</h2>
+            {data.filters.question && rows.length > 0 && <p role="status">{summary(tool, rows)}</p>}
             {tool === 'geographic_aggregation' && <HotspotMap rows={rows} />}
             {rows.length === 0 ? (
               <p>{pick('لا توجد بيانات', 'No data')}</p>
@@ -275,5 +279,29 @@ export default function Analytics({ identity }: { identity: Identity }) {
           </section>
         ))}
     </div>
+  )
+}
+
+function summary(tool: string, rows: Row[]) {
+  const r = rows[0]
+  const missing = pick('لا توجد بيانات كافية', 'Insufficient data')
+  if (tool === 'timing')
+    return ['review_mean_h', 'resolution_mean_h']
+      .map((key) => name(key) + ' · ' + (r[key] ?? missing))
+      .join(' / ')
+  if (tool === 'feedback_analysis')
+    return r.ratings ? name('mean_rating') + ' · ' + r.mean_rating + ' / 5' : missing
+  if (tool === 'date_range_comparison')
+    return name('reports') + ' · ' + r.reports + ' / ' + name('previous') + ' · ' + r.previous
+  if (['report_statistics', 'overdue_reports'].includes(tool))
+    return name('reports') + ' · ' + rows.reduce((n, v) => n + Number(v.reports), 0)
+  return (
+    pick('أول نتيجة حسب الترتيب', 'First ranked group') +
+    ' · ' +
+    (r.label ? name(String(r.label)) : pick('غير مسند', 'Unassigned')) +
+    ' · ' +
+    name('reports') +
+    ' ' +
+    r.reports
   )
 }

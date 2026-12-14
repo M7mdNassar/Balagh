@@ -6,9 +6,52 @@ from approval for remote inspection, GitHub publication, database changes, Rende
 deployment, webhook cutover, or hosted AI. Use synthetic reports for the first
 live rehearsal.
 
+## Phase 2 cutover to 0019
+
+Owner action after review and merge. No new environment variables, provider
+keys, document imports or Telegram changes. Keep existing workflow flags,
+E5 directory and restricted runtime logins. Keep automatic closure off.
+Coordinate a short cutover. Older /ready rejects 0019 and this release
+requires it for the full pilot. Keep /api/v1/health as the Render probe.
+
+1. Stop the worker manually. In the clean Mac checkout run the following.
+   Confirm the SHA is the reviewed merge. Use the existing private operator
+   DATABASE_URL for the intended project with verified TLS and the
+   postgresql+psycopg driver. Never use a runtime login for Alembic.
+
+   ```sh
+   balagh-worker stop
+   git switch main
+   git pull --ff-only
+   git rev-parse HEAD
+   cd backend
+   uv sync --locked --group migrations --group embeddings
+   uv run --no-sync alembic -c ../supabase/alembic.ini current
+   ```
+
+2. Proceed only from 0018. Replace YOUR_OPERATOR_ID with the acting deployer.
+
+   ```sh
+   uv run --no-sync alembic -c ../supabase/alembic.ini -x deployer=YOUR_OPERATOR_ID upgrade 0019
+   uv run --no-sync alembic -c ../supabase/alembic.ini current
+   ```
+
+   Confirm a single 0019 head and its MIGRATION_APPLIED upgrade record.
+   Stop on unexpected results. Downgrade refuses archived history.
+3. On Render open balagh-web → Manual Deploy and select the same merged
+   commit. Verify the release header on /api/v1/health and HTTP 200 on
+   /api/v1/ready. On the Mac confirm the LaunchAgent has no
+   --enable-auto-close argument. Run `balagh-worker start` and
+   `balagh-worker status`. Confirm a fresh sample in staff administration.
+4. Check staff filters, PDF preview, bilingual aggregate questions and the
+   authorized knowledge viewer. Use only approved synthetic scenarios for
+   live acceptance. Retrying a notification can deliver it twice. Check the
+   event and operator context first. Never exercise recovery on live citizen
+   records for testing.
+
 ## Phase 1 acceptance on 0018
 
-Use this section for the current pilot. Earlier rollout instructions describe
+Use this section only for the earlier Phase 1 release. Earlier rollout instructions describe
 previous releases. Skip migrations and knowledge imports.
 
 1. Once the PR merges, deploy the merged commit on Render. Keep the health

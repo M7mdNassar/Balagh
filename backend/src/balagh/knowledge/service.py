@@ -7,6 +7,7 @@ import re
 import unicodedata
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from psycopg import AsyncConnection
@@ -32,6 +33,35 @@ ANSWER_CONTRACT = """
 لا تكتب روابط ولا أرقاماً ولا رسومًا ولا مواعيد من خارج الشواهد المسترجعة.
 تصنيف المصدر وصف للنشر، ولا يعني أن البلدية اعتمدت الإرشاد.
 """
+
+
+def public_reference(row: DictRow) -> str | None:
+    """Format trusted retrieval metadata, never a URL from the answer."""
+    title = row.get("title")
+    document = row.get("document_title")
+    if not title or not document or not str(title).strip():
+        return None
+    reference = f"• {document[:65]} · {row['section']} · {row['content_hash'][:8]}"
+    if row.get("number"):
+        reference += f" · v{row['number']}"
+    elif title != document:
+        reference += f" ({title})"
+    if re.search(r"[\x00-\x1f]|https?://|www\.|t\.me/", reference, re.I):
+        return None
+    url = row.get("source_url")
+    if url and not re.search(r"[\s\\]", url):
+        try:
+            parts = urlsplit(url)
+            if (
+                parts.scheme == "https"
+                and parts.hostname
+                and not parts.username
+                and not parts.password
+            ):
+                reference += f" — {url}"
+        except ValueError:
+            pass
+    return reference
 
 
 def unavailable() -> str:
@@ -315,11 +345,12 @@ class Knowledge:
             return unavailable(), []
         if not numbers(answer.answer) <= seen_numbers:
             return unavailable(), []
-        references = [
-            f"• {row['document_title'][:65]} · {row['section']} · {row['content_hash'][:8]} "
-            f"({row['title']})" + (f" — {row['source_url']}" if row["source_url"] else "")
-            for row in cited.values()
-        ]
+        references = []
+        for source in cited.values():
+            reference = public_reference(source)
+            if not reference:
+                return unavailable(), []
+            references.append(reference)
         notice = ""
         if any(row["verification"] == "OFFICIAL_BUT_RECHECK" for row in cited.values()):
             notice = choose(

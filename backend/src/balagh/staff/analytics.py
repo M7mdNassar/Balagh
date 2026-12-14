@@ -1,7 +1,8 @@
 """Bounded report cohorts and predefined, read-only municipal tools."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from psycopg.rows import DictRow
@@ -9,6 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from balagh.staff.auth import Actor, Staff, StaffService
+from balagh.staff.questions import interpret
 
 router = APIRouter(prefix="/staff/analytics")
 
@@ -92,6 +94,14 @@ QUERIES = {
        count(*) FILTER(WHERE comment ~* '(slow|delay|تأخير|تأخر|بطء)') AS delay_mentions,
        count(*) FILTER(WHERE comment ~* '(thank|شكر)') AS thanks_mentions
        FROM selected c JOIN report_feedback f ON f.report_id=c.id""",
+    "department_overdue": """SELECT department AS label,count(*) AS reports
+       FROM selected WHERE due<now() AND current_department_id IS NOT NULL
+       GROUP BY current_department_id,department ORDER BY reports DESC,department LIMIT 60""",
+    "category_growth": """SELECT category AS label,count(*) FILTER(WHERE current) AS reports,
+       count(*) FILTER(WHERE NOT current) AS previous,
+       sum(CASE WHEN current THEN 1 ELSE -1 END) AS increase
+       FROM cohort GROUP BY category HAVING sum(CASE WHEN current THEN 1 ELSE -1 END)>0
+       ORDER BY increase DESC,category LIMIT 60""",
     "employee_load": """SELECT employee AS label,count(*) AS reports
        FROM selected WHERE open AND employee IS NOT NULL
        GROUP BY current_employee_id,employee ORDER BY reports DESC LIMIT 60""",
@@ -141,6 +151,7 @@ async def metrics(service: StaffService, actor: Actor, body: Filters, tools: lis
     async with service.database.transaction() as conn:
         await conn.execute("SET TRANSACTION READ ONLY")
         await conn.execute("SET LOCAL ROLE balagh_analytics")
+        await conn.execute("SET LOCAL statement_timeout='10s'")
         await conn.execute("SET LOCAL TIME ZONE 'Asia/Hebron'")
         row = await (await conn.execute(COHORT + " SELECT " + ", ".join(parts), params)).fetchone()
     assert row
@@ -160,8 +171,30 @@ async def dashboard(request: Request, service: Staff, body: Filters) -> DictRow:
             raise HTTPException(403)
         text = " ".join(body.question.casefold().split()).rstrip("?؟.")
         tools = (
-            [k for k, v in TOOLS.items() if text in v] if body.question.strip() else list(QUERIES)
+            [k for k, v in TOOLS.items() if text in v]
+            if body.question.strip()
+            else [k for k in QUERIES if k not in {"department_overdue", "category_growth"}]
         )
+        if text and not tools:
+            categories = await (
+                await conn.execute(
+                    "SELECT id,slug,name FROM issue_categories WHERE municipality_id=%s",
+                    (actor.municipality_id,),
+                )
+            ).fetchall()
+            plan = interpret(
+                text,
+                body.start,
+                body.end,
+                body.category,
+                [(c["id"], c["slug"], c["name"]) for c in categories],
+                datetime.now(ZoneInfo("Asia/Hebron")).date(),
+            )
+            if plan:
+                tools = [plan.tool]
+                body = body.model_copy(
+                    update=dict(start=plan.start, end=plan.end, category=plan.category)
+                )
         rows = await metrics(service, actor, body, tools) if tools else {}
         filters = body.model_dump(mode="json")
         if actor.role == "HEAD":
