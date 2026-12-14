@@ -502,6 +502,24 @@
   margin-block: 0.8rem;
 }
 
+.controls fieldset {
+  min-inline-size: 0;
+  display: grid;
+  gap: 0.6rem;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+}
+
+.usage-scroll {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.usage-scroll:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 .print-summary { display:none }
 @media print {
   body:has(> .print-summary) > :not(.print-summary) {display:none!important}

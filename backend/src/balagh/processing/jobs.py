@@ -22,7 +22,9 @@ from balagh.processing.adapters import (
     Vision,
 )
 from balagh.processing.database import Database
+from balagh.processing.groq import VISION_MODEL, Groq
 from balagh.processing.locale import choose, language, tr
+from balagh.processing.usage import execution
 
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 60
@@ -116,6 +118,7 @@ async def enqueue_notification(
 class Jobs:
     def __init__(self, database: Database) -> None:
         self.database = database
+        self.capabilities: dict[str, bool] = {}
 
     async def sample(self, workflow: bool) -> None:
         async with self.database.transaction() as conn:
@@ -129,13 +132,14 @@ class Jobs:
                 finished_at IS NULL),
             (SELECT count(*) FROM knowledge_questions WHERE municipality_id=m.id
              AND outcome IN ('GENERATION_FAILED','INTERRUPTED','DELIVERY_FAILED')),
-            (SELECT count(*) FROM ai_jobs WHERE municipality_id=m.id AND status='FAILED'),%s
+            (SELECT count(*) FROM ai_jobs WHERE municipality_id=m.id AND status='FAILED'),%s,%s
             FROM municipalities m WHERE is_active
             ON CONFLICT(municipality_id) DO UPDATE SET sampled_at=now(),
             due_notifications=excluded.due_notifications,dead_notifications=excluded.dead_notifications,
             pending_questions=excluded.pending_questions,failed_questions=excluded.failed_questions,
-            failed_jobs=excluded.failed_jobs,workflow=excluded.workflow""",
-                (workflow,),
+            failed_jobs=excluded.failed_jobs,workflow=excluded.workflow,
+            capabilities=excluded.capabilities""",
+                (workflow, Jsonb(self.capabilities)),
             )
 
     async def notification_health(self) -> DictRow:
@@ -212,6 +216,10 @@ class Jobs:
         due = "run_after" if is_image else "next_attempt_at"
         eligible = "('PENDING','RETRY_PENDING')" if is_image else "('PENDING','FAILED')"
         kind = "AND job_type = %s" if is_image else ""
+        if is_image and job_type == "VLM":
+            kind += """ AND NOT EXISTS(SELECT FROM app_config c
+                WHERE c.municipality_id=ai_jobs.municipality_id AND c.key='ai_controls'
+                AND c.value->'disabled' ? 'vision')"""
         params = (job_type, token, LEASE_SECONDS) if is_image else (token, LEASE_SECONDS)
         start = ", status = 'RUNNING', started_at = COALESCE(started_at, now())" if is_image else ""
         async with self.database.transaction() as connection:
@@ -315,6 +323,15 @@ class Jobs:
                 )
             else:
                 status = ("RETRY_PENDING" if retry else "FAILED") if error else "SUCCEEDED"
+                if error_code in ("monthly_limit", "municipal_pause"):
+                    # No provider attempt was made. Recheck later without exhausting retries.
+                    await connection.execute(
+                        """UPDATE ai_jobs SET status='RETRY_PENDING',last_error=%s,
+                           attempt_count=attempt_count-1, lease_owner=NULL,lease_expires_at=NULL,
+                           run_after=now()+interval '1 hour' WHERE id=%s""",
+                        (error_code, claim.job_id),
+                    )
+                    return True
                 if error_code == "vlm_unconfigured":
                     status = "CANCELLED"
                 if image:
@@ -415,7 +432,7 @@ class Consumer:
             """
         else:
             query = """
-                SELECT a.storage_path,a.mime_type FROM ai_jobs j
+                SELECT a.storage_path,a.mime_type,j.municipality_id FROM ai_jobs j
                 JOIN report_attachments a ON a.id = j.attachment_id
                 WHERE j.id = %s AND j.lease_owner = %s AND j.lease_expires_at > now()
             """
@@ -450,8 +467,16 @@ class Consumer:
         if isinstance(self.vision, DisabledVision):
             raise AdapterError("vlm_unconfigured", transient=False)
         content = await self.storage.get(row["storage_path"], IMAGE_LIMIT)
-        result = await self.vision.describe(Media(content, row["mime_type"]))
-        return ImageAnalysis.model_validate(result.model_dump())
+        async with execution(
+            self.jobs.database,
+            row["municipality_id"],
+            claim.job_id,
+            "vision",
+            VISION_MODEL,
+            enabled=isinstance(self.vision, Groq),
+        ):
+            result = await self.vision.describe(Media(content, row["mime_type"]))
+            return ImageAnalysis.model_validate(result.model_dump())
 
     async def process_one(self, queue: Queue) -> bool:
         claim = await self.jobs.claim(queue)

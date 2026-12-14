@@ -24,10 +24,13 @@ from balagh.analysis.contracts import (
     location,
     validate,
 )
+from balagh.analysis.groq import GroqReview
 from balagh.analysis.policy import enrich
 from balagh.knowledge.service import Embedder
 from balagh.processing.adapters import AdapterError
+from balagh.processing.groq import ANALYSIS_MODEL
 from balagh.processing.jobs import Claim, Jobs, Queue, while_leased
+from balagh.processing.usage import execution
 
 logger = logging.getLogger(__name__)
 
@@ -299,13 +302,21 @@ class Analysis:
         retry = True
         try:
             async with asyncio.timeout(20):
-                if name == "triage":
-                    result = Result.model_validate(await self.model.triage(snapshot))
-                elif name == "priority":
-                    result = Result.model_validate(await self.model.priority(snapshot))
-                else:
-                    result = location(snapshot)
-                result = validate(name, snapshot, result)
+                async with execution(
+                    self.database,
+                    snapshot.municipality_id,
+                    state["analysis_id"],
+                    name,
+                    ANALYSIS_MODEL,
+                    enabled=name != "location" and isinstance(self.model, GroqReview),
+                ):
+                    if name == "triage":
+                        result = Result.model_validate(await self.model.triage(snapshot))
+                    elif name == "priority":
+                        result = Result.model_validate(await self.model.priority(snapshot))
+                    else:
+                        result = location(snapshot)
+                    result = validate(name, snapshot, result)
         except TimeoutError:
             error = "provider_timeout"
         except (ValueError, ValidationError):
@@ -314,7 +325,8 @@ class Analysis:
             # The adapter's raw message is never retained.
             error = (
                 failure.code
-                if failure.code in {"rate_limited", "invalid_provider_output", "provider_timeout"}
+                if failure.code
+                in {"rate_limited", "invalid_provider_output", "provider_timeout", "monthly_limit"}
                 else "provider_unavailable"
             )
             retry = failure.transient

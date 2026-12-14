@@ -15,6 +15,7 @@ from balagh.knowledge.service import Answer, Embedder, numbers, topics
 from balagh.processing.adapters import AdapterError
 from balagh.processing.database import Database
 from balagh.processing.groq import ANSWER_MODEL, Groq
+from balagh.processing.usage import execution
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,8 @@ async def search_one(
     matches: list[dict[str, object]] = []
     if active:
         question = job["question"]
-        vector = await asyncio.to_thread(encoder.encode, question, query=True)
+        async with execution(db, job["municipality_id"], job["request_id"], "employee_query"):
+            vector = await asyncio.to_thread(encoder.encode, question, query=True)
         rows = await retrieve(
             db,
             job["municipality_id"],
@@ -124,23 +126,27 @@ async def search_one(
         relevant = [r for r in rows if r["lexical_score"] > 0 or terms & topics(r["content"])]
         matches = [reference(row) for row in relevant]
         # Ordinary department documents remain extractive and never leave the worker.
-        approved = [r for r in rows if r["operator_guidance"]]
+        approved = [r for r in relevant if r["operator_guidance"]]
         if groq and approved:
             try:
-                answer, cited = await generate(groq, question, job["locale"], approved)
+                async with execution(
+                    db, job["municipality_id"], job["request_id"], "employee", ANSWER_MODEL
+                ):
+                    answer, cited = await generate(groq, question, job["locale"], approved)
                 matches = (
                     cited
                     if answer
                     else [reference(r) for r in relevant if not r["operator_guidance"]]
                 )
             except (AdapterError, ValidationError) as exc:
-                if isinstance(exc, AdapterError) and exc.transient and job["attempts"] < 3:
+                if job["attempts"] < 3 and (isinstance(exc, ValidationError) or exc.transient):
+                    delay = exc.retry_after if isinstance(exc, AdapterError) else 0
                     async with db.transaction() as conn:
                         await conn.execute(
                             """UPDATE staff_searches SET token=NULL,
                             due_at=now()+%s*interval '1 second'
                             WHERE token=%s AND due_at>now()""",
-                            (max(10 * job["attempts"], exc.retry_after), token),
+                            (max(10 * job["attempts"], delay), token),
                         )
                     return True
                 logger.warning("staff_generation_unavailable error=%s", type(exc).__name__)

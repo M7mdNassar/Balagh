@@ -112,6 +112,7 @@ SUPPORTED_SCHEMA_REVISIONS = {
     "0017",
     "0018",
     "0019",
+    "0020",
 }
 
 

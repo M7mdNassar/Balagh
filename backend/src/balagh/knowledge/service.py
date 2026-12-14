@@ -20,6 +20,7 @@ from balagh.processing.adapters import AdapterError, Telegram
 from balagh.processing.database import Database
 from balagh.processing.groq import ANSWER_MODEL, Groq
 from balagh.processing.locale import choose, language
+from balagh.processing.usage import execution
 
 logger = logging.getLogger(__name__)
 NO_ANSWER = "لم أجد إجابة موثوقة في مصادر البلدية المتاحة. تواصل مع البلدية للاستفسار."
@@ -142,7 +143,7 @@ class Knowledge:
         self.db, self.telegram, self.groq, self.model_dir = db, telegram, groq, model_dir
         self.prompt = prompt
 
-    async def run(self, stopped: asyncio.Event) -> None:
+    async def run(self, stopped: asyncio.Event, health: dict[str, bool] | None = None) -> None:
         from balagh.knowledge.embeddings import VERSION, shared
 
         try:
@@ -154,6 +155,8 @@ class Knowledge:
             if not self.prompt:
                 raise ValueError("The Jenin system prompt is empty.")
             encoder = await asyncio.to_thread(shared, self.model_dir)
+            if health is not None:
+                health["citizen"] = True
         except Exception as error:
             logger.error("knowledge_model_unavailable error=%s", type(error).__name__)
             return
@@ -275,7 +278,8 @@ class Knowledge:
 
     async def answer(self, job: DictRow, encoder: Embedder, version: str) -> tuple[str, list[UUID]]:
         try:
-            embedding = await asyncio.to_thread(encoder.encode, job["question"], query=True)
+            async with execution(self.db, job["municipality_id"], job["id"], "citizen_query"):
+                embedding = await asyncio.to_thread(encoder.encode, job["question"], query=True)
         except ValueError:
             return unavailable(), []
         except Exception as exc:
@@ -294,29 +298,30 @@ class Knowledge:
             {"source": n, "text": row["content"], "verification": row["verification"]}
             for n, row in enumerate(rows, 1)
         ]
-        output = await self.groq.structured(
-            model=ANSWER_MODEL,
-            instructions=self.prompt
-            + "\n"
-            + ANSWER_CONTRACT
-            + choose(
-                "",
-                "\nLanguage override only: respond in English, retaining the "
-                "original Arabic evidence quotes.",
-            ),
-            content=[
-                {
-                    "type": "text",
-                    "text": json.dumps(
-                        {"question": job["question"], "sources": context},
-                        ensure_ascii=False,
-                    ),
-                }
-            ],
-            schema=Answer,
-            max_tokens=1100,
-        )
-        answer = Answer.model_validate_json(output)
+        async with execution(self.db, job["municipality_id"], job["id"], "citizen", ANSWER_MODEL):
+            output = await self.groq.structured(
+                model=ANSWER_MODEL,
+                instructions=self.prompt
+                + "\n"
+                + ANSWER_CONTRACT
+                + choose(
+                    "",
+                    "\nLanguage override only: respond in English, retaining the "
+                    "original Arabic evidence quotes.",
+                ),
+                content=[
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {"question": job["question"], "sources": context},
+                            ensure_ascii=False,
+                        ),
+                    }
+                ],
+                schema=Answer,
+                max_tokens=1100,
+            )
+            answer = Answer.model_validate_json(output)
         if not answer.answer.strip() or not answer.evidence:
             return unavailable(), []
         if re.search(r"https?://|t\.me/|www\.", answer.answer, re.I):

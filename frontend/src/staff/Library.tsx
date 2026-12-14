@@ -12,6 +12,8 @@ type Doc = {
   department_id: string | null
   valid_until: string | null
   state: string
+  attempts?: number
+  failure?: string | null
 }
 type Excerpt = Pick<Doc, 'id' | 'title' | 'visibility'> & {
   content: string
@@ -219,9 +221,23 @@ export default function Library({ identity }: { identity: Identity }) {
               <blockquote dir="auto" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                 {preview.markdown}
               </blockquote>
+              {preview.state === 'FAILED' && (
+                <p role="alert">
+                  {pick(
+                    'فشلت الفهرسة. راجع النص وحالة نموذج التضمين قبل إعادة المحاولة.',
+                    'Indexing failed. Check text and embedding readiness before retrying.',
+                  )}{' '}
+                  <bdi>
+                    {preview.failure} · {preview.attempts}
+                  </bdi>
+                </p>
+              )}
               {['DRAFT', 'FAILED'].includes(preview.state) && (
                 <button disabled={busy} onClick={() => transition(preview, 'approve')}>
-                  {pick('اعتماد وفهرسة', 'Approve and index')} · {scope(preview)}
+                  {preview.state === 'FAILED'
+                    ? pick('إعادة الفهرسة', 'Retry indexing')
+                    : pick('اعتماد وفهرسة', 'Approve and index')}{' '}
+                  · {scope(preview)}
                 </button>
               )}
               {preview.state === 'ACTIVE' && (

@@ -5,8 +5,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from psycopg.rows import DictRow
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
+from balagh.processing.usage import PERIOD, Controls, controls
 from balagh.staff.admin import administrator, audit
 from balagh.staff.auth import Staff
 
@@ -149,3 +151,81 @@ async def events(
                 (actor.municipality_id, action.upper(), offset),
             )
         ).fetchall()
+
+
+class ControlChange(BaseModel):
+    previous: Controls
+    updated: Controls
+
+
+@router.put("/ai", status_code=204)
+async def configure_ai(body: ControlChange, request: Request, service: Staff) -> None:
+    async with service.database.transaction() as conn:
+        actor = await administrator(request, service, conn, write=True)
+        tenant = actor.municipality_id
+        previous = await controls(conn, tenant, lock=True)
+        if previous != body.previous:
+            raise HTTPException(409, "Refresh municipal controls")
+        await conn.execute(
+            """INSERT INTO app_config(municipality_id,key,value,category,updated_by)
+               VALUES (%s,'ai_controls',%s,'AI',%s)
+               ON CONFLICT(municipality_id,key) DO UPDATE SET value=excluded.value,
+               updated_by=excluded.updated_by""",
+            (tenant, Jsonb(body.updated.model_dump()), actor.id),
+        )
+        await conn.execute(
+            """INSERT INTO audit_logs(municipality_id,actor_type,actor_id,action,
+            entity_type,entity_id,metadata) VALUES
+            (%s,'STAFF',%s,'AI_CONTROLS_CHANGED','MUNICIPALITY',%s,%s)""",
+            (tenant, actor.id, tenant, Jsonb(body.model_dump())),
+        )
+
+
+@router.get("/ai")
+async def ai_usage(request: Request, service: Staff) -> DictRow:
+    settings = request.app.state.settings
+    async with service.database.transaction() as conn:
+        actor = await administrator(request, service, conn)
+        tenant = actor.municipality_id
+        policy = await controls(conn, tenant)
+        sample = await (
+            await conn.execute(
+                """SELECT sampled_at, sampled_at>now()-interval '3 minutes' AS fresh, capabilities
+               FROM worker_health WHERE municipality_id=%s""",
+                (tenant,),
+            )
+        ).fetchone()
+        usage = await (
+            await conn.execute(
+                f"""WITH ledger AS (
+               SELECT operation,provider,model,started_at,tokens,
+               CASE WHEN outcome='RUNNING' AND started_at<now()-interval '10 minutes'
+                    THEN 'INTERRUPTED' ELSE outcome END AS state,error_code
+               FROM ai_executions WHERE municipality_id=%s AND started_at>={PERIOD})
+               SELECT operation,provider,model,state,error_code,count(*) AS attempts,
+                      sum(tokens) AS tokens, count(tokens) AS measured,max(started_at) AS latest
+               FROM ledger GROUP BY operation,provider,model,state,error_code
+               ORDER BY latest DESC""",
+                (tenant,),
+            )
+        ).fetchall()
+        used = sum(
+            row["attempts"]
+            for row in usage
+            if row["provider"] == "groq" and row["state"] != "BLOCKED"
+        )
+        return dict(
+            controls=policy.model_dump(),
+            worker=sample,
+            usage=usage,
+            used=used,
+            api=dict(
+                speech=bool(
+                    settings.groq_asr_enabled
+                    and settings.groq_api_key
+                    and not settings.use_fixture_adapters
+                ),
+                citizen=settings.citizen_rag_enabled,
+                analysis=bool(settings.report_analysis_enabled and settings.report_analysis_from),
+            ),
+        )

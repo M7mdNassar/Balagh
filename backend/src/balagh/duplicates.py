@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from balagh.knowledge.editions import Indexer
 from balagh.knowledge.model import VERSION
 from balagh.processing.database import Database
+from balagh.processing.usage import execution
 from balagh.staff.auth import Actor
 from balagh.staff.reports import scope, scope_args
 
@@ -28,11 +29,15 @@ async def rank(
     tenant = report["municipality_id"]
     config = await (
         await conn.execute(
-            """SELECT value FROM app_config WHERE municipality_id=%s
-        AND key='duplicate_detection'""",
+            """SELECT (jsonb_object_agg(key,value)->'duplicate_detection') AS value,
+                bool_or(key='ai_controls' AND value->'disabled' ? 'semantic') AS paused
+            FROM app_config WHERE municipality_id=%s
+            AND key IN ('duplicate_detection','ai_controls')""",
             (tenant,),
         )
     ).fetchone()
+    if config and config["paused"]:
+        semantic = False
     settings = config["value"] if config and isinstance(config["value"], dict) else {}
 
     def limit(name: str, default: int, maximum: int) -> int:
@@ -147,19 +152,23 @@ async def embed(db: Database, encoder: Indexer) -> bool:
         row = await (
             await conn.execute(
                 """WITH pick AS (
-            SELECT report_id FROM report_embeddings WHERE attempts<3 AND embedding IS NULL
-            AND due_at<=now() ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+            SELECT e.report_id FROM report_embeddings e JOIN reports r ON r.id=e.report_id
+            WHERE e.attempts<3 AND e.embedding IS NULL AND e.due_at<=now()
+            AND NOT EXISTS(SELECT FROM app_config c WHERE c.municipality_id=r.municipality_id
+                AND c.key='ai_controls' AND c.value->'disabled' ? 'semantic')
+            ORDER BY e.due_at LIMIT 1 FOR UPDATE OF e SKIP LOCKED)
             UPDATE report_embeddings e SET attempts=attempts+1,token=%s,
             due_at=now()+interval '2 minutes',last_error='INTERRUPTED'
             FROM pick JOIN reports r ON r.id=pick.report_id WHERE e.report_id=pick.report_id
-            RETURNING r.description,e.report_id""",
+            RETURNING r.description,e.report_id,r.municipality_id""",
                 (token,),
             )
         ).fetchone()
     if not row:
         return False
     try:
-        vector = (await asyncio.to_thread(encoder.encode_many, [row["description"][:400]]))[0]
+        async with execution(db, row["municipality_id"], row["report_id"], "semantic"):
+            vector = (await asyncio.to_thread(encoder.encode_many, [row["description"][:400]]))[0]
     except Exception:
         async with db.transaction() as conn:
             await conn.execute(
