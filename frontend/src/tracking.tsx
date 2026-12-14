@@ -2,11 +2,14 @@ import { t, useLanguage, locale, LanguageSwitch, catalogName } from './i18n'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { ReportMap } from './ReportMap'
 import { Link, useMatch, useNavigate } from 'react-router'
 import { api, ApiError, message } from './staff/api'
 
 type Summary = { id: string; reference: string; status: string; category: string; received_at: string }
 type Tracking = Omit<Summary, 'category'> & {
+  latitude: number | null
+  longitude: number | null
   history: { new_status: string; created_at: string }[]
   resolution: string | null
   information_prompt: string | null
@@ -80,6 +83,7 @@ function Report({ reportId }: { reportId: string }) {
           <p>
             <time>{date(query.data.received_at)}</time> · <bdi>{query.data.reference}</bdi>
           </p>
+          <ReportMap key={reportId} reports={query.data} />
           {query.data.information_prompt && (
             <aside className="tracking-notice">
               <h2>{t('تحتاج البلدية إلى معلومات')}</h2>

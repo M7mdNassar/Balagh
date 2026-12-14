@@ -1,0 +1,57 @@
+.report-map {
+  margin-block: 1rem;
+  border-block: 1px solid #d4dee9;
+  padding-block: 0.75rem;
+}
+.map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+.map-toolbar + .map-toolbar {
+  margin-top: 0.65rem;
+  justify-content: space-between;
+}
+.report-map small {
+  font-size: 0.875rem;
+  color: #44586a;
+}
+.report-map .map-toolbar button {
+  color: #0b586d;
+  border-color: #6a99a7;
+  min-height: 44px;
+}
+.report-map .map-host {
+  height: clamp(17rem, 45vh, 29rem);
+  margin-block: 0.65rem;
+  isolation: isolate;
+  border-radius: 0.65rem;
+  background: #ebf2f5;
+  font-family: inherit;
+}
+.report-map .report-pin {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid white;
+  box-shadow: 0 1px 5px #162f4366;
+  background: #075a70;
+  color: white;
+  font-weight: bold;
+  font-size: 14px;
+}
+.report-map .report-pin.grid-count {
+  border-radius: 0.45rem;
+  background: #8b370e;
+}
+.report-pin:focus-visible {
+  outline: 3px solid #132d43;
+}
+.report-map-list {
+  display: grid;
+  max-height: 9rem;
+  overflow: auto;
+  gap: 0.75rem;
+  overflow-wrap: anywhere;
+}

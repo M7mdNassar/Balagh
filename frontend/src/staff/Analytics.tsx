@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { HotspotMap } from '../ReportMap'
 import { useQuery } from '@tanstack/react-query'
 import { pick, locale, catalogName } from '../i18n'
 import { api, write, message, type Identity } from './api'
@@ -233,6 +234,7 @@ export default function Analytics({ identity }: { identity: Identity }) {
         Object.entries(data.results).map(([tool, rows]) => (
           <section key={tool} className="staff-card">
             <h2>{name(tool)}</h2>
+            {tool === 'geographic_aggregation' && <HotspotMap rows={rows} />}
             {rows.length === 0 ? (
               <p>{pick('لا توجد بيانات', 'No data')}</p>
             ) : (

@@ -121,6 +121,11 @@ def test_staff_scope_and_session_guards(
                     ),
                 )
             )
+        for index in (0, 2):
+            connection.execute(
+                "UPDATE reports SET latitude=%s,longitude=35 WHERE id=%s",
+                (32 + index, report_ids[index]),
+            )
     admin = Admin(municipality_id=town, username="admin", name="Fixture Admin")
     asyncio.run(create_admin(database, admin, PASSWORD))
     with pytest.raises(ValueError, match="already"):
@@ -137,7 +142,11 @@ def test_staff_scope_and_session_guards(
         )
         assert invalid.status_code == 422 and "private" not in invalid.text
         csrf = login(client, "admin")
-        assert {row["reference"] for row in client.get(QUEUE).json()} == {"A", "B"}
+        assert {row["reference"]: row["latitude"] for row in client.get(QUEUE).json()} == {
+            "A": 32,
+            "B": None,
+        }
+        assert client.get(QUEUE + "?q=none").json() == []
         assert client.get(f"{QUEUE}/{report_ids[2]}").status_code == 404
         assert client.post("/api/v1/auth/logout", headers={"Origin": ORIGIN}).status_code == 403
         logout = client.post(
@@ -146,7 +155,9 @@ def test_staff_scope_and_session_guards(
         assert logout.status_code == 204 and client.get(QUEUE).status_code == 401
         for username in ("head", "worker"):
             login(client, username)
-            assert [row["reference"] for row in client.get(QUEUE).json()] == ["A"]
+            assert [
+                (r["reference"], r["latitude"], r["longitude"]) for r in client.get(QUEUE).json()
+            ] == [("A", 32, 35)]
             assert client.get(f"{QUEUE}/{report_ids[1]}").status_code == 404
             assert (
                 client.get(f"/api/v1/reports/{report_ids[1]}/media/{report_ids[0]}/url").status_code

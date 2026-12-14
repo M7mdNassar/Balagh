@@ -20,6 +20,8 @@ export type QueueReport = {
   priority: string | null
   received_at: string
   overdue: boolean
+  latitude: number | null
+  longitude: number | null
 }
 
 export type Attachment = {

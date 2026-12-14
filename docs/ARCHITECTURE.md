@@ -33,6 +33,27 @@ A cached answer is reused for delivery retries while its sources remain active.
 The web runtime can enqueue questions; the worker can read public active
 knowledge; indexing uses an explicitly authorized operator connection.
 
+## Report maps and hotspots
+
+SRS §§3.3, 8.11.4 and 8.12.1. An owner-scoped citizen detail and the
+authorized staff queue now include nullable latitude and longitude.
+Staff can map the current filtered page (up to 50 records) or one report.
+Tracking shows only the opened report. Text-only locations stay unpinned.
+Reports at the same point share a marker. The analytics map uses the same
+read-only geographic result as the table. Its label is a rounded coordinate
+pair with two decimal places. It shows up to 60 cells of 0.01° with at least
+three reports per cell after scope and date/category filtering. Counts
+measure reporting activity. They cannot establish actual incident rates.
+
+Leaflet loads on opening a map. The browser requests visible tiles from
+OpenStreetMap, which receives the IP, site origin and tile area. Report IDs,
+references, coordinates and session tokens are never added to tile requests.
+Precise markers and grid overlays are drawn in the browser. Keep attribution,
+browser caching and the origin-only tile referrer per the
+[OSM tile policy](https://operations.osmfoundation.org/policies/tiles/).
+The public tiles are best-effort for interactive pilot traffic. Keep list
+and detail views usable independently of map availability.
+
 ## Integrated release candidate
 
 The API serves React at the root, tracking routes and staff routes. Language

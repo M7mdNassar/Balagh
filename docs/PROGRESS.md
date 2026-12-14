@@ -1,5 +1,15 @@
 # Progress
 
+**14 December 2026 · [Phase 2A maps / #32](https://github.com/M7mdNassar/Balagh/issues/32)**
+Added opt-in bilingual report maps for staff and citizen tracking and
+filtered grid overlays for authorized analytics users. Three focused
+PostgreSQL 17 tests passed for scope, ownership, filters and small-cell
+suppression. Changed-file lint, types and web build passed. Local Chrome
+used synthetic reports and intercepted tiles to check grouped links, zoom,
+reset, Arabic/English, mobile layout, tile failure and referrer scope.
+Live tile availability and deployment remain unverified. No migration or
+worker changes. Filtered report CSV is the next separate deliverable.
+
 **14 December 2026 · [Phase 1 / #17](https://github.com/M7mdNassar/Balagh/issues/17)**
 The acceptance branch separates automatic closure from workflow scans, resumes
 assigned work after information requests and bounds the readiness query.

@@ -1,6 +1,7 @@
 import { t, pick, useLanguage, locale, LanguageSwitch, catalogName } from '../i18n'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useLocation, useMatch } from 'react-router'
+import { ReportMap } from '../ReportMap'
 import Analytics from './Analytics'
 import Library from './Library'
 import Admin from './Admin'
@@ -315,6 +316,9 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
       {error && <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />}
       {!error && !data && <p role="status">{t('جارٍ تحميل البلاغات…')}</p>}
       {data?.length === 0 && <p>{t('لا توجد بلاغات في هذه الصفحة.')}</p>}
+      {!error && !!data?.length && (
+        <ReportMap key={location.search} reports={data} search={location.search} />
+      )}
       {!error && !!data?.length && (
         <div className="staff-table-scroll">
           <table className="staff-queue" role="table">
@@ -1071,6 +1075,7 @@ function Detail({
             </dd>
           </div>
         </dl>
+        <ReportMap key={reportId} reports={data} />
         <h2>{data.input_method === 'VOICE' ? t('التفريغ الصوتي المؤكد') : t('وصف المواطن')}</h2>
         <p className="staff-original">{data.description}</p>
         {data.attachments.length > 0 && (

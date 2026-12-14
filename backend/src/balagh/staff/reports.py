@@ -21,7 +21,7 @@ router = APIRouter(prefix="/staff/reports")
 REPORT_COLUMNS = """
     r.id,r.reference,r.status,r.priority,r.category_id, cat.name AS category,
     r.received_at,r.review_due_at,r.resolution_due_at,r.current_department_id,
-    r.current_employee_id,
+    r.current_employee_id,r.latitude,r.longitude,
     CASE WHEN r.status IN ('SUBMITTED','UNDER_REVIEW')
          THEN coalesce(r.review_due_at<now(),false)
          WHEN r.status IN ('ACCEPTED','IN_PROGRESS','RESOLVED')
