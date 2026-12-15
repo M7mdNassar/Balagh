@@ -19,8 +19,14 @@ type Catalogue = { departments: Department[]; accounts: Account[] }
 
 export default function Admin({ identity, onExpired }: { identity: Identity; onExpired: () => void }) {
   const client = useQueryClient()
-  const [tab,choose]=useState('staff')
-  const sections = [['staff',t('حسابات الموظفين')],['departments',t('الأقسام')],['categories',pick('التصنيفات والأهداف','Categories and targets')],['ai',pick('الذكاء الاصطناعي','AI controls')],['ops',pick('التشغيل والتدقيق','Operations and audit')]]
+  const [tab, choose] = useState('staff')
+  const sections = [
+    ['staff', t('حسابات الموظفين')],
+    ['departments', t('الأقسام')],
+    ['categories', pick('التصنيفات والأهداف', 'Categories and targets')],
+    ['ai', pick('الذكاء الاصطناعي', 'AI controls')],
+    ['ops', pick('التشغيل والتدقيق', 'Operations and audit')],
+  ]
   const key = ['staff', 'admin']
   const admin = useQuery({
     queryKey: key,
@@ -61,7 +67,13 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
   return (
     <section className="staff-card">
       <h1>{t('إدارة البلدية')}</h1>
-      <div className="section-switch">{sections.map(([key,label])=><button key={key} aria-pressed={tab===key} onClick={()=>choose(key)}>{label}</button>)}</div>
+      <div className="section-switch">
+        {sections.map(([key, label]) => (
+          <button key={key} aria-pressed={tab === key} onClick={() => choose(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
       {admin.isPending && <p role="status">{t('جارٍ تحميل الأقسام والحسابات…')}</p>}
       {admin.error instanceof ApiError && admin.error.status === 401 && (
         <button onClick={onExpired}>{t('تسجيل الدخول مجدداً')}</button>
@@ -79,7 +91,7 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
       )}
       {admin.data && !admin.error && (
         <div className="admin-sections">
-          <section hidden={tab!=="departments"}>
+          <section hidden={tab !== 'departments'}>
             <h2>{t('الأقسام')}</h2>
             <ul className="admin-list">
               {admin.data.departments.map((d) => (
@@ -96,7 +108,7 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
               </button>
             </form>
           </section>
-          <section hidden={tab!=="staff"}>
+          <section hidden={tab !== 'staff'}>
             <h2>{t('حسابات الموظفين')}</h2>
             <input
               aria-label={pick('بحث', 'Search staff')}
@@ -196,9 +208,11 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
           </section>
         </div>
       )}
-      {tab==='ai' && <AiControls identity={identity}/>}
-      {tab==='ops' && <Operations identity={identity}/>}
-      {admin.data && tab!=='staff' && <Controls tab={tab} identity={identity} departments={admin.data.departments} />}
+      {tab === 'ai' && <AiControls identity={identity} />}
+      {tab === 'ops' && <Operations identity={identity} />}
+      {admin.data && tab !== 'staff' && (
+        <Controls tab={tab} identity={identity} departments={admin.data.departments} />
+      )}
     </section>
   )
 }
@@ -226,7 +240,15 @@ type ControlsData = {
   } | null
 }
 
-function Controls({ tab, identity, departments }: { tab:string; identity: Identity; departments: Department[] }) {
+function Controls({
+  tab,
+  identity,
+  departments,
+}: {
+  tab: string
+  identity: Identity
+  departments: Department[]
+}) {
   const client = useQueryClient()
   const [notice, set] = useState('')
   const [busy, saving] = useState(false)
@@ -239,8 +261,11 @@ function Controls({ tab, identity, departments }: { tab:string; identity: Identi
     set('')
     try {
       await api('/staff/admin/' + path, { ...write(identity, values), method })
-      await Promise.all(['controls', 'admin', 'metrics-filters'].map(key =>
-        client.invalidateQueries({ queryKey: ['staff', key] })))
+      await Promise.all(
+        ['controls', 'admin', 'metrics-filters'].map((key) =>
+          client.invalidateQueries({ queryKey: ['staff', key] }),
+        ),
+      )
       set(t('تم حفظ التغييرات.'))
     } catch (e) {
       set(message(e))
@@ -252,9 +277,9 @@ function Controls({ tab, identity, departments }: { tab:string; identity: Identi
   const { categories, analysis, worker, events } = query.data
   return (
     <section className="controls">
-      {tab==='categories' && <h2>{pick('إعدادات الخدمات', 'Service settings')}</h2>}
+      {tab === 'categories' && <h2>{pick('إعدادات الخدمات', 'Service settings')}</h2>}
       <p role="status">{notice}</p>
-      <details hidden={tab!=="departments"}>
+      <details hidden={tab !== 'departments'}>
         <summary>{pick('تعديل الأقسام', 'Edit departments')}</summary>
         {departments.map((d) => (
           <form
@@ -279,85 +304,86 @@ function Controls({ tab, identity, departments }: { tab:string; identity: Identi
           </form>
         ))}
       </details>
-      {tab==="categories" && [...categories, undefined].map((c) => (
-        <details key={c?.id || 'new'}>
-          <summary>{c?.name || pick('إضافة تصنيف', 'Add category')}</summary>
-          <form
-            className="staff-reason"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const form = new FormData(e.currentTarget)
-              void save('categories', {
-                id: c?.id,
-                ...Object.fromEntries(form),
-                departments: form.getAll('departments'),
-                is_active: form.has('is_active'),
-                requires_evidence: form.has('requires_evidence'),
-              })
-            }}
-          >
-            <label>
-              {t('الاسم')}
-              <input name="name" defaultValue={c?.name} required />
-            </label>
-            <label>
-              {pick('الرمز', 'Slug')}
-              <input
-                name="slug"
-                defaultValue={c?.slug}
-                readOnly={!!c}
-                required
-                pattern="[a-z][a-z0-9\-]{1,59}"
-              />
-            </label>
-            <label>
-              {pick('ساعات المراجعة', 'Review hours')}
-              <input
-                type="number"
-                min="1"
-                max="8760"
-                required
-                name="review_target_hours"
-                defaultValue={c?.review_target_hours}
-              />
-            </label>
-            <label>
-              {pick('ساعات الحل', 'Resolution hours')}
-              <input
-                type="number"
-                min="1"
-                max="8760"
-                required
-                name="resolution_target_hours"
-                defaultValue={c?.resolution_target_hours}
-              />
-            </label>
-            {departments
-              .filter((d) => d.is_active)
-              .map((d) => (
-                <label key={d.id}>
-                  <input
-                    type="checkbox"
-                    name="departments"
-                    value={d.id}
-                    defaultChecked={c?.departments.includes(d.id)}
-                  />
-                  {d.name}
-                </label>
-              ))}
-            <label>
-              <input type="checkbox" name="is_active" defaultChecked={c?.is_active ?? true} />
-              {t('نشط')}
-            </label>
-            <label>
-              <input type="checkbox" name="requires_evidence" defaultChecked={c?.requires_evidence} />
-              {pick('توثيق قبل وبعد', 'Require before and after evidence')}
-            </label>
-            <button disabled={busy}>{pick('حفظ التصنيف', 'Save category')}</button>
-          </form>
-        </details>
-      ))}
-      <details hidden={tab!=="ai" && tab!=="ops"} open>
+      {tab === 'categories' &&
+        [...categories, undefined].map((c) => (
+          <details key={c?.id || 'new'}>
+            <summary>{c?.name || pick('إضافة تصنيف', 'Add category')}</summary>
+            <form
+              className="staff-reason"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const form = new FormData(e.currentTarget)
+                void save('categories', {
+                  id: c?.id,
+                  ...Object.fromEntries(form),
+                  departments: form.getAll('departments'),
+                  is_active: form.has('is_active'),
+                  requires_evidence: form.has('requires_evidence'),
+                })
+              }}
+            >
+              <label>
+                {t('الاسم')}
+                <input name="name" defaultValue={c?.name} required />
+              </label>
+              <label>
+                {pick('الرمز', 'Slug')}
+                <input
+                  name="slug"
+                  defaultValue={c?.slug}
+                  readOnly={!!c}
+                  required
+                  pattern="[a-z][a-z0-9\-]{1,59}"
+                />
+              </label>
+              <label>
+                {pick('ساعات المراجعة', 'Review hours')}
+                <input
+                  type="number"
+                  min="1"
+                  max="8760"
+                  required
+                  name="review_target_hours"
+                  defaultValue={c?.review_target_hours}
+                />
+              </label>
+              <label>
+                {pick('ساعات الحل', 'Resolution hours')}
+                <input
+                  type="number"
+                  min="1"
+                  max="8760"
+                  required
+                  name="resolution_target_hours"
+                  defaultValue={c?.resolution_target_hours}
+                />
+              </label>
+              {departments
+                .filter((d) => d.is_active)
+                .map((d) => (
+                  <label key={d.id}>
+                    <input
+                      type="checkbox"
+                      name="departments"
+                      value={d.id}
+                      defaultChecked={c?.departments.includes(d.id)}
+                    />
+                    {d.name}
+                  </label>
+                ))}
+              <label>
+                <input type="checkbox" name="is_active" defaultChecked={c?.is_active ?? true} />
+                {t('نشط')}
+              </label>
+              <label>
+                <input type="checkbox" name="requires_evidence" defaultChecked={c?.requires_evidence} />
+                {pick('توثيق قبل وبعد', 'Require before and after evidence')}
+              </label>
+              <button disabled={busy}>{pick('حفظ التصنيف', 'Save category')}</button>
+            </form>
+          </details>
+        ))}
+      <details hidden={tab !== 'ai' && tab !== 'ops'} open>
         <summary>{pick('حالة المعالجة', 'Processing status')}</summary>
         <button onClick={() => void query.refetch()}>{pick('تحديث', 'Refresh')}</button>
         <p>
@@ -381,7 +407,8 @@ function Controls({ tab, identity, departments }: { tab:string; identity: Identi
             </p>
           </>
         )}
-        <button hidden={tab!=="ai"}
+        <button
+          hidden={tab !== 'ai'}
           disabled={busy}
           onClick={() => {
             if (confirm(pick('تغيير حالة تحليل البلاغات؟', 'Change municipal analysis settings?')))
@@ -391,7 +418,7 @@ function Controls({ tab, identity, departments }: { tab:string; identity: Identi
           {analysis ? pick('إيقاف التحليل', 'Disable analysis') : pick('تفعيل التحليل', 'Enable analysis')}
         </button>
       </details>
-      <details hidden={tab!=="ops"}>
+      <details hidden={tab !== 'ops'}>
         <summary>{pick('سجل العمليات', 'Audit events')}</summary>
         {events.map((item, i) => (
           <p key={i}>

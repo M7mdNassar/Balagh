@@ -1,5 +1,6 @@
 import { csvCell } from './csv'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { HotspotMap } from '../ReportMap'
 import { useQuery } from '@tanstack/react-query'
 import { pick, locale, catalogName } from '../i18n'
@@ -18,6 +19,8 @@ type Row = Record<string, Value>
 type Output = { filters: Filter; results: Record<string, Row[]>; refused: boolean }
 type Option = { id: string; name: string }
 const labels: Record<string, [string, string]> = {
+  daily_flow: ['حركة البلاغات', 'Report flow'],
+  resolved: ['حُلّت', 'Resolved'],
   report_statistics: ['حالات البلاغات', 'Report statistics'],
   department_workload: ['عبء الأقسام', 'Department workload'],
   date_range_comparison: ['الفترة السابقة', 'Period comparison'],
@@ -247,68 +250,84 @@ export default function Analytics({ identity }: { identity: Identity }) {
               {options.data?.categories.find((x) => x.id === data.filters.category)?.name ??
                 pick('كل التصنيفات', 'All categories')}
             </p>
-            <p>
-              {pick(
-                'حسب تاريخ الاستلام المحلي والحالة الحالية. الفترة السابقة مساوية في الطول. الأوقات بالساعات من الاستلام حتى أول مراجعة أو الحل المسجل، والالتزام بين الحالات ذات المواعيد المعروفة والمنجزة.',
-                'Reports received on these local dates, grouped by current status. Previous means the preceding equal interval. Times run from receipt to first review or recorded resolution. Compliance includes completed events with known targets.',
-              )}
-            </p>
-            <p>
-              {pick(
-                'التأخر عن الهدف الحالي. التقييم من ٥ والإشارات بالكلمات. الخلايا الجغرافية ٠٫٠١ درجة بثلاثة بلاغات فأكثر. حتى ٦٠ مجموعة لكل جدول. عبء العمل ليس تقييماً للموظف.',
-                'Overdue uses current targets. Ratings use a 5-point scale and mentions use keywords. Grid cells span 0.01° and require three reports. Up to 60 groups per table. Workload counts describe assignments only.',
-              )}
-            </p>
+            <details>
+              <summary>{pick('كيف تُحسب النتائج؟', 'How are results calculated?')}</summary>
+              <p>
+                {pick(
+                  'حسب تاريخ الاستلام المحلي والحالة الحالية. الفترة السابقة مساوية في الطول. الأوقات بالساعات من الاستلام حتى أول مراجعة أو الحل المسجل، والالتزام بين الحالات ذات المواعيد المعروفة والمنجزة.',
+                  'Reports received on these local dates, grouped by current status. Previous means the preceding equal interval. Times run from receipt to first review or recorded resolution. Compliance includes completed events with known targets.',
+                )}
+              </p>
+              <p>
+                {pick(
+                  'التأخر عن الهدف الحالي. التقييم من ٥ والإشارات بالكلمات. الخلايا الجغرافية ٠٫٠١ درجة بثلاثة بلاغات فأكثر. حتى ٦٠ مجموعة لكل جدول. عبء العمل ليس تقييماً للموظف.',
+                  'Overdue uses current targets. Ratings use a 5-point scale and mentions use keywords. Grid cells span 0.01° and require three reports. Up to 60 groups per table. Workload counts describe assignments only.',
+                )}
+              </p>
+            </details>
             <button onClick={() => exportFile(data)}>{pick('تنزيل الجداول', 'Download tables')} · CSV</button>
           </>
         )}
       </section>
+      {data && !dashboard.error && data.results.daily_flow && (
+        <Flow key={JSON.stringify(data.filters)} data={data} />
+      )}
       {data &&
         !dashboard.error &&
-        Object.entries(data.results).map(([tool, rows]) => (
-          <section key={tool} className="staff-card">
-            <h2>{name(tool)}</h2>
-            {data.filters.question && rows.length > 0 && <p role="status">{summary(tool, rows)}</p>}
-            {tool === 'geographic_aggregation' && <HotspotMap rows={rows} />}
-            {rows.length === 0 ? (
-              <p>{pick('لا توجد بيانات', 'No data')}</p>
-            ) : (
-              <div style={{ overflowX: 'auto' }} tabIndex={0}>
-                <table>
-                  <thead>
-                    <tr>
-                      {Object.keys(rows[0]).map((k) => (
-                        <th key={k} scope="col">
-                          {name(k)}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((r, i) => (
-                      <tr key={i}>
-                        {Object.entries(r).map(([k, v]) => (
-                          <td key={k}>
-                            {typeof v === 'number' ? v.toLocaleString(locale()) : v ? name(v) : '—'}
-                            {k === 'reports' && typeof v === 'number' && (
-                              <meter
-                                style={{ display: 'block', accentColor: '#08736c' }}
-                                aria-label={name(k)}
-                                min={0}
-                                max={Math.max(1, ...rows.map((x) => Number(x.reports)))}
-                                value={v}
-                              />
-                            )}
-                          </td>
+        Object.entries(data.results)
+          .filter(([tool]) => tool !== 'daily_flow')
+          .map(([tool, rows]) => (
+            <section key={tool} className="staff-card">
+              <h2>{name(tool)}</h2>
+              {data.filters.question && rows.length > 0 && <p role="status">{summary(tool, rows)}</p>}
+              {tool === 'geographic_aggregation' && <HotspotMap rows={rows} />}
+              {rows.length === 0 ? (
+                <p>{pick('لا توجد بيانات', 'No data')}</p>
+              ) : (
+                <div style={{ overflowX: 'auto' }} tabIndex={0}>
+                  <table>
+                    <thead>
+                      <tr>
+                        {Object.keys(rows[0]).map((k) => (
+                          <th key={k} scope="col">
+                            {name(k)}
+                          </th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        ))}
+                    </thead>
+                    <tbody>
+                      {rows.map((r, i) => (
+                        <tr key={i}>
+                          {Object.entries(r).map(([k, v]) => (
+                            <td key={k}>
+                              {tool === 'report_statistics' && k === 'label' && typeof v === 'string' ? (
+                                <Link to={queue(data.filters, { state: v })}>{name(v)}</Link>
+                              ) : typeof v === 'number' ? (
+                                v.toLocaleString(locale())
+                              ) : v ? (
+                                name(v)
+                              ) : (
+                                '—'
+                              )}
+                              {k === 'reports' && typeof v === 'number' && (
+                                <meter
+                                  style={{ display: 'block', accentColor: '#08736c' }}
+                                  aria-label={name(k)}
+                                  min={0}
+                                  max={Math.max(1, ...rows.map((x) => Number(x.reports)))}
+                                  value={v}
+                                />
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          ))}
     </div>
   )
 }
@@ -334,5 +353,161 @@ function summary(tool: string, rows: Row[]) {
     name('reports') +
     ' ' +
     r.reports
+  )
+}
+
+function queue(filters: Filter, extra: Record<string, string> = {}) {
+  const { start, end, category, department } = filters
+  const params = new URLSearchParams({ start, end, ...extra })
+  if (category) params.set('category', category)
+  if (department) params.set('department', department)
+  return '/staff?' + params
+}
+
+type Bucket = { start: string; end: string; received: number; resolved: number }
+function periods(rows: Row[], unit: string) {
+  const result = new Map<string, Bucket>()
+  for (const row of rows) {
+    const day = String(row.label)
+    const date = new Date(day + 'T00:00:00Z')
+    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7))
+    const key = unit === 'week' ? date.toISOString().slice(0, 10) : unit === 'month' ? day.slice(0, 7) : day
+    const item = result.get(key) ?? { start: day, end: day, received: 0, resolved: 0 }
+    item.end = day
+    item.received += Number(row.reports)
+    item.resolved += Number(row.resolved)
+    result.set(key, item)
+  }
+  return Array.from(result.values())
+}
+
+function Flow({ data }: { data: Output }) {
+  const { filters, results } = data
+  const rows = results.daily_flow
+  const [unit, group] = useState(rows.length > 100 ? 'month' : rows.length > 31 ? 'week' : 'day')
+  const [index, select] = useState<number>()
+  const series = periods(rows, unit)
+  const active = series[index ?? series.length - 1]
+  if (!active) return null
+  const maximum = Math.max(1, ...series.flatMap((b) => [b.received, b.resolved]))
+  const sum = (items: Row[], key: string) => items.reduce((n, item) => n + Number(item[key] ?? 0), 0)
+  const received = sum(rows, 'reports')
+  const previous = Number(results.date_range_comparison[0].previous)
+  const delta = received - previous
+  const comparison =
+    (delta > 0 ? '+' : '') +
+    delta.toLocaleString(locale()) +
+    (previous
+      ? ' (' + ((100 * delta) / previous).toLocaleString(locale(), { maximumFractionDigits: 1 }) + '%)'
+      : '')
+  const overdue = sum(results.overdue_reports, 'reports')
+  const open = sum(
+    results.report_statistics.filter((r) => r.label !== 'CLOSED' && r.label !== 'REJECTED'),
+    'reports',
+  )
+  const met = results.timing[0]?.resolution_met_pct
+  const label = (b: Bucket) => (b.start === b.end ? b.start : b.start + ' – ' + b.end)
+  const counts = (b: Bucket) =>
+    pick('واردة', 'Received') + ' ' + b.received + ' · ' + name('resolved') + ' ' + b.resolved
+  return (
+    <section className="staff-card trends">
+      <div className="kpis">
+        <Link to={queue(filters)}>
+          {pick('البلاغات الواردة', 'Received')}
+          <strong>{received.toLocaleString(locale())}</strong>
+          <small>
+            {pick('مقارنة بالسابق', 'vs previous')} <bdi dir="ltr">{comparison}</bdi>
+          </small>
+        </Link>
+        <Link to={queue(filters, { view: 'open' })}>
+          {pick('ما زالت مفتوحة', 'Still open')}
+          <strong>{open.toLocaleString(locale())}</strong>
+        </Link>
+        <Link to={queue(filters, { view: 'overdue' })}>
+          {name('overdue_reports')}
+          <strong>{overdue.toLocaleString(locale())}</strong>
+        </Link>
+        <div>
+          {pick('حُلّت خلال الفترة', 'Resolved during period')}
+          <strong>{sum(rows, 'resolved').toLocaleString(locale())}</strong>
+        </div>
+        <div>
+          {name('resolution_met_pct')}
+          <strong>{met == null ? '—' : Number(met).toLocaleString(locale()) + '%'}</strong>
+        </div>
+      </div>
+      <h2>{name('daily_flow')}</h2>
+      <p>
+        {pick(
+          'بحسب يوم الاستلام أو الحل بتوقيت فلسطين. يشمل الحل بلاغات واردة قبل الفترة.',
+          'Local receipt and resolution dates. Resolutions include earlier submissions.',
+        )}
+      </p>
+      <div className="section-switch">
+        {['day', 'week', 'month'].map((key, i) => (
+          <button
+            key={key}
+            aria-pressed={unit === key}
+            onClick={() => {
+              group(key)
+              select(undefined)
+            }}
+          >
+            {pick(['يومي', 'أسبوعي', 'شهري'][i], ['Daily', 'Weekly', 'Monthly'][i])}
+          </button>
+        ))}
+      </div>
+      <div className="legend">
+        <span>{pick('واردة', 'Received')}</span>
+        <span>{name('resolved')}</span>
+      </div>
+      <div className="flow-bars">
+        {series.map((b, i) => (
+          <button
+            key={b.start}
+            title={label(b) + ' · ' + counts(b)}
+            aria-label={label(b) + ' · ' + counts(b)}
+            aria-pressed={b === active}
+            onClick={() => select(i)}
+            onFocus={() => select(i)}
+          >
+            <span className="pair">
+              <i style={{ height: (100 * b.received) / maximum + '%' }} />
+              <i style={{ height: (100 * b.resolved) / maximum + '%' }} />
+            </span>
+            <bdi dir="ltr">{unit === 'month' ? b.start.slice(0, 7) : b.start.slice(5)}</bdi>
+          </button>
+        ))}
+      </div>
+      <p aria-live="polite">
+        <bdi>{label(active)}</bdi> · {counts(active)} ·{' '}
+        <Link to={queue(filters, { start: active.start, end: active.end })}>
+          {pick('عرض الواردة', 'View received reports')}
+        </Link>
+      </p>
+      <details>
+        <summary>{pick('عرض جدول الحركة', 'View flow table')}</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>{pick('الفترة', 'Period')}</th>
+              <th>{name('reports')}</th>
+              <th>{name('resolved')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {series.map((row) => (
+              <tr key={row.start}>
+                <td>
+                  <bdi>{label(row)}</bdi>
+                </td>
+                <td>{row.received}</td>
+                <td>{row.resolved}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
+    </section>
   )
 }

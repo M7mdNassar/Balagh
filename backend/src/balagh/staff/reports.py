@@ -1,5 +1,6 @@
 import re
 from collections.abc import AsyncIterator
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
@@ -81,9 +82,15 @@ async def report_queue(
     state: str = Query("", max_length=32),
     view: Literal["all", "open", "overdue", "critical", "verification", "unassigned"] = "all",
     order: Literal["new", "old"] = "new",
+    start: date | None = None,
+    end: date | None = None,
+    department: UUID | None = None,
+    category: UUID | None = None,
 ) -> list[DictRow]:
     async with service.database.transaction() as connection:
         actor = await service.actor(request, connection)
+        if start and end and start > end:
+            raise HTTPException(422, "Invalid date range")
         condition = {
             "all": "true",
             "open": "status NOT IN ('CLOSED','REJECTED')",
@@ -100,11 +107,25 @@ async def report_queue(
                 f"""SELECT {fields} FROM (SELECT {REPORT_COLUMNS} FROM reports r
                 JOIN issue_categories cat ON cat.id=r.category_id
                 WHERE {scope(actor)}) queue WHERE {condition}
+                  AND (%s::date IS NULL OR received_at >=
+                      (%s::date::timestamp AT TIME ZONE 'Asia/Hebron'))
+                  AND (%s::date IS NULL OR received_at <
+                      ((%s::date+1)::timestamp AT TIME ZONE 'Asia/Hebron'))
+                  AND (%s::uuid IS NULL OR current_department_id=%s)
+                  AND (%s::uuid IS NULL OR category_id=%s)
                   AND (%s='' OR status=%s)
                   AND strpos(lower(reference||' '||category),lower(%s))>0
                 ORDER BY received_at {direction},id LIMIT %s OFFSET %s""",
                 (
                     *scope_args(actor),
+                    start,
+                    start,
+                    end,
+                    end,
+                    department,
+                    department,
+                    category,
+                    category,
                     state,
                     state,
                     q.strip(),

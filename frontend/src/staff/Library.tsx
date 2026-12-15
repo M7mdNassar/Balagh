@@ -25,7 +25,7 @@ type Excerpt = Pick<Doc, 'id' | 'title' | 'visibility'> & {
 const path = '/staff/library'
 
 export default function Library({ identity }: { identity: Identity }) {
-  const [manage,setManage]=useState(false)
+  const [manage, setManage] = useState(false)
   const [request, show] = useState<string>()
   const search = useQuery({
     queryKey: ['staff', 'excerpts', request],
@@ -91,102 +91,108 @@ export default function Library({ identity }: { identity: Identity }) {
   return (
     <section className="staff-card">
       <h1>{pick('مساعد الموظفين', 'Staff assistant')}</h1>
-      {identity.administration_enabled && <div className="section-switch">
-        <button aria-pressed={!manage} onClick={()=>setManage(false)}>{pick('طرح سؤال','Ask a question')}</button>
-        <button aria-pressed={manage} onClick={()=>setManage(true)}>{pick('إدارة الإصدارات','Manage editions')}</button>
-      </div>}
-      <div hidden={manage}>
-      <p>
-        {pick(
-          'للاطلاع فقط. قد يُرسَل سؤالك مع مقتطفات من الإرشادات غير الرسمية إلى Groq. لا تكتب بيانات شخصية أو تفاصيل بلاغ.',
-          'Read only. Your question and excerpts of unofficial guidance may be sent to Groq. Omit personal information and case details.',
-        )}
-      </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          const question = new FormData(e.currentTarget).get('question')
-          show(undefined)
-          void perform(async () =>
-            show(
-              (
-                await api<{ id: string }>(
-                  path + '/search',
-                  write(identity, { question, locale: locale().startsWith('ar') ? 'ar' : 'en' }),
-                )
-              ).id,
-            ),
-          )
-        }}
-      >
-        <label>
-          {pick(
-            'ما الذي تريد معرفته عن إجراءات العمل؟',
-            'What would you like to know about staff procedures?',
-          )}
-          <input dir="auto" required name="question" minLength={2} maxLength={400} />
-        </label>
-        <button disabled={busy}>{pick('اسأل المساعد', 'Ask assistant')}</button>
-      </form>
-      {error && <p role="alert">{error}</p>}
-      {search.data?.state === 'PENDING' && (
-        <p role="status">
-          {pick('طلبك في انتظار المعالجة المحلية.', 'Waiting for local processing.')}{' '}
-          <button onClick={() => void search.refetch()}>{pick('تحديث', 'Refresh')}</button>
-        </p>
-      )}
-      {search.data?.state === 'FAILED' && (
-        <p role="alert">{pick('تعذر البحث. حاول مجدداً.', 'Search failed. Please retry.')}</p>
-      )}
-      {search.error && <p role="alert">{message(search.error)}</p>}
-      {hits?.length === 0 && (
-        <p role="status">
-          {pick(
-            'لم أجد في المصادر المتاحة ما يكفي للإجابة. راجع المسؤول المختص.',
-            'The available sources are insufficient. Check with your supervisor.',
-          )}
-        </p>
-      )}
-      {!!hits?.length && (
-        <div aria-live="polite">
-          {hits.some((hit) => hit.guidance) && (
-            <strong>
-              {pick(
-                'إرشادات غير رسمية · راجع المسؤول قبل اتخاذ أي إجراء',
-                'Unofficial guidance · Check with your supervisor before acting',
-              )}
-            </strong>
-          )}
-          {search.data?.answer && (
-            <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
-              {search.data.answer}
-            </p>
-          )}
-          <h2>
-            {search.data?.answer
-              ? pick('المصادر', 'Sources')
-              : pick('مقاطع ذات صلة فقط', 'Related excerpts only')}
-          </h2>
+      {identity.administration_enabled && (
+        <div className="section-switch">
+          <button aria-pressed={!manage} onClick={() => setManage(false)}>
+            {pick('طرح سؤال', 'Ask a question')}
+          </button>
+          <button aria-pressed={manage} onClick={() => setManage(true)}>
+            {pick('إدارة الإصدارات', 'Manage editions')}
+          </button>
         </div>
       )}
-      {hits?.map((hit) => (
-        <blockquote key={hit.id + hit.ordinal}>
-          <strong>
-            <bdi>{hit.title}</bdi> · <bdi>{hit.section || '§' + (hit.ordinal + 1)}</bdi>
-          </strong>
-          <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
-            {hit.quote || hit.content}
-          </p>
-          {hit.quote && (
-            <details>
-              <summary>{pick('عرض المقطع الأصلي', 'View source passage')}</summary>
-              <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
-                {hit.content}
-              </p>
-            </details>
+      <div hidden={manage}>
+        <p>
+          {pick(
+            'للاطلاع فقط. قد يُرسَل سؤالك مع مقتطفات من الإرشادات غير الرسمية إلى Groq. لا تكتب بيانات شخصية أو تفاصيل بلاغ.',
+            'Read only. Your question and excerpts of unofficial guidance may be sent to Groq. Omit personal information and case details.',
           )}
-        </blockquote>
-      ))}
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const question = new FormData(e.currentTarget).get('question')
+            show(undefined)
+            void perform(async () =>
+              show(
+                (
+                  await api<{ id: string }>(
+                    path + '/search',
+                    write(identity, { question, locale: locale().startsWith('ar') ? 'ar' : 'en' }),
+                  )
+                ).id,
+              ),
+            )
+          }}
+        >
+          <label>
+            {pick(
+              'ما الذي تريد معرفته عن إجراءات العمل؟',
+              'What would you like to know about staff procedures?',
+            )}
+            <input dir="auto" required name="question" minLength={2} maxLength={400} />
+          </label>
+          <button disabled={busy}>{pick('اسأل المساعد', 'Ask assistant')}</button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+        {search.data?.state === 'PENDING' && (
+          <p role="status">
+            {pick('طلبك في انتظار المعالجة المحلية.', 'Waiting for local processing.')}{' '}
+            <button onClick={() => void search.refetch()}>{pick('تحديث', 'Refresh')}</button>
+          </p>
+        )}
+        {search.data?.state === 'FAILED' && (
+          <p role="alert">{pick('تعذر البحث. حاول مجدداً.', 'Search failed. Please retry.')}</p>
+        )}
+        {search.error && <p role="alert">{message(search.error)}</p>}
+        {hits?.length === 0 && (
+          <p role="status">
+            {pick(
+              'لم أجد في المصادر المتاحة ما يكفي للإجابة. راجع المسؤول المختص.',
+              'The available sources are insufficient. Check with your supervisor.',
+            )}
+          </p>
+        )}
+        {!!hits?.length && (
+          <div aria-live="polite">
+            {hits.some((hit) => hit.guidance) && (
+              <strong>
+                {pick(
+                  'إرشادات غير رسمية · راجع المسؤول قبل اتخاذ أي إجراء',
+                  'Unofficial guidance · Check with your supervisor before acting',
+                )}
+              </strong>
+            )}
+            {search.data?.answer && (
+              <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
+                {search.data.answer}
+              </p>
+            )}
+            <h2>
+              {search.data?.answer
+                ? pick('المصادر', 'Sources')
+                : pick('مقاطع ذات صلة فقط', 'Related excerpts only')}
+            </h2>
+          </div>
+        )}
+        {hits?.map((hit) => (
+          <blockquote key={hit.id + hit.ordinal}>
+            <strong>
+              <bdi>{hit.title}</bdi> · <bdi>{hit.section || '§' + (hit.ordinal + 1)}</bdi>
+            </strong>
+            <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
+              {hit.quote || hit.content}
+            </p>
+            {hit.quote && (
+              <details>
+                <summary>{pick('عرض المقطع الأصلي', 'View source passage')}</summary>
+                <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
+                  {hit.content}
+                </p>
+              </details>
+            )}
+          </blockquote>
+        ))}
       </div>
       {enabled && (
         <>
