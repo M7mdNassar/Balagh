@@ -302,24 +302,16 @@ class Intake:
 
         match state:
             case "IDLE":
-                text = tr("أهلاً بك في بلاغ. اختر بدء بلاغ جديد.")
-                buttons.append(Button(text=(tr("بلاغ جديد")), callback_data="new"))
+                text = choose("أهلاً بك في بلاغ. كيف يمكننا مساعدتك؟", "Welcome to Balagh. How can we help?")
                 if not draft.get("locale"):
                     text = "اختر لغتك · Choose your language"
-                    buttons[0:0] = self.languages()
-                buttons.extend(
-                    [
-                        Button(text=choose("تغيير اللغة", "Language"), callback_data="language"),
-                        Button(text=choose("المساعدة", "Help"), callback_data="help"),
-                    ]
-                )
+                    buttons.extend(self.languages())
+                buttons.append(Button(text=choose("تقديم بلاغ","New report"),callback_data="new"))
                 if self.tracking_origin:
-                    buttons.append(
-                        Button(text=choose("فتح الموقع", "Open website"), url=self.tracking_origin)
-                    )
-                    buttons.append(Button(text=(tr("تابع بلاغاتك")), callback_data="track"))
+                    buttons.append(Button(text=choose("بلاغاتي","My reports"),callback_data="track"))
                 if self.citizen_rag_enabled:
-                    buttons.append(Button(text=(tr("اسأل البلدية")), callback_data="ask"))
+                    buttons.append(Button(text=tr("اسأل البلدية"),callback_data="ask"))
+                buttons.append(Button(text=choose("المساعدة","Help"),callback_data="help"))
             case "AWAITING_CATEGORY":
                 text = tr("اختر تصنيف البلاغ.")
                 rows = await (
@@ -718,6 +710,10 @@ class Intake:
                 reply_markup=Keyboard(inline_keyboard=[self.languages()]),
             ), None
         if text == "/help" or event.callback == "help":
+            help_rows = [[Button(text=choose("تغيير اللغة","Language"),callback_data="language")]]
+            if self.tracking_origin:
+                help_rows.append([Button(text=choose("فتح الموقع","Open website"),url=self.tracking_origin)])
+            help_rows.append([Button(text=choose("رجوع","Back"),callback_data="home")])
             return Prompt(
                 chat_id=recipient,
                 text=choose(
@@ -726,9 +722,7 @@ class Intake:
                     "Use /report to start or resume a report, /cancel to "
                     "cancel and /language to switch languages.",
                 ),
-                reply_markup=Keyboard(
-                    inline_keyboard=[[Button(text=choose("رجوع", "Back"), callback_data="home")]]
-                ),
+                reply_markup=Keyboard(inline_keyboard=help_rows),
             ), None
         if not self.citizen_rag_enabled and (
             text == "/ask" or text.startswith("/ask ") or event.callback == "ask"

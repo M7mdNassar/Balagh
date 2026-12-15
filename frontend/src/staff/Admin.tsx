@@ -234,7 +234,8 @@ function Controls({ identity, departments }: { identity: Identity; departments: 
     set('')
     try {
       await api('/staff/admin/' + path, { ...write(identity, values), method })
-      await client.invalidateQueries({ queryKey: ['staff'] })
+      await Promise.all(['controls', 'admin', 'metrics-filters'].map(key =>
+        client.invalidateQueries({ queryKey: ['staff', key] })))
       set(t('تم حفظ التغييرات.'))
     } catch (e) {
       set(message(e))

@@ -7,7 +7,7 @@ import { csvCell } from './csv'
 import Analytics from './Analytics'
 import Library from './Library'
 import Admin from './Admin'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   api,
@@ -1170,6 +1170,7 @@ function Detail({
   identity: Identity
   onExpired: () => void
 }) {
+  const [showMatches, setShowMatches] = useState(false)
   const [copyStatus, setCopyStatus] = useState('')
   const { data, error, failure, retry } = useResource<Report>(`/staff/reports/${reportId}`)
   const offset = useQueueOffset()
@@ -1214,7 +1215,10 @@ function Detail({
           <Workflow reportId={reportId} identity={identity} onExpired={onExpired} onChange={changed} />
         )}
         {data.workflow_enabled && identity.staff.role !== 'EMPLOYEE' && (
-          <Duplicates base={'/staff/reports/' + reportId} identity={identity} changed={changed} />
+          <details className="staff-card" onToggle={e => setShowMatches(e.currentTarget.open)}>
+            <summary>{pick('مراجعة البلاغات المتشابهة','Review similar reports')}</summary>
+            {showMatches && <Duplicates base={'/staff/reports/' + reportId} identity={identity} changed={changed} />}
+          </details>
         )}
       </aside>
       <section className="staff-card">
@@ -1380,7 +1384,21 @@ function Detail({
 
 export default function StaffPortal() {
   useLanguage()
-  const [identity, setIdentity] = useState<Identity | null>()
+  const session = useQuery({
+    queryKey: ['staff-session'],
+    queryFn: async ({signal}) => {
+      try {
+        return await api<Identity>('/auth/me', {signal})
+      } catch (failure) {
+        if (failure instanceof ApiError && failure.status === 401) return null
+        throw failure
+      }
+    },
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  })
+  const identity = session.data
   const [error, setError] = useState('')
   const client = useQueryClient()
   const reportId = useMatch('/staff/reports/:reportId')?.params.reportId
@@ -1388,27 +1406,19 @@ export default function StaffPortal() {
   const library = useMatch('/staff/library')
   const overview = useMatch('/staff/overview')
   const admin = useMatch('/staff/admin')
-  function expire() {
+  const queue = useMatch('/staff')
+  const expire = useCallback(() => {
     void client.cancelQueries({ queryKey: ['staff'] })
     client.removeQueries({ queryKey: ['staff'] })
-    setIdentity(null)
-  }
+    client.setQueryData(['staff-session'], null)
+  }, [client])
   useEffect(() => {
-    client.removeQueries({ queryKey: ['staff'] })
     window.addEventListener('staff-expired', expire)
-    const controller = new AbortController()
-    api<Identity>('/auth/me', { signal: controller.signal })
-      .then(setIdentity)
-      .catch((failure: unknown) => {
-        if (controller.signal.aborted) return
-        if (!(failure instanceof ApiError) || failure.status !== 401) setError(message(failure))
-        setIdentity(null)
-      })
     return () => {
-      controller.abort()
       window.removeEventListener('staff-expired', expire)
+      client.removeQueries({ queryKey: ['staff'] })
     }
-  }, [])
+  }, [client, expire])
 
   async function logout() {
     if (!identity) return
@@ -1475,12 +1485,15 @@ export default function StaffPortal() {
               {error}
             </p>
           )}
-          {identity === undefined && <p role="status">{t('جارٍ التحقق من الجلسة…')}</p>}
+          {session.isPending && <p role="status" className="loading-line">{t('جارٍ التحقق من الجلسة…')}</p>}
+          {session.isError && <section className="staff-card"><p role="alert">{message(session.error)}</p>
+            <button onClick={() => void session.refetch()}>{t('إعادة المحاولة')}</button></section>}
           {identity === null && (
             <Login
               onLogin={(value) => {
                 setError('')
-                setIdentity(value)
+                client.removeQueries({queryKey:['staff']})
+                client.setQueryData(['staff-session'], value)
               }}
             />
           )}
@@ -1495,8 +1508,11 @@ export default function StaffPortal() {
               <Detail key={reportId} reportId={reportId} identity={identity} onExpired={expire} />
             ) : admin && identity.administration_enabled ? (
               <Admin identity={identity} onExpired={expire} />
-            ) : (
+            ) : queue ? (
               <Queue identity={identity} onExpired={expire} />
+            ) : (
+              <section className="staff-card"><h1>{pick('الصفحة غير متاحة','Page unavailable')}</h1>
+              <Link to="/staff">{t('العودة إلى قائمة البلاغات')}</Link></section>
             ))}
         </main>
       </div>

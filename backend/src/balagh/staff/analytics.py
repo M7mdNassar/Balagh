@@ -205,7 +205,11 @@ async def dashboard(request: Request, service: Staff, body: Filters) -> DictRow:
                 body = body.model_copy(
                     update=dict(start=plan.start, end=plan.end, category=plan.category)
                 )
-        rows = await metrics(service, actor, body, tools) if tools else {}
+    # Never wait for a second pool checkout while holding the actor transaction.
+    rows = await metrics(service, actor, body, tools) if tools else {}
+    async with service.database.transaction() as conn:
+        if await service.actor(request, conn, write=True) != actor:
+            raise HTTPException(403, "Staff scope changed")
         filters = body.model_dump(mode="json")
         if actor.role == "HEAD":
             filters["department"] = str(actor.department_id)
