@@ -1,9 +1,11 @@
 import asyncio
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import BytesIO
 from threading import Barrier, Event
 from typing import Any
+from unittest.mock import Mock
 from uuid import UUID
 
 import psycopg
@@ -661,3 +663,55 @@ def test_language_selection_and_reporting(
         assert "Type your question" in post(client, 6, button="ask")["text"]
         assert "Choose a category" in post(client, 7, button="qback")["text"]
         assert "اختر" in post(client, 8, button="lang:ar")["text"]
+
+
+def test_pool_reuses_clean_session_after_rollback(
+    postgres: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = Mock()
+    monkeypatch.setattr(logging.getLogger("balagh.processing.database"), "info", log)
+
+    async def exercise() -> None:
+        db = Database(make_conninfo(**postgres))
+        async with db.pooled(max_size=1):
+            with pytest.raises(RuntimeError):
+                async with db.transaction() as conn:
+                    pid = conn.info.backend_pid
+                    await conn.execute("SET LOCAL application_name='temporary_test_label'")
+                    await conn.execute("CREATE TEMP TABLE rollback_probe (id int)")
+                    raise RuntimeError("rollback")
+            db._sample_at -= 61
+            async with db.transaction() as again:
+                assert again.info.backend_pid == pid
+                counters = log.call_args.kwargs["extra"]["fields"]
+                assert counters["connections_num"] == 1 and counters["requests_num"] == 1
+                assert all(isinstance(v, int) for v in counters.values())
+                row = await (
+                    await again.execute(
+                        """SELECT current_setting('application_name') AS label,
+                              to_regclass('pg_temp.rollback_probe') AS probe,
+                              current_setting('statement_timeout') AS deadline"""
+                    )
+                ).fetchone()
+                assert row and row["label"] != "temporary_test_label"
+                assert row["probe"] is None and row["deadline"] == "5s"
+            assert not again.closed
+        assert again.closed
+
+    asyncio.run(exercise())
+
+
+def test_menu_uses_one_transaction_per_update(
+    services: tuple[Runtime, LocalAdapters], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = Mock()
+    monkeypatch.setattr(logging.getLogger("balagh.processing.webhook"), "info", log)
+    with TestClient(app) as client:
+        menu = post(client, 1, text="/start")
+        post(client, 2, text="/start")
+        categories = post(client, 3, button=action(menu, "new"))
+        assert category_button_suffix(categories)
+    fields = [call.kwargs["extra"]["fields"] for call in log.call_args_list]
+    assert len(fields) == 3 and all(s["db_transactions"] == 1 for s in fields)
+    assert len({s["request_id"] for s in fields}) == 3
+    print("Local first start / warm start / new report (ms)", [s["webhook_ms"] for s in fields])

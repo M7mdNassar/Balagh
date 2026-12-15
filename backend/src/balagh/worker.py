@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import signal
+from contextlib import AsyncExitStack
 from time import monotonic
 
 import httpx2 as http
@@ -180,13 +181,23 @@ async def main() -> None:
         if not (settings.durable_processing_enabled or settings.report_analysis_enabled):
             await stopped.wait()
             return
-        async with http.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client:
+        async with (
+            http.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client,
+            AsyncExitStack() as resources,
+        ):
+            consumer = (
+                build_consumer(settings, client) if settings.durable_processing_enabled else None
+            )
+            jobs = consumer.jobs if consumer else None
+            if jobs is None and settings.processing_database_url:
+                jobs = Jobs(Database(settings.processing_database_url.get_secret_value()))
+            if jobs:
+                await resources.enter_async_context(jobs.database.pooled())
             analysis = None
             if settings.report_analysis_enabled:
-                dsn = settings.processing_database_url
-                if dsn and settings.use_fixture_adapters:
-                    analysis = Analysis(Jobs(Database(dsn.get_secret_value())))
-                elif dsn and settings.groq_api_key and settings.report_analysis_from:
+                if jobs and settings.use_fixture_adapters:
+                    analysis = Analysis(jobs)
+                elif jobs and settings.groq_api_key and settings.report_analysis_from:
                     from balagh.knowledge.service import Embedder
 
                     def local_model() -> Embedder:
@@ -197,7 +208,7 @@ async def main() -> None:
                         return shared(directory)
 
                     analysis = Analysis(
-                        Jobs(Database(dsn.get_secret_value())),
+                        jobs,
                         GroqReview(Groq(client, settings.groq_api_key.get_secret_value())),
                         eligible_from=settings.report_analysis_from,
                         encoder=local_model if settings.balagh_embedding_model_dir else None,
@@ -205,10 +216,9 @@ async def main() -> None:
                 else:
                     logger.warning("analysis_disabled_missing_configuration")
             knowledge = None
-            if settings.citizen_rag_enabled and settings.durable_processing_enabled:
+            if settings.citizen_rag_enabled and consumer:
                 key, model_dir = settings.groq_api_key, settings.balagh_embedding_model_dir
                 if key and model_dir and not settings.use_fixture_adapters:
-                    consumer = build_consumer(settings, client)
                     knowledge = Knowledge(
                         consumer.jobs.database,
                         consumer.telegram,
@@ -222,8 +232,7 @@ async def main() -> None:
             async with asyncio.TaskGroup() as tasks:
                 if knowledge:
                     tasks.create_task(run_knowledge(knowledge, stopped, health))
-                if settings.durable_processing_enabled:
-                    consumer = build_consumer(settings, client)
+                if consumer:
                     if settings.report_workflow_enabled:
                         tasks.create_task(run_scans(consumer.jobs.database, stopped))
                     if (

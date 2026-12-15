@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from time import monotonic
 from typing import Literal
 from uuid import uuid4
@@ -22,7 +22,7 @@ from balagh.citizen import router as citizen_router
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
 from balagh.processing.runtime import build_runtime
-from balagh.processing.webhook import TelegramIngress
+from balagh.processing.webhook import TelegramIngress, WebhookTiming
 from balagh.processing.webhook import router as telegram_router
 from balagh.staff.admin import router as staff_admin_router
 from balagh.staff.analytics import router as analytics_router
@@ -67,10 +67,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.telegram_ingress = TelegramIngress(settings.telegram_allowed_user_ids)
     app.state.intake = None
     app.state.staff = build_staff(settings) if settings.staff_review_enabled else None
-    async with http.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client:
+    async with (
+        http.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client,
+        AsyncExitStack() as resources,
+    ):
         app.state.http = client
         if settings.durable_processing_enabled:
-            app.state.intake = build_runtime(settings, client).intake
+            intake = build_runtime(settings, client).intake
+            await resources.enter_async_context(intake.database.pooled())
+            app.state.intake = intake
         try:
             yield
         finally:
@@ -80,6 +85,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Balagh", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+app.add_middleware(WebhookTiming)
 app.include_router(telegram_router)
 app.include_router(citizen_router, prefix="/api/v1")
 app.include_router(staff_auth_router, prefix="/api/v1")

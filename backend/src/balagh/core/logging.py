@@ -19,6 +19,9 @@ class JsonFormatter(logging.Formatter):
 
 
 def configure_logging(log_file: Path | None = None) -> None:
+    # Pool warnings can include unredacted connection errors. Runtime handlers
+    # report acquisition failures by exception class, without DSN details.
+    logging.getLogger("psycopg.pool").setLevel(logging.ERROR)
     logger = logging.getLogger("balagh")
     handler = (
         RotatingFileHandler(log_file, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
