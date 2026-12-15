@@ -9,7 +9,6 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
-
 logger = logging.getLogger(__name__)
 
 
