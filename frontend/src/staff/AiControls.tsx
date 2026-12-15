@@ -109,7 +109,9 @@ export default function AiControls({ identity }: { identity: Identity }) {
       {query.error ? (
         <p role="alert">{message(query.error)}</p>
       ) : !data ? (
-        <p role="status">…</p>
+        <p role="status" className="loading-line">
+          {pick('تحميل إعدادات الذكاء الاصطناعي…', 'Loading AI controls…')}
+        </p>
       ) : (
         <>
           <p role="status">

@@ -177,12 +177,19 @@ class Knowledge:
         while not stopped.is_set():
             delay = 3.0  # Don't speed up outage retries.
             try:
-                if await self.process_one(encoder, VERSION):
+                processed = await self.process_one(encoder, VERSION)
+                if health is not None:
+                    health["citizen"] = True
+                if processed:
                     continue
                 delay = IDLE_POLL_SECONDS
             except DatabaseError as error:
+                if health is not None:
+                    health["citizen"] = False
                 logger.warning("knowledge_database_unavailable error=%s", type(error).__name__)
             except Exception as error:
+                if health is not None:
+                    health["citizen"] = False
                 # Leave the lease recoverable even if an optional native runtime fails.
                 logger.error("knowledge_attempt_interrupted error=%s", type(error).__name__)
             try:

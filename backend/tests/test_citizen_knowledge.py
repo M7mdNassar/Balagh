@@ -417,7 +417,9 @@ def test_idle_poll_and_database_failure_backoff(monkeypatch: pytest.MonkeyPatch)
             raise TimeoutError
 
         monkeypatch.setattr(asyncio, "wait_for", wait_for)
-        await service.run(stopped)
+        health: dict[str, bool] = {}
+        await service.run(stopped, health)
+        assert health["citizen"] is False
         assert waits == [0.5, 3.0]
 
     asyncio.run(check())

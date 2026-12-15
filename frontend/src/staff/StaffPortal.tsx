@@ -1391,6 +1391,7 @@ export default function StaffPortal() {
   const overview = useMatch('/staff/overview')
   const admin = useMatch('/staff/admin')
   const queue = useMatch('/staff')
+  const sessions = useRef<BroadcastChannel | null>(null)
   const expire = useCallback(() => {
     void client.cancelQueries({ queryKey: ['staff'] })
     client.removeQueries({ queryKey: ['staff'] })
@@ -1398,7 +1399,16 @@ export default function StaffPortal() {
   }, [client])
   useEffect(() => {
     window.addEventListener('staff-expired', expire)
+    if (typeof BroadcastChannel !== 'undefined') {
+      sessions.current = new BroadcastChannel('balagh-staff-session')
+      sessions.current.onmessage = () => {
+        expire()
+        void client.invalidateQueries({ queryKey: ['staff-session'] })
+      }
+    }
     return () => {
+      sessions.current?.close()
+      sessions.current = null
       window.removeEventListener('staff-expired', expire)
       client.removeQueries({ queryKey: ['staff'] })
     }
@@ -1409,6 +1419,7 @@ export default function StaffPortal() {
     setError('')
     try {
       await api('/auth/logout', write(identity))
+      sessions.current?.postMessage('changed')
       expire()
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) expire()
@@ -1486,6 +1497,7 @@ export default function StaffPortal() {
                 setError('')
                 client.removeQueries({ queryKey: ['staff'] })
                 client.setQueryData(['staff-session'], value)
+                sessions.current?.postMessage('changed')
               }}
             />
           )}

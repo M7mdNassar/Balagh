@@ -273,7 +273,18 @@ function Controls({
       saving(false)
     }
   }
-  if (!query.data || query.error) return <p role="status">{query.error ? message(query.error) : '…'}</p>
+  if (query.error)
+    return (
+      <p role="alert">
+        {message(query.error)} <button onClick={() => void query.refetch()}>{t('إعادة المحاولة')}</button>
+      </p>
+    )
+  if (!query.data)
+    return (
+      <p role="status" className="loading-line">
+        {pick('تحميل الإعدادات…', 'Loading settings…')}
+      </p>
+    )
   const { categories, analysis, worker, events } = query.data
   return (
     <section className="controls">
