@@ -459,6 +459,11 @@ class Consumer:
                         text += tr("\nلتحديد الموقع، أرسل:\n/info ") + f"{row['reference']}"
                     if self.app_url:
                         text += f"\n{self.app_url}"
+            elif row["notification_type"] == "QUESTION_FAILED":
+                text = choose(
+                    "تعذّر إكمال إجابة سؤالك. أرسل /ask للمحاولة مجدداً.",
+                    "We couldn't complete your answer. Send /ask to try again.",
+                )
             elif row["notification_type"] == "DRAFT_EXPIRED":
                 text = tr("انتهت صلاحية مسودة البلاغ. يمكنك بدء بلاغ جديد.")
             else:

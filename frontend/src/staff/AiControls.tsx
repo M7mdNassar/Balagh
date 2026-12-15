@@ -29,7 +29,7 @@ type Snapshot = {
   controls: Controls
   used: number
   api: Record<string, boolean>
-  worker: { sampled_at: string; fresh: boolean; capabilities: Record<string, boolean> } | null
+  worker: { pending_questions: number; failed_questions: number; sampled_at: string; fresh: boolean; capabilities: Record<string, boolean> } | null
   usage: Usage[]
 }
 
@@ -112,6 +112,7 @@ export default function AiControls({ identity }: { identity: Identity }) {
               : pick('لا يوجد اتصال حديث للمعالج', 'No recent worker heartbeat')}{' '}
             {worker && new Date(worker.sampled_at).toLocaleString(locale())}
           </p>
+          {worker && <p>{pick('الأسئلة عند آخر اتصال', 'Questions at last check-in')} · {pick('قيد الانتظار', 'Pending')} {worker.pending_questions} · {pick('متعذرة', 'Failed')} {worker.failed_questions}</p>}
           <p>
             {pick(
               'التهيئة لا تثبت نجاح التنفيذ. راجع نتائج الشهر.',

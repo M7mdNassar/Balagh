@@ -73,9 +73,6 @@ EN = {
         "Ask the Municipality\nType your question here (3–400 "
         "characters). For example, how do I report a water leak?\nAvoid personal information."
     ),
-    "استلمنا استفسارك. سنرسل الإجابة هنا عند توفر الخدمة.": (
-        "Question received. We will reply here when the service is available."
-    ),
     "لديك استفسار قيد المعالجة. ستصلك الإجابة هنا.": (
         "You have a question in progress. Your answer will arrive here."
     ),

@@ -634,7 +634,7 @@ def test_question_preserves_draft(
         open_draft(client)
         before = conn.execute("SELECT id,client_nonce FROM report_drafts").fetchone()
         assert "اكتب سؤالك" in post(client, 4, button="ask")["text"]
-        assert "استلمنا" in post(client, 5, text="كيف أتابع بلاغي؟")["text"]
+        assert "قائمة الانتظار" in post(client, 5, text="كيف أتابع بلاغي؟")["text"]
         assert post(client, 5, text="كيف أتابع بلاغي؟") == {"ok": True}
         assert "قيد المعالجة" in post(client, 6, text="/ask سؤال آخر")["text"]
         post(client, 7, button="ask")

@@ -22,12 +22,13 @@ from balagh.knowledge.search import retrieve, sources_active_in_transaction
 from balagh.processing.adapters import AdapterError, Telegram
 from balagh.processing.database import Database, DatabaseTimings, database_timings
 from balagh.processing.groq import ANSWER_MODEL, Groq
+from balagh.processing.jobs import enqueue_notification
 from balagh.processing.locale import choose, language
 from balagh.processing.usage import execution
 
 logger = logging.getLogger(__name__)
 NO_ANSWER = "لم أجد إجابة موثوقة في مصادر البلدية المتاحة. تواصل مع البلدية للاستفسار."
-TEMPORARY = "تعذّر الرد على استفسارك مؤقتاً. أرسل /ask مع سؤالك للمحاولة لاحقاً."
+
 LEASE = 90
 IDLE_POLL_SECONDS = 0.5
 PROMPT_FILE = Path(".local/share/balagh/knowledge/jenin/00_system_prompt.md")
@@ -236,6 +237,12 @@ class Knowledge:
                     UPDATE knowledge_questions AS q SET finished_at=now(),question='',
                         answer=NULL,outcome='INTERRUPTED',lease_owner=NULL,lease_until=NULL
                     FROM expired WHERE q.id=expired.id
+                    RETURNING q.id,q.municipality_id,q.citizen_id
+                ), notices AS (
+                    INSERT INTO notification_jobs
+                        (municipality_id,recipient_citizen_id,notification_type,idempotency_key)
+                    SELECT municipality_id,citizen_id,'QUESTION_FAILED','QUESTION_FAILED:'||id
+                    FROM recovered ON CONFLICT (idempotency_key) DO NOTHING
                 ), next AS (
                     SELECT id,greatest(due_at,lease_until) AS eligible_at
                     FROM knowledge_questions WHERE finished_at IS NULL AND attempts<3
@@ -299,17 +306,6 @@ class Knowledge:
             logger.warning(
                 "knowledge_attempt_failed error=%s retry=%s", type(error).__name__, retry
             )
-            if not retry:
-                try:
-                    async with self.db.transaction() as conn:
-                        recipient = await self._recipient(conn, job, token)
-                    if recipient:
-                        await self.telegram.send(
-                            recipient,
-                            choose(TEMPORARY, "We could not reply. Please ask again later."),
-                        )
-                except AdapterError:
-                    logger.warning("knowledge_failure_notice_undelivered")
         async with self.db.transaction() as conn:
             result = await conn.execute(
                 """UPDATE knowledge_questions SET lease_owner=NULL,lease_until=NULL,
@@ -321,6 +317,14 @@ class Knowledge:
                    WHERE id=%s AND lease_owner=%s AND lease_until>now()""",
                 (retry_delay, retry, retry, retry, retry, outcome, job["id"], token),
             )
+            if (
+                result.rowcount
+                and not retry
+                and outcome in {"GENERATION_FAILED", "DELIVERY_FAILED"}
+            ):
+                await enqueue_notification(
+                    conn, job["municipality_id"], job["citizen_id"], "QUESTION_FAILED", job["id"]
+                )
         fields["outcome"] = ("RETRY" if retry else outcome) if result.rowcount else "LEASE_LOST"
 
     @staticmethod

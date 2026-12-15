@@ -71,7 +71,7 @@ export type Analysis = {
   agents: { name: string; status: string; attempts: number; error: string | null }[]
 }
 
-export type AnalysisList = { enabled: boolean; analyses: Analysis[] }
+export type AnalysisList = { enabled: boolean; availability: string; analyses: Analysis[] }
 
 export type Suggestion = {
   id: string

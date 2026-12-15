@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
-from test_database_baseline import new_id, run_migration
+from test_database_baseline import migrate, new_id, run_migration
 from test_durable_processing import LocalAdapters, seed
 
 from balagh.citizen import issue_token
@@ -21,6 +21,7 @@ from balagh.knowledge.service import Knowledge, enqueue, unavailable
 from balagh.main import app
 from balagh.processing.database import Database
 from balagh.processing.groq import ANSWER_MODEL, Groq
+from balagh.processing.jobs import Consumer, Jobs, Queue
 from balagh.staff.auth import PASSWORDS
 
 ORIGIN = {"Origin": "https://testserver"}
@@ -175,7 +176,7 @@ def test_public_knowledge_scope_and_recovery(
     owner = make_conninfo(**postgres)
     vector = "[" + ",".join(["1", *(["0"] * 383)]) + "]"
     with psycopg.connect(owner) as conn:
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0020",)
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0021",)
         conn.execute("SET LOCAL search_path=pg_catalog,public,extensions")
         conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
         conn.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")
@@ -387,6 +388,10 @@ def test_cached_answer_rechecks_sources_and_reclaims_final_lease(postgres: dict[
             ("ABSTAINED",),
             ("INTERRUPTED",),
         ]
+        assert conn.execute("""SELECT notification_type, report_id, payload
+            FROM notification_jobs WHERE notification_type='QUESTION_FAILED'""").fetchall() == [
+            ("QUESTION_FAILED", None, {})
+        ]
 
 
 def test_idle_poll_and_database_failure_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -416,3 +421,41 @@ def test_idle_poll_and_database_failure_backoff(monkeypatch: pytest.MonkeyPatch)
         assert waits == [0.5, 3.0]
 
     asyncio.run(check())
+
+
+def test_question_notice_migration_and_delivery(postgres: dict[str, str]) -> None:
+    run_migration(postgres, "upgrade", "head")
+    run_migration(postgres, "downgrade", "0020")
+    run_migration(postgres, "upgrade", "0021")
+    tenant = seed(postgres)
+    owner = make_conninfo(**postgres)
+    with psycopg.connect(owner) as conn:
+        conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
+        citizen = new_id(
+            conn,
+            """INSERT INTO citizen_accounts(municipality_id,telegram_user_id)
+            VALUES (%s,53) RETURNING id""",
+            (tenant,),
+        )
+        conn.execute(
+            """INSERT INTO knowledge_questions
+            (municipality_id,citizen_id,update_id,question,attempts)
+            VALUES (%s,%s,53,'synthetic',2)""",
+            (tenant, citizen),
+        )
+
+    async def check() -> None:
+        db = Database(make_conninfo(owner, user="worker_login"))
+        telegram = LocalAdapters()
+        knowledge = Knowledge(db, telegram, Mock(), Path("."))
+        knowledge.answer = AsyncMock(side_effect=TimeoutError)  # type: ignore[method-assign]
+        assert await knowledge.process_one(Mock(), "fixture")
+        assert not telegram.deliveries
+        consumer = Consumer(Jobs(db), telegram, telegram, Mock())
+        assert await consumer.process_one(Queue.NOTIFICATION)
+        assert not await consumer.process_one(Queue.NOTIFICATION)
+        assert len(telegram.deliveries) == 1 and telegram.deliveries[0][0] == 53
+        assert "/ask" in telegram.deliveries[0][1]
+
+    asyncio.run(check())
+    assert "Retained question notices" in migrate(postgres, "downgrade", "0020").stderr

@@ -573,13 +573,25 @@ function Review({
     selected ? `${base}/suggestions?version=${selected.analysis_version}` : null,
     revision,
   )
-  const poll =
-    analysis.data?.enabled && (!latest || ['PENDING', 'RUNNING', 'RETRY_PENDING'].includes(latest.job_status))
+  const availability = analysis.data?.availability
+  const notices: Record<string, string> = {
+    historical: pick('هذا البلاغ سابق لتاريخ تفعيل التحليل.', 'This report predates analysis activation.'),
+    runtime_disabled: pick('التحليل غير مفعّل على الخادم.', 'Server analysis is off.'),
+    unconfigured: pick('إعداد التحليل غير مكتمل.', 'Analysis setup is incomplete.'),
+    municipal_pause: pick('أوقفت البلدية التحليل مؤقتاً.', 'Analysis paused by the municipality.'),
+    worker_unavailable: pick('لم يصل تأكيد حديث من المعالج. المهمة محفوظة.', 'No recent worker confirmation. The job is saved.'),
+    monthly_limit: pick('استُنفدت حصة المعالجة الشهرية.', 'Monthly processing allowance reached.'),
+    no_job: pick('لا توجد مهمة تحليل مسجلة لهذا البلاغ.', 'No analysis job is recorded for this report.'),
+  }
+  const poll = availability === 'available' && latest && ['PENDING','RUNNING','RETRY_PENDING'].includes(latest.job_status)
   useEffect(() => {
     if (!poll || analysis.error) return
-    const timer = setInterval(() => setRevision((current) => current + 1), 4000)
-    return () => clearInterval(timer)
-  }, [poll, analysis.error])
+    const timer = setInterval(() => {
+      if (!document.hidden) setRevision((current) => current + 1)
+    }, 4000)
+    const timeout = setTimeout(() => clearInterval(timer), 180000)
+    return () => { clearInterval(timer); clearTimeout(timeout) }
+  }, [poll, analysis.error, latest?.analysis_version])
 
   async function reanalyze() {
     const key = requestKey.current ?? crypto.randomUUID()
@@ -638,9 +650,10 @@ function Review({
           {error || analysis.error || findings.error}
         </p>
       )}
-      {analysis.data && !analysis.data.enabled && <p>{t('التحليل الآلي معطّل لهذه البلدية.')}</p>}
+      {availability && notices[availability] && <p role="status">{notices[availability]}</p>}
+      {(poll || (availability && notices[availability])) && <button type="button" onClick={analysis.retry}>{pick('تحديث الحالة','Refresh status')}</button>}
       {!analysis.error && !analysis.data && <p role="status">{t('جارٍ تحميل التحليل…')}</p>}
-      {analysis.data?.enabled && !selected && <p role="status">{t('بانتظار التحليل الأول.')}</p>}
+
       {selected && (
         <>
           <label htmlFor="analysis-version">{t('نسخة التحليل')}</label>

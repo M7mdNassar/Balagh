@@ -819,8 +819,27 @@ class Intake:
                 connection, self.municipality_id, draft["citizen_id"], event.update_id, question
             )
             await self._question_mode(connection, draft, False)
+            available = False
+            if added:
+                available = bool(
+                    await (
+                        await connection.execute(
+                            """SELECT 1 FROM worker_health WHERE municipality_id=%s
+                    AND sampled_at>now()-interval '3 minutes'
+                    AND capabilities->>'citizen'='true'""",
+                            (self.municipality_id,),
+                        )
+                    ).fetchone()
+                )
             notice = (
-                (tr("استلمنا استفسارك. سنرسل الإجابة هنا عند توفر الخدمة."))
+                (
+                    choose("جارٍ البحث عن الإجابة…", "Searching for your answer…")
+                    if available
+                    else choose(
+                        "حُفظ سؤالك في قائمة الانتظار. قد يتأخر الرد، ولا حاجة لإعادة الإرسال.",
+                        "Your question is queued. Replies may take longer. No need to resend.",
+                    )
+                )
                 if added
                 else (tr("لديك استفسار قيد المعالجة. ستصلك الإجابة هنا."))
             )
