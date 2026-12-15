@@ -714,11 +714,37 @@ and an offline Worker before inviting citizens.
 
 ### Validate Telegram responsiveness
 
-Warm requests should meet the two-second SRS target for ordinary interactions.
-The webhook starts callback acknowledgement before database work, edits eligible
-inline steps after a successful commit and falls back to fresh messages for
-typed input and report receipts. The one-time reply keyboard is reserved for
-explicit sharing of the citizen's current location. Track acknowledgement,
-database and provider timings by request ID. Measure warm and cold Render
-requests separately. Run notification recovery checks without hosted providers
-before testing ASR, VLM or Q&A.
+The latency change requires the updated backend lockfile on both runtimes.
+No migration, new environment variable, hosting, model or webhook change is
+required. After approval the owner deploys the merged SHA on Render and
+checks health and readiness. On the Mac, stop the manual worker before
+updating the pilot checkout to the same SHA. Run
+`uv sync --locked --group migrations --group embeddings` from `backend/`
+before manual start. Keep automatic closure disabled.
+
+1. With a synthetic account, time the first interaction after inactivity
+   separately from warm start, new report and category navigation. Match
+   `telegram_callback_acknowledgement` and `telegram_processed` by
+   `request_id`. Compare `duration_ms` through intake with `webhook_ms`
+   through the final ASGI response body. `db_connect_ms` includes checkout,
+   connection validation and any new connection. Review transaction body
+   and exit, `edit_ms`, and `delivery=edit_fallback`. A device observation
+   is required to measure the actual visible Telegram transition.
+2. For one approved public question, use `knowledge_attempt` by
+   `question_id` and attempt. `due_wait_ms` uses the database clock from
+   eligibility, including possible enqueue transaction and backlog time.
+   `claim_ms` includes initial authorization. Review `embedding_ms`,
+   `retrieval_ms`, `groq_ms`, `citation_ms`, `telegram_ms` and total
+   attempt `duration_ms`. Stage timings and database totals overlap.
+   A cached retry should have no second generation time.
+3. Review `database_pool` counters emitted on demand at most once per
+   minute per pool. Compare checkout requests, connection creations,
+   wait times, errors and session headroom with Supabase metrics.
+   Polling faster increases idle query frequency. Keep retries and leases
+   intact if tuning the interval. For a regression, restore the previous
+   compatible release on both runtimes with its matching lockfile.
+4. Aim for warm callback acknowledgement under 300 ms, visible warm menus
+   under one second, warm E5 under 100 ms, average idle queue wait under
+   500 ms and typical grounded answers in 3–5 seconds. Compare sufficient
+   ordinary traffic against §13 webhook and retrieval p95 targets of two
+   seconds. One synthetic walkthrough cannot establish percentiles.
