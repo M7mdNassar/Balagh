@@ -1,7 +1,9 @@
 import asyncio
 import json
+import logging
 from pathlib import Path
-from uuid import UUID
+from unittest.mock import AsyncMock, Mock
+from uuid import UUID, uuid4
 
 import httpx2 as http
 import psycopg
@@ -15,7 +17,7 @@ from test_durable_processing import LocalAdapters, seed
 from balagh.citizen import issue_token
 from balagh.knowledge.publication import REGISTRY_KEY, Citation
 from balagh.knowledge.search import retrieve, sources_active
-from balagh.knowledge.service import Knowledge, enqueue
+from balagh.knowledge.service import Knowledge, enqueue, unavailable
 from balagh.main import app
 from balagh.processing.database import Database
 from balagh.processing.groq import ANSWER_MODEL, Groq
@@ -161,7 +163,11 @@ def test_citizen_tracking_with_restricted_api(
         assert client.get(path).status_code == 401
 
 
-def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
+def test_public_knowledge_scope_and_recovery(
+    postgres: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logged = Mock()
+    monkeypatch.setattr(logging.getLogger("balagh.knowledge.service"), "info", logged)
     run_migration(postgres, "upgrade", "head")
     run_migration(postgres, "downgrade", "0006")
     run_migration(postgres, "upgrade", "head")
@@ -269,7 +275,10 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
             await conn.execute("""UPDATE knowledge_questions SET lease_owner=gen_random_uuid(),
                                attempts=1,lease_until=now()-interval '1 second'""")
         telegram = LocalAdapters()
-        async with http.AsyncClient(transport=http.MockTransport(completion)) as client:
+        async with (
+            worker_db.pooled(max_size=2),
+            http.AsyncClient(transport=http.MockTransport(completion)) as client,
+        ):
             knowledge = Knowledge(
                 worker_db,
                 telegram,
@@ -278,8 +287,11 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
                 prompt="Jenin fixture",
             )
             telegram.send_failure = True
-            assert await knowledge.process_one(Encoder(), "fixture")
-            assert not await knowledge.process_one(Encoder(), "fixture")
+            claims = await asyncio.gather(
+                knowledge.process_one(Encoder(), "fixture"),
+                knowledge.process_one(Encoder(), "fixture"),
+            )
+            assert sorted(claims) == [False, True]
             async with Database(owner).transaction() as conn:
                 await conn.execute("UPDATE knowledge_questions SET due_at=now()")
             telegram.send_failure = False
@@ -289,6 +301,24 @@ def test_public_knowledge_scope_and_recovery(postgres: dict[str, str]) -> None:
         assert len(telegram.deliveries) == 1 and "Source 0" in telegram.deliveries[0][1]
 
     asyncio.run(process())
+    generated, delivered = [call.kwargs["extra"]["fields"] for call in logged.call_args_list]
+    assert generated["question_id"] == delivered["question_id"]
+    assert generated["outcome"] == "RETRY" and generated["db_transactions"] == 9
+    assert delivered["outcome"] == "ANSWERED" and delivered["cached_answer"]
+    assert delivered["db_transactions"] == 3 and "groq_ms" not in delivered
+    for key in (
+        "due_wait_ms",
+        "claim_ms",
+        "embedding_ms",
+        "retrieval_ms",
+        "groq_ms",
+        "citation_ms",
+        "telegram_ms",
+        "db_acquire_ms",
+        "duration_ms",
+    ):
+        assert generated[key] >= 0
+    assert all(term not in str(generated) for term in ("fixture", "البلدية", "Source 0"))
     with psycopg.connect(owner) as conn:
         assert conn.execute("SELECT outcome FROM knowledge_questions").fetchone() == ("ANSWERED",)
         assert conn.execute("SELECT attempts,question FROM knowledge_questions").fetchone() == (
@@ -317,3 +347,72 @@ def test_reference_requires_source_and_validates_link() -> None:
     assert reference and "Page 3" in reference and "v2" in reference and "https://" in reference
     assert "http:" not in (public_reference(dict(row, source_url="http://example.org")) or "")
     assert not public_reference(dict(row, title=None))
+
+
+def test_cached_answer_rechecks_sources_and_reclaims_final_lease(postgres: dict[str, str]) -> None:
+    run_migration(postgres, "upgrade", "head")
+    tenant = seed(postgres)
+    owner = make_conninfo(**postgres)
+    with psycopg.connect(owner) as conn:
+        conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
+        for sender in (51, 52):
+            citizen = new_id(
+                conn,
+                """INSERT INTO citizen_accounts(municipality_id,telegram_user_id)
+                VALUES (%s,%s) RETURNING id""",
+                (tenant, sender),
+            )
+            conn.execute(
+                """INSERT INTO knowledge_questions
+                (municipality_id,citizen_id,update_id,question,answer,cited_document_ids)
+                VALUES (%s,%s,%s,'test','withdrawn content',%s)""",
+                (tenant, citizen, sender, [uuid4()]),
+            )
+        conn.execute("""UPDATE knowledge_questions SET lease_owner=gen_random_uuid(),
+            lease_until=now()-interval '1 second',attempts=3 WHERE update_id=52""")
+
+    async def check() -> None:
+        db = Database(make_conninfo(owner, user="worker_login"))
+        telegram = LocalAdapters()
+        async with db.pooled(max_size=1):
+            knowledge = Knowledge(db, telegram, Mock(), Path("."))
+            assert await knowledge.process_one(Mock(), "fixture")
+            assert telegram.deliveries == [(51, unavailable())]
+            assert not await knowledge.process_one(Mock(), "fixture")
+
+    asyncio.run(check())
+    with psycopg.connect(owner) as conn:
+        assert conn.execute("""SELECT outcome FROM knowledge_questions
+            WHERE answer IS NULL AND lease_owner IS NULL ORDER BY update_id""").fetchall() == [
+            ("ABSTAINED",),
+            ("INTERRUPTED",),
+        ]
+
+
+def test_idle_poll_and_database_failure_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    from balagh.knowledge import embeddings
+
+    async def check() -> None:
+        stopped = asyncio.Event()
+        service = Knowledge(Mock(), Mock(), Mock(), Path("."), prompt="fixture")
+        monkeypatch.setattr(embeddings, "shared", Mock())
+        monkeypatch.setattr(
+            service,
+            "process_one",
+            AsyncMock(side_effect=[False, psycopg.OperationalError("fixture")]),
+        )
+        waits: list[float] = []
+
+        async def wait_for(task: object, timeout: float) -> None:
+            waits.append(timeout)
+            if len(waits) == 2:
+                stopped.set()
+            assert asyncio.iscoroutine(task)
+            task.close()
+            raise TimeoutError
+
+        monkeypatch.setattr(asyncio, "wait_for", wait_for)
+        await service.run(stopped)
+        assert waits == [0.5, 3.0]
+
+    asyncio.run(check())

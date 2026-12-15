@@ -166,3 +166,27 @@ stay queued. A quota refusal releases the image lease and defers it one
 hour without spending an attempt. The receipt records the refusal.
 Management reports use the previous seven complete local days or previous
 calendar month, preserve department/category scope and omit employee load.
+
+## Telegram and citizen question latency
+
+Menu responses run in FastAPI. The webhook starts callback acknowledgement
+independently and commits each state change before returning the prompt or
+editing a message. The account mutation and conversation initialization
+share one statement. Locking the conversation remains separate, followed
+by a fresh snapshot for an existing draft. Creating a draft returns its
+generated nonce directly with the category step.
+
+Telegram intake and the Mac worker each own a separate async pool under
+their existing restricted login. All job loops share the worker pool.
+Connection checkout validates the session. Transaction-local search paths,
+timeouts, commit and rollback are preserved. Staff, citizen web, readiness
+and operator paths retain their existing connections. No database connection
+is held for citizen embedding, Groq inference or Telegram answer delivery.
+
+A healthy empty citizen question poll waits 500 ms. A failed poll waits
+three seconds. Claims combine expired final-lease cleanup and selection in
+one statement using disjoint attempt ranges. Initial authorization shares
+the claim transaction. At delivery, a fresh transaction rechecks cited
+sources and recipient eligibility after committing the answer. This keeps
+delivery retry independent from generation. Provider reservations and
+completion records retain their own transactions.

@@ -152,6 +152,18 @@ Q&A. Model availability does not authorize other data or tools.
   controlled Mac worker. The repository blueprint documents the web
   service only. Never sync it over existing managed resources.
 
+## Telegram and RAG latency · local candidate, pending acceptance
+
+Use the official psycopg pool package to reuse sessions without another
+service. Each runtime can open up to four pooled sessions, starting at zero,
+with 16 queued waiters and a five-second checkout timeout. This budget is
+per process and excludes other connections. Review Supabase session capacity
+before scaling replicas. Keep one citizen generation loop until measured
+queue contention and the provider quota support increasing concurrency.
+Consider LISTEN/NOTIFY only if poll cost or latency warrants a persistent
+listener and session-mode delivery and reconnect behavior have been proven.
+Keep the durable queue authoritative.
+
 ## Pending decisions
 
 | Question | Impact and decision point |

@@ -162,47 +162,40 @@ class Intake:
             "/start report",
             "/start track",
         }:
-            row = await (
-                await connection.execute(
-                    """
-                    INSERT INTO citizen_accounts
-                        (municipality_id,telegram_user_id,display_name,language_code)
-                    SELECT id,%s,%s,%s FROM municipalities WHERE id = %s AND is_active
-                    ON CONFLICT (telegram_user_id) DO UPDATE SET last_seen_at = now()
-                    WHERE citizen_accounts.municipality_id = EXCLUDED.municipality_id
-                    RETURNING id,is_blocked
-                    """,
-                    (
-                        event.sender.id,
-                        event.sender.first_name,
-                        event.sender.language_code,
-                        self.municipality_id,
-                    ),
-                )
-            ).fetchone()
+            account_sql = """
+                INSERT INTO citizen_accounts
+                    (municipality_id,telegram_user_id,display_name,language_code)
+                SELECT id,%s,%s,%s FROM municipalities WHERE id = %s AND is_active
+                ON CONFLICT (telegram_user_id) DO UPDATE SET last_seen_at = now()
+                WHERE citizen_accounts.municipality_id = EXCLUDED.municipality_id
+                RETURNING id,is_blocked"""
+            params: tuple[object, ...] = (
+                event.sender.id,
+                event.sender.first_name,
+                event.sender.language_code,
+                self.municipality_id,
+            )
         else:
-            row = await (
-                await connection.execute(
-                    """
-                    UPDATE citizen_accounts c SET last_seen_at = now()
-                    FROM municipalities m
-                    WHERE c.municipality_id = m.id AND m.is_active
-                        AND c.municipality_id = %s AND c.telegram_user_id = %s
-                    RETURNING c.id,c.is_blocked
-                    """,
-                    (self.municipality_id, event.sender.id),
-                )
-            ).fetchone()
-        if row is None or row["is_blocked"]:
-            return None
-        await connection.execute(
-            """
-            INSERT INTO telegram_conversations (citizen_id,municipality_id)
-            VALUES (%s,%s) ON CONFLICT (citizen_id) DO NOTHING
-            """,
-            (row["id"], self.municipality_id),
-        )
-        return await self._read_conversation(connection, row["id"])
+            account_sql = """
+                UPDATE citizen_accounts c SET last_seen_at = now()
+                FROM municipalities m
+                WHERE c.municipality_id = m.id AND m.is_active
+                    AND c.municipality_id = %s AND c.telegram_user_id = %s
+                RETURNING c.id,c.is_blocked"""
+            params = (self.municipality_id, event.sender.id)
+        # Bootstrap in the same round trip. Keep the following locking read
+        # separate so a concurrent first message sees the committed conversation.
+        row = await (
+            await connection.execute(
+                f"""WITH account AS ({account_sql}), ensure_conversation AS (
+                    INSERT INTO telegram_conversations (citizen_id,municipality_id)
+                    SELECT id,%s FROM account WHERE NOT is_blocked
+                    ON CONFLICT (citizen_id) DO NOTHING
+                ) SELECT id FROM account WHERE NOT is_blocked""",
+                (*params, self.municipality_id),
+            )
+        ).fetchone()
+        return await self._read_conversation(connection, row["id"]) if row else None
 
     async def _read_conversation(
         self, connection: AsyncConnection[DictRow], citizen_id: UUID
@@ -277,20 +270,25 @@ class Intake:
             )
 
     async def _begin(self, connection: AsyncConnection[DictRow], citizen_id: UUID) -> DictRow:
+        # The conversation is already locked. Return only the values used by
+        # the category prompt, including the database-generated single-use nonce.
         row = await (
             await connection.execute(
-                """
-                INSERT INTO report_drafts (municipality_id,citizen_id,expires_at)
-                VALUES (%s,%s,now() + interval '30 minutes') RETURNING id
-                """,
+                """WITH draft AS (
+                    INSERT INTO report_drafts (municipality_id,citizen_id,expires_at)
+                    VALUES (%s,%s,now() + interval '30 minutes')
+                    RETURNING id,citizen_id,municipality_id,client_nonce
+                )
+                UPDATE telegram_conversations tc
+                SET state='AWAITING_CATEGORY',active_draft_id=d.id,updated_at=clock_timestamp()
+                FROM draft d WHERE tc.citizen_id=d.citizen_id
+                    AND tc.municipality_id=d.municipality_id
+                RETURNING tc.state,d.client_nonce""",
                 (self.municipality_id, citizen_id),
             )
         ).fetchone()
         assert row is not None
-        await self._set_state(connection, citizen_id, "AWAITING_CATEGORY", row["id"])
-        draft = await self._read_conversation(connection, citizen_id)
-        assert draft is not None
-        return draft
+        return row
 
     async def _prompt(
         self, connection: AsyncConnection[DictRow], recipient: int, draft: DictRow, notice: str = ""
@@ -854,7 +852,8 @@ class Intake:
                 await self._set_state(connection, draft["citizen_id"], state, draft["id"])
             return await self._prompt(connection, recipient, draft), None
         if state == "IDLE" and (event.callback == "new" or text == "/report"):
-            draft = await self._begin(connection, draft["citizen_id"])
+            category_step = await self._begin(connection, draft["citizen_id"])
+            return await self._prompt(connection, recipient, category_step), None
         elif state != "IDLE" and (text == "/cancel" or action == "cancel"):
             return Prompt(
                 chat_id=recipient,

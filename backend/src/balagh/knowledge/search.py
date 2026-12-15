@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
+from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 
 from balagh.knowledge.publication import PUBLICATION_FILTER, REGISTRY_KEY
@@ -117,16 +118,22 @@ async def retrieve(
 
 async def sources_active(database: Database, tenant: UUID, ids: list[UUID]) -> bool:
     async with database.transaction() as conn:
-        rows = await (
-            await conn.execute(
-                f"""SELECT d.id
-                    FROM knowledge_documents d JOIN knowledge_chunks c
-                      ON (d.municipality_id,d.id)=(c.municipality_id,c.document_id)
-                    {PUBLICATION_JOIN}
-                    WHERE d.municipality_id=%(tenant)s AND d.active AND d.visibility='PUBLIC'
-                      AND d.approved_at<=now() AND d.id=ANY(%(ids)s)
-                    GROUP BY d.id HAVING bool_and(({PUBLICATION_FILTER}) IS TRUE)""",
-                {"tenant": tenant, "ids": ids, "registry": REGISTRY_KEY},
-            )
-        ).fetchall()
+        return await sources_active_in_transaction(conn, tenant, ids)
+
+
+async def sources_active_in_transaction(
+    conn: AsyncConnection[DictRow], tenant: UUID, ids: list[UUID]
+) -> bool:
+    rows = await (
+        await conn.execute(
+            f"""SELECT d.id
+                FROM knowledge_documents d JOIN knowledge_chunks c
+                  ON (d.municipality_id,d.id)=(c.municipality_id,c.document_id)
+                {PUBLICATION_JOIN}
+                WHERE d.municipality_id=%(tenant)s AND d.active AND d.visibility='PUBLIC'
+                  AND d.approved_at<=now() AND d.id=ANY(%(ids)s)
+                GROUP BY d.id HAVING bool_and(({PUBLICATION_FILTER}) IS TRUE)""",
+            {"tenant": tenant, "ids": ids, "registry": REGISTRY_KEY},
+        )
+    ).fetchall()
     return len(rows) == len(set(ids))

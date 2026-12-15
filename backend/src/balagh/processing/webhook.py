@@ -8,6 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from psycopg import Error as DatabaseError
 from pydantic import ValidationError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from balagh.processing.adapters import AdapterError, TelegramAPI
 from balagh.processing.database import DatabaseTimings, database_timings
@@ -17,6 +18,29 @@ from balagh.processing.telegram import Input, Prompt, Update, private_input
 router = APIRouter()
 logger = logging.getLogger(__name__)
 MAX_UPDATE_BYTES = 128 * 1024
+
+
+class WebhookTiming:
+    """Measure through the final ASGI body, excluding post-response tasks."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] != "/telegram/webhook":
+            await self.app(scope, receive, send)
+            return
+        started = monotonic()
+
+        async def timed_send(message: Message) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                fields = scope.get("state", {}).get("telegram_timings")
+                if fields is not None:
+                    fields["webhook_ms"] = int((monotonic() - started) * 1000)
+                    logger.info("telegram_processed", extra={"fields": fields})
+
+        await self.app(scope, receive, timed_send)
 
 
 class TelegramIngress:
@@ -114,24 +138,24 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
         if event.voice or callback.startswith("retry:")
         else ("image" if event.photo else "intake")
     )
-    logger.info(
-        "telegram_processed",
-        extra={
-            "fields": {
-                "request_id": str(request_id),
-                "kind": kind,
-                "duration_ms": int((monotonic() - started) * 1000),
-                "db_connect_ms": timings.connect_ms,
-                "db_transaction_body_ms": timings.transaction_body_ms,
-                "db_transaction_exit_ms": timings.transaction_exit_ms,
-            }
-        },
-    )
+    fields: dict[str, object] = {
+        "request_id": str(request_id),
+        "kind": kind,
+        "callback": callback_id is not None,
+        "duration_ms": int((monotonic() - started) * 1000),
+        "db_connect_ms": timings.connect_ms,
+        "db_transactions": timings.transactions,
+        "db_transaction_body_ms": timings.transaction_body_ms,
+        "db_transaction_exit_ms": timings.transaction_exit_ms,
+        "delivery": prompt.method if prompt else "no_prompt",
+    }
+    request.state.telegram_timings = fields
     if report_id:
         background_tasks.add_task(intake.enqueue_report_images, report_id)
     if prompt is None:
         return {"ok": True}
     if prompt.method == "editMessageText" and isinstance(intake.telegram, TelegramAPI):
+        edit_started = monotonic()
         try:
             async with asyncio.timeout(0.6):
                 await intake.telegram.edit_step(
@@ -142,4 +166,7 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> dict[s
             # A replacement carries the same single-use controls as the committed step.
             prompt.method = "sendMessage"
             prompt.message_id = None
+            fields["delivery"] = "edit_fallback"
+        finally:
+            fields["edit_ms"] = int((monotonic() - edit_started) * 1000)
     return prompt.model_dump(exclude_none=True)

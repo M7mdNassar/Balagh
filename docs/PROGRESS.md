@@ -1,5 +1,29 @@
 # Progress
 
+**15 December 2026 · Telegram and citizen retrieval performance · Local review**
+
+**Prepared PR** · Reduce Telegram menu and citizen Q&A latency on the
+existing Render/Supabase/Mac architecture. Refs [#26](https://github.com/M7mdNassar/Balagh/issues/26)
+and [#25](https://github.com/M7mdNassar/Balagh/issues/25), both In Progress.
+SRS §§4.1, 12–13, NFR-1 and NFR-5. Branch `feature/26-telegram-rag-latency`
+from merged #38. Commit `8ca355f` adds bounded runtime connection reuse,
+menu SQL consolidation and timing through the response body. Commit
+`7ca18bb` groups citizen queue operations, logs stages and reduces the
+empty-poll sleep from 3 s to 500 ms. No schema or model changes.
+
+16 distinct focused cases passed in local batches, including PostgreSQL 17
+role access, rollback and reuse, concurrency, stale controls, edit fallback,
+expired leases, missing citations and cached delivery after provider success.
+Targeted Python types passed. One local TestClient sequence measured
+20 ms first start, 5 ms warm start and 9 ms new-report response, using a
+private socket and synthetic Telegram. A generated answer attempt used
+nine transactions and the cached retry used three, with one mock model
+call in total. No live measurements, load test or production changes.
+Review the [acceptance steps](PRODUCTION_PILOT.md#validate-telegram-responsiveness)
+after publication and owner-controlled rollout. The shorter polling interval
+needs live pool and database monitoring before tuning concurrency.
+
+
 **14 December 2026 · Completion candidate · Phase 1 local review**
 
 **Prepared PR** · Municipal AI controls, operational visibility and staff
