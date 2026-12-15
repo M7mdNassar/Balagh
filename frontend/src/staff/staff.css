@@ -383,21 +383,21 @@
   }
 }
 .filters,
-.metrics {
+.overview-metrics {
   margin-block: 1.3rem;
 }
-.metrics {
+.overview-metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 1rem;
 }
-.metrics > a,
-.metrics > div {
+.overview-metrics > a,
+.overview-metrics > div {
   padding-inline-start: 1rem;
   border-inline-start: 3px solid #69bdab;
   text-decoration: none;
 }
-.metrics strong {
+.overview-metrics strong {
   display: block;
   font-size: 1.7rem;
   color: #064e49;
@@ -525,4 +525,51 @@
   body:has(> .print-summary) > :not(.print-summary) {display:none!important}
   body > .print-summary {display:block; color:black; background:white; line-height:1.8; overflow-wrap:anywhere}
   .print-summary li {break-inside:avoid}
+}
+
+/* Shared interaction states and staff workspaces. */
+.staff-shell [hidden] { display:none; }
+.staff-main, .staff-layout, .report-workspace > *, .admin-sections, .controls {min-inline-size:0}
+.staff-main {align-content:start}
+.staff-card {border-color:var(--line);border-radius:1.1rem;padding:clamp(1rem,2.2vw,1.65rem)}
+.staff-card h1, .staff-card h2 {color:var(--ink);line-height:1.45;text-wrap:balance}
+.staff-card :is(p,li,dd,summary),.tracking-list bdi {overflow-wrap:anywhere}
+.staff-card :is(details,blockquote) {margin-block:.65rem}
+.staff-card details, .controls>details {border:1px solid var(--line);border-radius:.85rem;padding:.25rem .8rem}
+.staff-card summary {font-weight:600;color:var(--teal)}
+.staff-card details[open]>summary {border-block-end:1px solid var(--line);margin-block-end:.75rem}
+.staff-card [role=alert],.staff-read-error {background:#fff2ef;border-inline-start:3px solid #aa3725;border-radius:.6rem;padding:.85rem;margin-block:.65rem}
+.staff-card [role=status]:empty {display:none}
+.staff-card input,.staff-card select,.staff-card textarea {min-width:0;max-width:100%}
+.staff-card .admin-list {max-height:25rem;overflow:auto}
+.admin-sections form {max-inline-size:44rem}
+.question-link {display:inline-flex;padding-block:.6rem;align-items:center;min-height:44px;font-weight:600}
+.section-switch,.viewer-bar {display:flex;flex-wrap:wrap;align-items:center;gap:.55rem;margin-block:.85rem}
+.section-switch {padding-block-end:1rem;border-block-end:1px solid var(--line)}
+.staff-shell .section-switch button {border-radius:2rem;color:var(--teal);border:1px solid var(--line);background:var(--paper)}
+.staff-shell .section-switch button[aria-pressed=true] {background:var(--teal);color:white}
+.overview-metrics a {background:#f1f9f6;border-radius:.75rem;padding:1rem}
+.staff-main .status-pill, .tracking-list .status-pill {font-weight:600;width:fit-content;max-width:100%}
+.loading-line {display:block;background:var(--mint);border-radius:.65rem;padding:.8rem;color:var(--teal)}
+.media-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.75rem;margin-block:1rem}
+.attachment {display:grid;min-width:0;align-content:start;gap:.55rem}
+.attachment audio {max-width:100%}
+.attachment p {font-size:.92rem;color:var(--muted)}
+.staff-shell .thumbnail {padding:0;display:block;aspect-ratio:4/3;background:var(--canvas);border:1px solid var(--line);overflow:hidden;cursor:zoom-in;max-height:19rem}
+.thumbnail img {width:100%;height:100%;object-fit:cover}
+.viewer {width:min(96vw,64rem);max-height:95dvh;margin:auto;padding-inline:1rem;border:0;border-radius:1rem;background:var(--paper);color:var(--ink)}
+.viewer::backdrop {background:rgb(5 28 32 / .86)}
+.viewer img {width:100%;height:min(65dvh,42rem);object-fit:contain;background:#102f32;border-radius:.8rem}
+.viewer-bar {justify-content:space-between}
+@media(max-width:38rem){
+  .staff-card {padding:.9rem}
+  .section-switch button {flex:1 1 7rem}
+  .viewer {padding-inline:.55rem}
+  .staff-layout .staff-nav {gap:.4rem}
+  .staff-nav a {display:grid;align-items:center;min-height:44px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .viewer[open],.loading-line {animation:arrive 150ms ease-out}
+  .thumbnail img {transition:transform 160ms ease-out}
+  .thumbnail:is(:hover,:focus-visible) img {transform:scale(1.035)}
 }

@@ -7,6 +7,7 @@ import { csvCell } from './csv'
 import Analytics from './Analytics'
 import Library from './Library'
 import Admin from './Admin'
+import Gallery from './Gallery'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
@@ -217,10 +218,10 @@ function Overview() {
           {error} · {t('إعادة المحاولة')}
         </button>
       ) : !data ? (
-        <p role="status">…</p>
+        <p className="loading-line" role="status">{pick("تحميل نظرة عامة…","Loading overview…")}</p>
       ) : (
         <>
-          <div className="metrics">
+          <div className="overview-metrics">
             {(['open', 'overdue', 'critical', 'verification', 'unassigned'] as const).map((k) => (
               <Link key={k} to={'/staff?view=' + k}>
                 <strong>{data[k].toLocaleString(locale())}</strong>
@@ -506,47 +507,6 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
   )
 }
 
-function PrivateMedia({ reportId, attachment }: { reportId: string; attachment: Attachment }) {
-  const [url, setUrl] = useState<string>()
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function load() {
-    setBusy(true)
-    setError('')
-    try {
-      const response = await api<{ url: string }>(`/reports/${reportId}/media/${attachment.id}/url`)
-      setUrl(response.url)
-    } catch (failure) {
-      setError(message(failure))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <li className="staff-media">
-      <p>{label(attachment.media_type)}</p>
-      {attachment.image_description && (
-        <p>
-          {t('وصف آلي:')} {attachment.image_description}
-        </p>
-      )}
-      <button type="button" disabled={busy} onClick={load}>
-        {url ? t('تجديد الرابط') : t('عرض المرفق')}
-      </button>
-      {url && (
-        <a href={url} target="_blank" rel="noreferrer">
-          {t('فتح المرفق في تبويب جديد')}
-        </a>
-      )}
-      {error && (
-        <p role="alert" className="staff-error">
-          {error}
-        </p>
-      )}
-    </li>
-  )
-}
-
 function Review({
   reportId,
   identity,
@@ -745,7 +705,7 @@ function Review({
                 {item.evidence
                   .map((ref) =>
                     ref.startsWith('image:')
-                      ? `${pick('وصف الصورة', 'Image description')} ${attachments.findIndex((attachment) => attachment.id === ref.slice(6)) + 1}`
+                      ? `${pick('وصف الصورة', 'Image description')} ${attachments.find((attachment) => attachment.id === ref.slice(6))?.display_order ?? '—'}`
                       : label(ref),
                   )
                   .join('، ')}
@@ -1303,11 +1263,7 @@ function Detail({
         {data.attachments.length > 0 && (
           <>
             <h2>{t('المرفقات')}</h2>
-            <ul>
-              {data.attachments.map((attachment) => (
-                <PrivateMedia key={attachment.id} reportId={reportId} attachment={attachment} />
-              ))}
-            </ul>
+            <Gallery key={reportId} report={reportId} attachments={data.attachments} />
           </>
         )}
         {!!data.assignments?.length && (

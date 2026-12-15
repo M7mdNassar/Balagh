@@ -79,7 +79,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             intake = build_runtime(settings, client).intake
             database = intake.database
             app.state.intake = intake
-        if database is None and settings.citizen_lifecycle_enabled and settings.processing_database_url:
+        if (
+            database is None
+            and settings.citizen_lifecycle_enabled
+            and settings.processing_database_url
+        ):
             database = Database(settings.processing_database_url.get_secret_value())
         if database is not None:
             await resources.enter_async_context(database.pooled())
@@ -157,7 +161,7 @@ async def prevent_staff_response_caching(
             },
         )
         response = JSONResponse({"detail": "Staff service unavailable"}, status_code=503)
-    response.headers["Server-Timing"] = f"app;dur={(monotonic()-started)*1000:.1f}"
+    response.headers["Server-Timing"] = f"app;dur={(monotonic() - started) * 1000:.1f}"
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Request-ID"] = request_id
     return response

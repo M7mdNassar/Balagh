@@ -25,6 +25,7 @@ type Excerpt = Pick<Doc, 'id' | 'title' | 'visibility'> & {
 const path = '/staff/library'
 
 export default function Library({ identity }: { identity: Identity }) {
+  const [manage,setManage]=useState(false)
   const [request, show] = useState<string>()
   const search = useQuery({
     queryKey: ['staff', 'excerpts', request],
@@ -42,7 +43,7 @@ export default function Library({ identity }: { identity: Identity }) {
   const [error, fail] = useState('')
   const [preview, select] = useState<Doc & { markdown: string }>()
   const [busy, lock] = useState(false)
-  const enabled = !!identity.administration_enabled
+  const enabled = !!identity.administration_enabled && manage
   const docs = useQuery({ queryKey: ['staff', path], queryFn: () => api<Doc[]>(path), enabled })
   const departments = useQuery({
     queryKey: ['staff', 'admin'],
@@ -90,6 +91,11 @@ export default function Library({ identity }: { identity: Identity }) {
   return (
     <section className="staff-card">
       <h1>{pick('مساعد الموظفين', 'Staff assistant')}</h1>
+      {identity.administration_enabled && <div className="section-switch">
+        <button aria-pressed={!manage} onClick={()=>setManage(false)}>{pick('طرح سؤال','Ask a question')}</button>
+        <button aria-pressed={manage} onClick={()=>setManage(true)}>{pick('إدارة الإصدارات','Manage editions')}</button>
+      </div>}
+      <div hidden={manage}>
       <p>
         {pick(
           'للاطلاع فقط. قد يُرسَل سؤالك مع مقتطفات من الإرشادات غير الرسمية إلى Groq. لا تكتب بيانات شخصية أو تفاصيل بلاغ.',
@@ -181,6 +187,7 @@ export default function Library({ identity }: { identity: Identity }) {
           )}
         </blockquote>
       ))}
+      </div>
       {enabled && (
         <>
           <h2>{pick('إدارة الإصدارات', 'Manage editions')}</h2>

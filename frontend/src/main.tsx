@@ -101,7 +101,7 @@ function Landing() {
           </div>
           {data?.questions && (
             <p>
-              <a href="https://t.me/BalaghPS_Bot?start=ask">
+              <a className="question-link" href="https://t.me/BalaghPS_Bot?start=ask">
                 {pick('اسأل البلدية عن الخدمات والإجراءات', 'Ask the Municipality about services')} ↗
               </a>
             </p>

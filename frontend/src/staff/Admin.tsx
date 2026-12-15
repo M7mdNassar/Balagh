@@ -19,6 +19,8 @@ type Catalogue = { departments: Department[]; accounts: Account[] }
 
 export default function Admin({ identity, onExpired }: { identity: Identity; onExpired: () => void }) {
   const client = useQueryClient()
+  const [tab,choose]=useState('staff')
+  const sections = [['staff',t('حسابات الموظفين')],['departments',t('الأقسام')],['categories',pick('التصنيفات والأهداف','Categories and targets')],['ai',pick('الذكاء الاصطناعي','AI controls')],['ops',pick('التشغيل والتدقيق','Operations and audit')]]
   const key = ['staff', 'admin']
   const admin = useQuery({
     queryKey: key,
@@ -59,6 +61,7 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
   return (
     <section className="staff-card">
       <h1>{t('إدارة البلدية')}</h1>
+      <div className="section-switch">{sections.map(([key,label])=><button key={key} aria-pressed={tab===key} onClick={()=>choose(key)}>{label}</button>)}</div>
       {admin.isPending && <p role="status">{t('جارٍ تحميل الأقسام والحسابات…')}</p>}
       {admin.error instanceof ApiError && admin.error.status === 401 && (
         <button onClick={onExpired}>{t('تسجيل الدخول مجدداً')}</button>
@@ -75,8 +78,8 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
         </p>
       )}
       {admin.data && !admin.error && (
-        <div className="admin-grid">
-          <section>
+        <div className="admin-sections">
+          <section hidden={tab!=="departments"}>
             <h2>{t('الأقسام')}</h2>
             <ul className="admin-list">
               {admin.data.departments.map((d) => (
@@ -93,7 +96,7 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
               </button>
             </form>
           </section>
-          <section>
+          <section hidden={tab!=="staff"}>
             <h2>{t('حسابات الموظفين')}</h2>
             <input
               aria-label={pick('بحث', 'Search staff')}
@@ -193,7 +196,9 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
           </section>
         </div>
       )}
-      {admin.data && <Controls identity={identity} departments={admin.data.departments} />}
+      {tab==='ai' && <AiControls identity={identity}/>}
+      {tab==='ops' && <Operations identity={identity}/>}
+      {admin.data && tab!=='staff' && <Controls tab={tab} identity={identity} departments={admin.data.departments} />}
     </section>
   )
 }
@@ -221,7 +226,7 @@ type ControlsData = {
   } | null
 }
 
-function Controls({ identity, departments }: { identity: Identity; departments: Department[] }) {
+function Controls({ tab, identity, departments }: { tab:string; identity: Identity; departments: Department[] }) {
   const client = useQueryClient()
   const [notice, set] = useState('')
   const [busy, saving] = useState(false)
@@ -247,11 +252,9 @@ function Controls({ identity, departments }: { identity: Identity; departments: 
   const { categories, analysis, worker, events } = query.data
   return (
     <section className="controls">
-      <AiControls identity={identity} />
-      <Operations identity={identity} />
-      <h2>{pick('إعدادات الخدمات', 'Service settings')}</h2>
+      {tab==='categories' && <h2>{pick('إعدادات الخدمات', 'Service settings')}</h2>}
       <p role="status">{notice}</p>
-      <details>
+      <details hidden={tab!=="departments"}>
         <summary>{pick('تعديل الأقسام', 'Edit departments')}</summary>
         {departments.map((d) => (
           <form
@@ -276,7 +279,7 @@ function Controls({ identity, departments }: { identity: Identity; departments: 
           </form>
         ))}
       </details>
-      {[...categories, undefined].map((c) => (
+      {tab==="categories" && [...categories, undefined].map((c) => (
         <details key={c?.id || 'new'}>
           <summary>{c?.name || pick('إضافة تصنيف', 'Add category')}</summary>
           <form
@@ -354,7 +357,7 @@ function Controls({ identity, departments }: { identity: Identity; departments: 
           </form>
         </details>
       ))}
-      <details>
+      <details hidden={tab!=="ai" && tab!=="ops"} open>
         <summary>{pick('حالة المعالجة', 'Processing status')}</summary>
         <button onClick={() => void query.refetch()}>{pick('تحديث', 'Refresh')}</button>
         <p>
@@ -378,7 +381,7 @@ function Controls({ identity, departments }: { identity: Identity; departments: 
             </p>
           </>
         )}
-        <button
+        <button hidden={tab!=="ai"}
           disabled={busy}
           onClick={() => {
             if (confirm(pick('تغيير حالة تحليل البلاغات؟', 'Change municipal analysis settings?')))
@@ -388,7 +391,7 @@ function Controls({ identity, departments }: { identity: Identity; departments: 
           {analysis ? pick('إيقاف التحليل', 'Disable analysis') : pick('تفعيل التحليل', 'Enable analysis')}
         </button>
       </details>
-      <details>
+      <details hidden={tab!=="ops"}>
         <summary>{pick('سجل العمليات', 'Audit events')}</summary>
         {events.map((item, i) => (
           <p key={i}>

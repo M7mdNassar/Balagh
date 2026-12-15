@@ -26,6 +26,7 @@ export type QueueReport = {
 
 export type Attachment = {
   id: string
+  display_order: number
   media_type: string
   mime_type: string
   image_description: string | null
@@ -112,7 +113,7 @@ export class ApiError extends Error {
 
 const apiRoot = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
 
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function privateResponse(path: string, options: RequestInit = {}): Promise<Response> {
   const url = new URL(apiRoot + path, location.origin)
   if (url.origin !== location.origin) throw new ApiError(503)
   const response = await fetch(url, {
@@ -125,6 +126,11 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     window.dispatchEvent(new Event(path.startsWith('/citizen/') ? 'citizen-expired' : 'staff-expired'))
   }
   if (!response.ok) throw new ApiError(response.status)
+  return response
+}
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await privateResponse(path, options)
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
 }
