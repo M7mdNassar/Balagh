@@ -1,6 +1,6 @@
 import { t, pick, useLanguage, locale, LanguageSwitch, catalogName } from './i18n'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ReportMap } from './ReportMap'
 import { Link, useMatch, useNavigate } from 'react-router'
@@ -179,33 +179,73 @@ export default function CitizenPortal() {
   const client = useQueryClient()
   const report = useMatch('/track/:reportId')?.params.reportId
   const [expired, setExpired] = useState(false)
-  useEffect(() => {
-    function expire() {
-      setExpired(true)
-      void client.cancelQueries({ queryKey: ['citizen'] })
+  const [notice, setNotice] = useState('')
+  const [exchanging, setExchanging] = useState(() => new URLSearchParams(location.hash.slice(1)).has('t'))
+  const sessions = useRef<BroadcastChannel | null>(null)
+  const pending = useRef<AbortController | null>(null)
+  const expire = useCallback(() => {
+    pending.current?.abort()
+    setExchanging(false)
+    setExpired(true)
+    setNotice('')
+    void client.cancelQueries({ queryKey: ['citizen'] })
+    client.removeQueries({ queryKey: ['citizen'] })
+    void navigate('/track', { replace: true })
+  }, [client, navigate])
+  useEffect(
+    () => () => {
+      pending.current?.abort()
       client.removeQueries({ queryKey: ['citizen'] })
-      void navigate('/track', { replace: true })
+    },
+    [client],
+  )
+  useEffect(() => {
+    if (typeof BroadcastChannel !== 'undefined') {
+      sessions.current = new BroadcastChannel('balagh-citizen-session')
+      sessions.current.onmessage = expire
     }
     window.addEventListener('citizen-expired', expire)
-    return () => window.removeEventListener('citizen-expired', expire)
-  }, [client, navigate])
-  const initial = useRef(false)
-  const [exchanging, setExchanging] = useState(() => new URLSearchParams(location.hash.slice(1)).has('t'))
-  const [notice, setNotice] = useState('')
-  useEffect(() => {
-    if (initial.current) return
-    initial.current = true
-    const token = new URLSearchParams(location.hash.slice(1)).get('t')
-    if (!token) {
-      setExchanging(false)
-      return
+    return () => {
+      sessions.current?.close()
+      sessions.current = null
+      window.removeEventListener('citizen-expired', expire)
     }
-    history.replaceState(history.state, '', location.pathname + location.search)
-    client.removeQueries({ queryKey: ['citizen'] })
-    void api('/citizen/exchange', json({ token }))
-      .catch(() => setNotice(t('انتهت صلاحية الرابط أو تعذّر تفعيله. اطلب رابطاً جديداً من البوت.')))
-      .finally(() => setExchanging(false))
-  }, [client])
+  }, [expire])
+  useEffect(() => {
+    function exchange() {
+      const token = new URLSearchParams(location.hash.slice(1)).get('t')
+      if (token === null) return
+      pending.current?.abort()
+      const controller = new AbortController()
+      pending.current = controller
+      history.replaceState(history.state, '', location.pathname + location.search)
+      setExchanging(true)
+      setNotice('')
+      void client.cancelQueries({ queryKey: ['citizen'] })
+      client.removeQueries({ queryKey: ['citizen'] })
+      void api('/citizen/exchange', { ...json({ token }), signal: controller.signal })
+        .then(() => {
+          if (controller.signal.aborted) return
+          sessions.current?.postMessage('changed')
+          setExpired(false)
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return
+          // A rejected link must never fall back to an earlier visitor's cookie.
+          expire()
+          setNotice(t('انتهت صلاحية الرابط أو تعذّر تفعيله. اطلب رابطاً جديداً من البوت.'))
+        })
+        .finally(() => {
+          if (pending.current === controller) {
+            pending.current = null
+            setExchanging(false)
+          }
+        })
+    }
+    exchange()
+    window.addEventListener('hashchange', exchange)
+    return () => window.removeEventListener('hashchange', exchange)
+  }, [client, expire])
 
   const query = useQuery({
     queryKey: ['citizen', 'reports'],
@@ -215,12 +255,10 @@ export default function CitizenPortal() {
   })
   const logout = useMutation({
     mutationFn: () => api('/citizen/logout', json({})),
-    onSuccess: async () => {
-      await client.cancelQueries({ queryKey: ['citizen'] })
-      client.removeQueries({ queryKey: ['citizen'] })
-      await navigate('/track', { replace: true })
+    onSuccess: () => {
+      sessions.current?.postMessage('changed')
+      expire()
       setNotice(t('تم تسجيل الخروج. يمكنك فتح رابط جديد من تيليغرام.'))
-      await client.invalidateQueries({ queryKey: ['citizen'] })
     },
   })
   const needsLink = expired || (query.error instanceof ApiError && [401, 404].includes(query.error.status))
@@ -231,7 +269,7 @@ export default function CitizenPortal() {
         <Link to="/" className="brand">
           {t('بلاغ')}
         </Link>
-        {(query.isSuccess || report) && !needsLink && (
+        {(query.isSuccess || report) && !exchanging && !needsLink && (
           <button onClick={() => logout.mutate()} disabled={logout.isPending}>
             {t('تسجيل الخروج')}
           </button>
@@ -246,12 +284,12 @@ export default function CitizenPortal() {
         )}
         {exchanging ? (
           <p role="status">{t('جارٍ التحقق من الرابط…')}</p>
-        ) : report ? (
+        ) : report && !expired ? (
           <Report key={report} reportId={report} />
         ) : (
           <section className="staff-card tracking-card">
             <h1>{t('بلاغاتي')}</h1>
-            {!expired && query.isPending && <p role="status">{t('جارٍ تحميل البلاغات…')}</p>}
+            {!needsLink && query.isPending && <p role="status">{t('جارٍ تحميل البلاغات…')}</p>}
             {needsLink && (
               <>
                 <p>
@@ -270,7 +308,7 @@ export default function CitizenPortal() {
                 <button onClick={() => void query.refetch()}>{t('إعادة المحاولة')}</button>
               </>
             )}
-            {!query.error && query.data?.length === 0 && (
+            {!needsLink && !query.error && query.data?.length === 0 && (
               <section className="staff-card">
                 <p>{t('ليس لديك بلاغات مسجّلة بعد.')}</p>
                 <a className="cta" href="https://t.me/BalaghPS_Bot?start=report">

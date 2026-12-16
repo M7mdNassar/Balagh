@@ -691,10 +691,15 @@ def test_language_selection_and_reporting(
 ) -> None:
     runtime, _ = services
     runtime.intake.citizen_rag_enabled = True
+    runtime.intake.tracking_origin = "https://testserver"
     with TestClient(app) as client:
         assert "English" in str(post(client, 1, text="/start"))
         assert "Ask the Municipality" in str(post(client, 2, button="lang:en"))
-        assert "Welcome" in post(client, 3, text="/start")["text"]
+        menu = post(client, 3, text="/start")
+        assert "Welcome" in menu["text"]
+        buttons = [row[0] for row in menu["reply_markup"]["inline_keyboard"]]
+        assert {"text": "Open website", "url": "https://testserver"} in buttons
+        assert action(menu, "track") == "track"
         assert "Roads" in str(post(client, 4, text="/report"))
         assert "Choose a category" in post(client, 5, text="/start")["text"]
         assert "Type your question" in post(client, 6, button="ask")["text"]

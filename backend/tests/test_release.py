@@ -411,8 +411,8 @@ def test_employee_guidance(release: Release) -> None:
         sources = json.loads(body["messages"][1]["content"][0]["text"])["sources"]
         assert len(sources) == 1 and "الخاصة" not in sources[0]["text"]
         payload = dict(
-            answer="ابتعد عن التسرب",
-            evidence=[dict(source=1, quote="تجنب الاقتراب من تسرب المياه")],
+            answer="١. تجنب الاقتراب\n٢. ابتعد عن التسرب",
+            evidence=[1],
         )
         return http.Response(
             200,
@@ -440,7 +440,7 @@ def test_employee_guidance(release: Release) -> None:
             "SELECT tokens FROM ai_executions WHERE operation='employee' AND outcome='SUCCEEDED'"
         ).fetchone() == (43,)
     result = client.get(url).json()
-    assert result["answer"] == "ابتعد عن التسرب"
+    assert result["answer"] == "• تجنب الاقتراب\n• ابتعد عن التسرب"
     assert result["hits"][0]["section"] == "السلامة"
     sign_in(client, "supervisor")
     assert client.get(url).status_code == 404
@@ -723,12 +723,18 @@ def test_management_and_public_outcome(release: Release) -> None:
 
 
 def test_vision_pause_and_quota_recovery(release: Release) -> None:
+    from balagh.analysis.service import Analysis
     from balagh.processing.adapters import AdapterError
     from balagh.processing.jobs import Jobs, Queue
 
     client, db, tenant, owner = release
     report = reports(release)[0]
     with psycopg.connect(owner) as conn:
+        conn.execute(
+            """INSERT INTO app_config(municipality_id,key,value,category)
+            VALUES (%s,'report_analysis_enabled','true','ai')""",
+            (tenant,),
+        )
         conn.execute(
             """WITH media AS (
           INSERT INTO report_attachments(municipality_id,report_id,storage_path,media_type,
@@ -740,11 +746,19 @@ def test_vision_pause_and_quota_recovery(release: Release) -> None:
             (tenant, report),
         )
     jobs = Jobs(db)
+    analysis = Analysis(jobs)
+    assert asyncio.run(analysis.reconcile()) == 2  # Wait for the third report's image.
     path = "/api/v1/staff/admin/ai"
     original = client.get(path).json()["controls"]
     paused = dict(original, disabled=["vision"])
     assert client.put(path, json=dict(previous=original, updated=paused)).status_code == 204
     assert not asyncio.run(jobs.claim(Queue.IMAGE))
+    assert asyncio.run(analysis.reconcile()) == 1
+    assert asyncio.run(analysis.reconcile()) == 0
+    with psycopg.connect(owner) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM ai_analyses WHERE report_id=%s", (report,)
+        ).fetchone() == (1,)
     assert client.put(path, json=dict(previous=paused, updated=original)).status_code == 204
     claim = asyncio.run(jobs.claim(Queue.IMAGE))
     assert claim and claim.attempt == 1

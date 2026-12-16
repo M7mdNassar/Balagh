@@ -1,5 +1,28 @@
 # Progress
 
+**16 December 2026 · Connected acceptance · Local fixes pending publication**
+
+`fix/17-connected-acceptance` from `d406473`. Refs #17, #18, #25–#28 and #30
+on [Balagh Project 2](https://github.com/users/M7mdNassar/projects/2).
+
+- Production health identified d406473, readiness returned HTTP 200, and
+  read-only checks found 0021, 7 public and 9 internal documents, 145 vectors,
+  a private bucket and a recent Worker sample. Telegram's webhook matched.
+  The existing Worker process predates the merge.
+- Live acceptance failed for both questions despite successful provider
+  receipts. Reproduced rejected list numbers and inexact quotations. Bound
+  evidence selection to literal passages. The two synthetic questions returned
+  two citations each with local E5, read-only Supabase retrieval and Groq.
+  The employee API withheld the answer when its local sources were absent.
+  A synthetic image returned a validated Arabic caption from the approved model.
+- Fixed tracking session isolation and analysis blocked by paused vision.
+  Made the website accessible from the Telegram main menu. Focused PostgreSQL
+  and Chrome checks passed, including edited voice through human closure,
+  scoped retrieval, citation checks, two citations in one chunk and expired-link
+  handling. Targeted types and lint passed. No production writes or restart.
+- Pending owner-controlled publication and live acceptance on the matching
+  release. No historical jobs or execution records were changed.
+
 **16 December 2026 · Telegram voice review and staff usability · Local verification**
 
 `fix/26-voice-and-staff-ux` from `123bc85`. Refs #26, #28 and #30 on

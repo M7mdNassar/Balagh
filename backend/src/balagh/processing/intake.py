@@ -321,6 +321,10 @@ class Intake:
                     )
                 if self.citizen_rag_enabled:
                     buttons.append(Button(text=tr("اسأل البلدية"), callback_data="ask"))
+                if self.tracking_origin:
+                    buttons.append(
+                        Button(text=choose("فتح الموقع", "Open website"), url=self.tracking_origin)
+                    )
                 buttons.append(Button(text=choose("المساعدة", "Help"), callback_data="help"))
             case "AWAITING_CATEGORY":
                 text = tr("اختر تصنيف البلاغ.")
@@ -813,10 +817,6 @@ class Intake:
             ), None
         if text == "/help" or event.callback == "help":
             help_rows = [[Button(text=choose("تغيير اللغة", "Language"), callback_data="language")]]
-            if self.tracking_origin:
-                help_rows.append(
-                    [Button(text=choose("فتح الموقع", "Open website"), url=self.tracking_origin)]
-                )
             help_rows.append([Button(text=choose("رجوع", "Back"), callback_data="home")])
             return Prompt(
                 chat_id=recipient,

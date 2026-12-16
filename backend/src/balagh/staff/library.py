@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from balagh.knowledge.model import VERSION
-from balagh.knowledge.search import INTERNAL_FILTER
+from balagh.knowledge.search import INTERNAL_FILTER, cited_section
 from balagh.staff.admin import administrator, audit, department_exists
 from balagh.staff.auth import Staff
 
@@ -115,10 +115,9 @@ async def results(query: UUID, request: Request, service: Staff) -> dict[str, ob
             )
         ).fetchall()
         for row in rows:
-            heading = row["content"].splitlines()[0]
-            row["section"] = heading.split(" › ")[-1][:120] if " › " in heading else None
             if row["quote"] and row["quote"] not in " ".join(row["content"].split()):
                 row["quote"] = None
+            row["section"] = cited_section(row["content"], row["quote"] or "")
         # Suppress the entire generated answer if even one source lost eligibility.
         answer = (
             job["answer"]

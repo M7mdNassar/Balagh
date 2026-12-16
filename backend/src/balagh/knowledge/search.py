@@ -43,6 +43,18 @@ class StaffScope:
     department: UUID | None
 
 
+def cited_section(content: str, quote: str) -> str | None:
+    """Locate the complete supporting passage within a multi-section chunk."""
+    heading = None
+    for block in content.split("\n\n"):
+        first = block.partition("\n")[0]
+        if " › " in first:
+            heading = first.rsplit(" › ", 1)[-1][:120]
+        if not quote or quote in " ".join(block.split()):
+            return heading
+    return None
+
+
 async def retrieve(
     database: Database,
     tenant: UUID,

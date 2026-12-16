@@ -253,7 +253,7 @@ def test_public_knowledge_scope_and_recovery(
                             "content": json.dumps(
                                 {
                                     "answer": "راجع مواعيد البلدية المنشورة.",
-                                    "evidence": [{"source": 1, "quote": "مَواعيد البَلديّة"}],
+                                    "evidence": [1],
                                 }
                             )
                         },
@@ -329,6 +329,58 @@ def test_public_knowledge_scope_and_recovery(
     with psycopg.connect(make_conninfo(owner, user="api_login")) as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("SELECT title FROM knowledge_documents")
+
+
+def test_citations_use_full_quote_to_distinguish_sections() -> None:
+    from uuid import uuid4
+
+    from balagh.knowledge.service import Answer, Evidence
+    from balagh.knowledge.staff_search import reference
+
+    content = "دليل › الطرق\nعند الإبلاغ عن حفرة\n\nدليل › المياه\nعند الإبلاغ عن\nتسرب مياه"
+    quote = "عند الإبلاغ عن تسرب مياه"
+    row = dict(
+        content=content,
+        document_id=uuid4(),
+        ordinal=0,
+        title="دليل",
+        document_title="دليل",
+        verification="GENERAL_GUIDANCE",
+        content_hash="abcdef123456",
+    )
+    assert reference(row, quote)["section"] == "المياه"
+    text, ids = Knowledge._cited_answer(
+        Answer(answer="تسرب مياه", evidence=[Evidence(source=1, quote=quote)]), [row], set()
+    )
+    assert ids == [row["document_id"]]
+    assert "المياه" in text and "الطرق" not in text and "abcdef12" not in text
+    for body in ("1. عند الإبلاغ\n2. تسرب مياه", "١) عند الإبلاغ\n٢) تسرب مياه"):
+        rendered, sources = Knowledge._cited_answer(
+            Answer(answer=body, evidence=[Evidence(source=1, quote=quote)]), [row], set()
+        )
+        assert sources and rendered.startswith("• عند الإبلاغ\n• تسرب مياه")
+    for body in ("1. تسرب مياه\n2. خلال ٤٨ ساعة", "١.٥ دينار", "1. عند الإبلاغ\n3. تسرب"):
+        assert Knowledge._cited_answer(
+            Answer(answer=body, evidence=[Evidence(source=1, quote=quote)]), [row], set()
+        ) == (unavailable(), [])
+    assert Knowledge._cited_answer(
+        Answer(answer="تسرب مياه", evidence=[Evidence(source=1, quote=quote + " غير وارد")]),
+        [row],
+        set(),
+    ) == (unavailable(), [])
+
+
+def test_selection_is_bound_to_the_offered_passages() -> None:
+    from balagh.knowledge.service import select_answer, source_passages
+
+    content = "دليل › الطرق\nعند الإبلاغ عن حفرة\n\nدليل › المياه\nعند الإبلاغ عن تسرب مياه"
+    spans = source_passages([{"content": content}])
+    selected = select_answer('{"answer":"تسرب مياه","evidence":[2,2]}', spans)
+    assert len(selected.evidence) == 1
+    assert selected.evidence[0].quote == "دليل › المياه عند الإبلاغ عن تسرب مياه"
+    for invalid in ("0", "-1", "3", "1,3"):
+        refused = select_answer('{"answer":"غير مدعوم","evidence":[' + invalid + "]}", spans)
+        assert not refused.answer and not refused.evidence
 
 
 def test_reference_requires_source_and_validates_link() -> None:

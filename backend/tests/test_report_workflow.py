@@ -9,7 +9,7 @@ from test_database_baseline import migrate, run_migration
 from test_durable_processing import LocalAdapters, action, open_draft, post, seed
 
 from balagh.main import app
-from balagh.processing.adapters import DisabledASR, DisabledVision
+from balagh.processing.adapters import DisabledVision, FixtureASR
 from balagh.processing.database import Database
 from balagh.processing.intake import Intake
 from balagh.processing.jobs import Consumer, Jobs, Queue
@@ -77,7 +77,7 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
             Jobs(web_db),
             adapters,
             adapters,
-            DisabledASR(),
+            FixtureASR(),
             tenant,
             report_workflow_enabled=True,
             tracking_origin="https://testserver",
@@ -116,7 +116,13 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
 
         def submit_report(offset: int, *, unclear: bool = False) -> None:
             open_draft(client, offset=offset)
-            media = post(client, offset + 4, text="توجد حفرة كبيرة في طريق المدرسة")
+            if unclear:
+                media = post(client, offset + 4, text="توجد حفرة كبيرة في طريق المدرسة")
+            else:
+                voice = post(client, offset + 4, voice={"file_id": "voice", "duration": 3})
+                post(client, 101, button=action(voice, "editvoice:"))
+                corrected = post(client, 102, text="حفرة في الطريق قرب المكتبة")
+                media = post(client, 103, button=action(corrected, "voice:"))
             post(client, offset + 5, button=action(media, "skip:"))
             if unclear:
                 post(client, offset + 6, text="لا أعرف")
@@ -130,6 +136,9 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
         report = client.get("/api/v1/staff/reports").json()[0]
         path = f"/api/v1/staff/reports/{report['id']}"
         reference = report["reference"]
+        submitted = client.get(path).json()
+        assert submitted["input_method"] == "VOICE"
+        assert submitted["description"] == "حفرة في الطريق قرب المكتبة"
 
         def move(name: str, version: int, headers: dict[str, str], **fields: object) -> int:
             result = client.post(
