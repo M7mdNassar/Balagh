@@ -386,8 +386,12 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
     '/staff/reports?' + (params.toString() || 'offset=0'),
   )
   return (
-    <section className="staff-card">
-      <h1>{t('قائمة البلاغات')}</h1>
+    <section className="staff-card report-list">
+      <div className="staff-heading">
+        <h1>{t('قائمة البلاغات')}</h1>
+        {data && <Exports path={params.toString()} />}
+      </div>
+      <p className="staff-muted">{t('راجع البلاغات الواردة وتابع حالتها.')}</p>
       {params.get('start') && (
         <p className="scope-note">
           <bdi>
@@ -396,10 +400,9 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
           · {pick('نتائج ضمن نطاق الإحصاءات', 'Filtered analytics results')}
         </p>
       )}
-      {data && <Exports path={params.toString()} />}
       <form
-        key={location.search}
-        className="staff-actions filters"
+        key={'filters:' + location.search}
+        className="filters"
         onSubmit={(e) => {
           e.preventDefault()
           const values = new URLSearchParams()
@@ -412,55 +415,64 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
         {['start', 'end', 'category', 'department'].map((key) =>
           params.has(key) ? <input type="hidden" key={key} name={key} value={params.get(key) ?? ''} /> : null,
         )}
-        <input
-          type="search"
-          name="q"
-          maxLength={80}
-          placeholder={pick('مرجع أو تصنيف', 'Reference or category')}
-          aria-label={pick('بحث', 'Search')}
-          defaultValue={params.get('q') || ''}
-        />
-        <select aria-label={t('الحالة')} name="state" defaultValue={params.get('state') || ''}>
-          <option value="">{t('الحالة')}</option>
-          {[
-            'SUBMITTED',
-            'NEEDS_INFORMATION',
-            'UNDER_REVIEW',
-            'ACCEPTED',
-            'REJECTED',
-            'IN_PROGRESS',
-            'RESOLVED',
-            'CLOSED',
-          ].map((s) => (
-            <option key={s} value={s}>
-              {label(s)}
-            </option>
-          ))}
-        </select>
-        <select aria-label={pick('عرض', 'View')} name="view" defaultValue={params.get('view') || 'all'}>
-          {Object.entries({ ...views(), open: pick('مفتوحة', 'Open') }).map(([key, value]) => (
-            <option key={key} value={key}>
-              {value}
-            </option>
-          ))}
-        </select>
-        <select
-          name="order"
-          aria-label={pick('الترتيب', 'Order')}
-          defaultValue={params.get('order') || 'new'}
-        >
-          <option value="new">{pick('الأحدث', 'Newest')}</option>
-          <option value="old">{pick('الأقدم', 'Oldest')}</option>
-        </select>
-        <button className="staff-primary">{pick('بحث', 'Search')}</button>
-        <Link to="/staff">{pick('مسح', 'Clear')}</Link>
+        <label>
+          {pick('بحث في البلاغات', 'Search reports')}
+          <input
+            type="search"
+            dir="auto"
+            name="q"
+            maxLength={80}
+            placeholder={pick('مرجع أو تصنيف', 'Reference or category')}
+            defaultValue={params.get('q') || ''}
+          />
+        </label>
+        <label>
+          {t('الحالة')}
+          <select name="state" defaultValue={params.get('state') || ''}>
+            <option value="">{pick('كل الحالات', 'All statuses')}</option>
+            {[
+              'SUBMITTED',
+              'NEEDS_INFORMATION',
+              'UNDER_REVIEW',
+              'ACCEPTED',
+              'REJECTED',
+              'IN_PROGRESS',
+              'RESOLVED',
+              'CLOSED',
+            ].map((s) => (
+              <option key={s} value={s}>
+                {label(s)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {pick('عرض', 'View')}
+          <select name="view" defaultValue={params.get('view') || 'all'}>
+            {Object.entries({ ...views(), open: pick('مفتوحة', 'Open') }).map(([key, value]) => (
+              <option key={key} value={key}>
+                {value}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {pick('الترتيب', 'Order')}
+          <select name="order" defaultValue={params.get('order') || 'new'}>
+            <option value="new">{pick('الأحدث', 'Newest')}</option>
+            <option value="old">{pick('الأقدم', 'Oldest')}</option>
+          </select>
+        </label>
+        <div className="staff-actions">
+          <button className="staff-primary">{pick('بحث', 'Search')}</button>
+          <Link to="/staff">{pick('مسح', 'Clear')}</Link>
+        </div>
       </form>
-      <p className="staff-muted">{t('راجع البلاغات الواردة وتابع حالتها.')}</p>
       {error && <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />}
       {!error && !data && <p role="status">{t('جارٍ تحميل البلاغات…')}</p>}
       {data?.length === 0 && <p>{t('لا توجد بلاغات في هذه الصفحة.')}</p>}
       {!error && !!data?.length && (
-        <ReportMap key={location.search} reports={data} search={location.search} />
+        <ReportMap key={'map:' + location.search} reports={data} search={location.search} />
       )}
       {!error && !!data?.length && (
         <div className="staff-table-scroll">
@@ -549,15 +561,15 @@ function Review({
   const availability = analysis.data?.availability
   const notices: Record<string, string> = {
     historical: pick('هذا البلاغ سابق لتاريخ تفعيل التحليل.', 'This report predates analysis activation.'),
-    runtime_disabled: pick('التحليل غير مفعّل على الخادم.', 'Server analysis is off.'),
+    runtime_disabled: pick('التحليل غير مفعّل حالياً.', 'Analysis is currently off.'),
     unconfigured: pick('إعداد التحليل غير مكتمل.', 'Analysis setup is incomplete.'),
     municipal_pause: pick('أوقفت البلدية التحليل مؤقتاً.', 'Analysis paused by the municipality.'),
     worker_unavailable: pick(
-      'لم يصل تأكيد حديث من المعالج. المهمة محفوظة.',
-      'No recent worker confirmation. The job is saved.',
+      'قد تتأخر النتيجة. طلب التحليل محفوظ.',
+      'Results may be delayed. Your analysis request is saved.',
     ),
     monthly_limit: pick('استُنفدت حصة المعالجة الشهرية.', 'Monthly processing allowance reached.'),
-    no_job: pick('لا توجد مهمة تحليل مسجلة لهذا البلاغ.', 'No analysis job is recorded for this report.'),
+    no_job: pick('لم يُطلب تحليل هذا البلاغ.', 'No analysis has been requested for this report.'),
   }
   const poll =
     availability === 'available' &&
@@ -675,7 +687,7 @@ function Review({
                       : s.visibility === 'PUBLIC'
                         ? pick('عام', 'Public')
                         : pick('داخلي', 'Internal')}{' '}
-                    · <bdi>{s.title}</bdi> · §{s.ordinal + 1} · <bdi>{s.content_hash.slice(0, 8)}</bdi>
+                    · <bdi>{s.title}</bdi> · {pick('المقطع', 'Passage')} {s.ordinal + 1}
                   </summary>
                   <blockquote dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
                     {s.content}
@@ -688,7 +700,7 @@ function Review({
             selected.policy_state !== 'SKIPPED' && (
               <p>
                 {selected.policy_state === 'UNAVAILABLE'
-                  ? pick('تعذّر استرجاع المراجع', 'Retrieval unavailable')
+                  ? pick('تعذّر عرض المراجع', 'References unavailable')
                   : pick('لا يوجد مرجع متاح', 'No eligible reference available')}
               </p>
             )
@@ -697,7 +709,7 @@ function Review({
             {selected.agents.map((agent) => (
               <li key={agent.name}>
                 {label(agent.name)} · {label(agent.status)} {t('· المحاولات:')} {agent.attempts}{' '}
-                {agent.error && <bdi>{agent.error}</bdi>}
+                {agent.error && pick('· تعذّر إكمال الخطوة', '· Could not complete this step')}
               </li>
             ))}
           </ul>
@@ -735,9 +747,6 @@ function Review({
                       : label(ref),
                   )
                   .join('، ')}
-              </p>
-              <p dir="ltr" className="staff-model">
-                {item.provider} · {item.model}
               </p>
               {item.decided_by && (
                 <p>
@@ -1088,8 +1097,8 @@ function Duplicates({ base, identity, changed }: { base: string; identity: Ident
               : Math.round(c.metres) + pick(' متر', ' m')}{' '}
             ·{pick('تشابه النص', 'Text similarity')} {Math.round(c.lexical * 100)}% ·{' '}
             {c.semantic === null
-              ? pick('دون تضمين', 'No embedding')
-              : pick('تشابه دلالي', 'Semantic similarity') + ' ' + Math.round(c.semantic * 100) + '%'}
+              ? pick('مقارنة المعنى غير متاحة', 'Meaning comparison unavailable')
+              : pick('تشابه المعنى', 'Similarity in meaning') + ' ' + Math.round(c.semantic * 100) + '%'}
           </p>
           <form
             onSubmit={async (e) => {
@@ -1287,7 +1296,9 @@ function Detail({
         </dl>
         <ReportMap key={reportId} reports={data} />
         <h2>{data.input_method === 'VOICE' ? t('التفريغ الصوتي المؤكد') : t('وصف المواطن')}</h2>
-        <p className="staff-original">{data.description}</p>
+        <p className="staff-original" dir="auto">
+          {data.description}
+        </p>
         {data.attachments.length > 0 && (
           <>
             <h2>{t('المرفقات')}</h2>

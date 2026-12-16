@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { locale, pick } from '../i18n'
 import { api, write, message, type Identity } from './api'
@@ -26,6 +26,10 @@ const path = '/staff/library'
 
 export default function Library({ identity }: { identity: Identity }) {
   const [manage, setManage] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [imported, setImported] = useState('')
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [notice, notify] = useState('')
   const [request, show] = useState<string>()
   const search = useQuery({
     queryKey: ['staff', 'excerpts', request],
@@ -42,6 +46,15 @@ export default function Library({ identity }: { identity: Identity }) {
   const hits = !search.error && search.data?.state === 'READY' ? search.data.hits : undefined
   const [error, fail] = useState('')
   const [preview, select] = useState<Doc & { markdown: string }>()
+  useEffect(() => {
+    heading.current?.focus()
+  }, [editing, preview])
+  function editDraft(open: boolean) {
+    fail('')
+    notify('')
+    setImported('')
+    setEditing(open)
+  }
   const [busy, lock] = useState(false)
   const enabled = !!identity.administration_enabled && manage
   const docs = useQuery({ queryKey: ['staff', path], queryFn: () => api<Doc[]>(path), enabled })
@@ -54,6 +67,7 @@ export default function Library({ identity }: { identity: Identity }) {
     if (busy) return
     lock(true)
     fail('')
+    notify('')
     try {
       await work()
     } catch (e) {
@@ -67,14 +81,15 @@ export default function Library({ identity }: { identity: Identity }) {
       await api(path + '/' + doc.id + '/' + action, write(identity))
       select(undefined)
       show(undefined)
+      notify(pick('تم تحديث الإصدار.', 'Edition updated.'))
       await docs.refetch()
     })
   }
   const states: Record<string, string> = {
     DRAFT: pick('مسودة', 'Draft'),
     QUEUED: pick('في الانتظار', 'Queued'),
-    INDEXING: pick('قيد الفهرسة', 'Indexing'),
-    FAILED: pick('فشل', 'Failed'),
+    INDEXING: pick('قيد التجهيز', 'Preparing'),
+    FAILED: pick('تعذّر التجهيز', 'Preparation failed'),
     ACTIVE: pick('نشط', 'Active'),
     RETIRED: pick('مسحوب', 'Retired'),
     ARCHIVED: pick('مؤرشف', 'Archived'),
@@ -89,26 +104,41 @@ export default function Library({ identity }: { identity: Identity }) {
           (departments.data?.departments.find((x) => x.id === doc.department_id)?.name ?? '—')
   }
   return (
-    <section className="staff-card">
+    <section className="staff-card library">
       <h1>{pick('مساعد الموظفين', 'Staff assistant')}</h1>
       {identity.administration_enabled && (
         <div className="section-switch">
-          <button aria-pressed={!manage} onClick={() => setManage(false)}>
+          <button
+            aria-pressed={!manage}
+            disabled={busy}
+            onClick={() => {
+              fail('')
+              setManage(false)
+            }}
+          >
             {pick('طرح سؤال', 'Ask a question')}
           </button>
-          <button aria-pressed={manage} onClick={() => setManage(true)}>
+          <button
+            aria-pressed={manage}
+            disabled={busy}
+            onClick={() => {
+              fail('')
+              setManage(true)
+            }}
+          >
             {pick('إدارة الإصدارات', 'Manage editions')}
           </button>
         </div>
       )}
-      <div hidden={manage}>
-        <p>
+      <div hidden={enabled} className="assistant">
+        <p className="staff-muted">
           {pick(
-            'للاطلاع فقط. قد يُرسَل سؤالك مع مقتطفات من الإرشادات غير الرسمية إلى Groq. لا تكتب بيانات شخصية أو تفاصيل بلاغ.',
-            'Read only. Your question and excerpts of unofficial guidance may be sent to Groq. Omit personal information and case details.',
+            'اسأل عن إجراءات العمل وراجع الإجابة مع مصادرها من الأدلة المتاحة لك. الإجابات للاسترشاد فقط.',
+            'Ask about work procedures and check the answer against the guides available to you. Answers are for guidance only.',
           )}
         </p>
         <form
+          className="assistant-form"
           onSubmit={(e) => {
             e.preventDefault()
             const question = new FormData(e.currentTarget).get('question')
@@ -126,18 +156,45 @@ export default function Library({ identity }: { identity: Identity }) {
           }}
         >
           <label>
-            {pick(
-              'ما الذي تريد معرفته عن إجراءات العمل؟',
-              'What would you like to know about staff procedures?',
-            )}
-            <input dir="auto" required name="question" minLength={2} maxLength={400} />
+            {pick('سؤالك', 'Your question')}
+            <input
+              dir="auto"
+              required
+              name="question"
+              minLength={2}
+              maxLength={400}
+              aria-describedby="question-privacy"
+              placeholder={pick(
+                'مثلاً، كيف أتابع طلباً محالاً إلى قسمي؟',
+                'How do I follow up on a request assigned to my department?',
+              )}
+            />
           </label>
-          <button disabled={busy}>{pick('اسأل المساعد', 'Ask assistant')}</button>
+          <button className="staff-primary" disabled={busy}>
+            {pick('اسأل المساعد', 'Ask assistant')}
+          </button>
         </form>
+        <p className="privacy-hint" id="question-privacy">
+          {pick(
+            'لا تكتب بيانات شخصية أو تفاصيل بلاغات.',
+            'Leave out personal information and report details.',
+          )}
+        </p>
+        <details>
+          <summary>
+            {pick('خصوصية السؤال ومشاركته مع جهة خارجية', 'Question privacy and external sharing')}
+          </summary>
+          <p>
+            {pick(
+              'لإعداد الإجابة، قد نرسل سؤالك ومقتطفات من الإرشادات غير الرسمية إلى جهة خارجية تعالجها بالذكاء الاصطناعي.',
+              'To prepare an answer, we may send your question and excerpts from unofficial guidance to an external AI service.',
+            )}
+          </p>
+        </details>
         {error && <p role="alert">{error}</p>}
         {search.data?.state === 'PENDING' && (
           <p role="status">
-            {pick('طلبك في انتظار المعالجة المحلية.', 'Waiting for local processing.')}{' '}
+            {pick('جارٍ إعداد الإجابة…', 'Preparing your answer…')}{' '}
             <button onClick={() => void search.refetch()}>{pick('تحديث', 'Refresh')}</button>
           </p>
         )}
@@ -194,100 +251,178 @@ export default function Library({ identity }: { identity: Identity }) {
           </blockquote>
         ))}
       </div>
-      {enabled && (
-        <>
-          <h2>{pick('إدارة الإصدارات', 'Manage editions')}</h2>
-          <button
-            onClick={() => {
-              select(undefined)
-              void docs.refetch()
-            }}
-          >
-            {pick('تحديث القائمة', 'Refresh list')}
-          </button>
+      {identity.administration_enabled && (
+        <div hidden={!enabled} aria-busy={busy}>
+          {notice && (
+            <p className="scope-note" role="status">
+              {notice}
+            </p>
+          )}
+          {!editing && error && <p role="alert">{error}</p>}
           {(docs.error || departments.error) && (
             <p role="alert">{message(docs.error || departments.error)}</p>
           )}
-          {docs.data?.map((d) => (
-            <p key={d.id}>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void perform(async () =>
-                    select({ ...d, ...(await api<{ markdown: string }>(path + '/' + d.id)) }),
-                  )
-                }
-              >
-                {d.title} · v{d.number}
-              </button>{' '}
-              {scope(d)} · {states[d.state]}
-            </p>
-          ))}
-          {preview && (
+          {!preview && !editing && (
+            <>
+              <div className="staff-heading">
+                <h2>
+                  {pick('إصدارات المستندات', 'Document editions')}{' '}
+                  {docs.data && <span>({docs.data.length})</span>}
+                </h2>
+                <div className="staff-actions">
+                  <button
+                    disabled={busy || docs.isFetching}
+                    onClick={() => {
+                      fail('')
+                      notify('')
+                      void docs.refetch()
+                      if (departments.error) void departments.refetch()
+                    }}
+                  >
+                    {pick('تحديث القائمة', 'Refresh list')}
+                  </button>
+                  <button className="staff-primary" disabled={busy} onClick={() => editDraft(true)}>
+                    {pick('مسودة جديدة', 'New draft')}
+                  </button>
+                </div>
+              </div>
+              {(busy || docs.isFetching) && <p role="status">{pick('جارٍ التحميل…', 'Loading…')}</p>}
+              {docs.data?.length === 0 && (
+                <p className="staff-muted">
+                  {pick(
+                    'لم تُضف مستندات بعد. ابدأ بمسودة جديدة.',
+                    'No documents yet. Start with a new draft.',
+                  )}
+                </p>
+              )}
+              <ul className="edition-list">
+                {docs.data?.map((d) => (
+                  <li key={d.id}>
+                    <div>
+                      <h3>
+                        <bdi>{d.title}</bdi>
+                      </h3>
+                      <p>{scope(d)}</p>
+                    </div>
+                    <span>
+                      {pick('الإصدار', 'Version')} {d.number}
+                    </span>
+                    <strong data-state={d.state}>{states[d.state]}</strong>
+                    <button
+                      disabled={busy}
+                      aria-label={pick('معاينة', 'Preview') + ' ' + d.title + ' · ' + d.number}
+                      onClick={() =>
+                        void perform(async () =>
+                          select({ ...d, ...(await api<{ markdown: string }>(path + '/' + d.id)) }),
+                        )
+                      }
+                    >
+                      {pick('معاينة', 'Preview')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {preview && !editing && (
             <article>
-              <h3>
-                {preview.title} · v{preview.number} · {scope(preview)}
-              </h3>
+              <div className="staff-heading">
+                <h2 ref={heading} tabIndex={-1}>
+                  <bdi>{preview.title}</bdi>
+                </h2>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    fail('')
+                    notify('')
+                    select(undefined)
+                  }}
+                >
+                  {pick('العودة للقائمة', 'Back to list')}
+                </button>
+              </div>
               <p>
-                {pick('ينتهي في', 'Expires')} {preview.valid_until ?? '—'}
+                {pick('الإصدار', 'Version')} {preview.number} · {states[preview.state]} · {scope(preview)}
               </p>
-              <blockquote dir="auto" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {preview.valid_until && (
+                <p>
+                  {pick('ينتهي في', 'Expires')} <bdi>{preview.valid_until}</bdi>
+                </p>
+              )}
+              <blockquote dir="auto" className="edition-content" tabIndex={0}>
                 {preview.markdown}
               </blockquote>
               {preview.state === 'FAILED' && (
                 <p role="alert">
                   {pick(
-                    'فشلت الفهرسة. راجع النص وحالة نموذج التضمين قبل إعادة المحاولة.',
-                    'Indexing failed. Check text and embedding readiness before retrying.',
+                    'تعذّر تجهيز المستند. راجع النص قبل إعادة المحاولة.',
+                    'The document could not be prepared. Review the text before retrying.',
                   )}{' '}
-                  <bdi>
-                    {preview.failure} · {preview.attempts}
-                  </bdi>
+                  {pick('عدد المحاولات', 'Attempts')} {preview.attempts}
                 </p>
               )}
-              {['DRAFT', 'FAILED'].includes(preview.state) && (
-                <button disabled={busy} onClick={() => transition(preview, 'approve')}>
-                  {preview.state === 'FAILED'
-                    ? pick('إعادة الفهرسة', 'Retry indexing')
-                    : pick('اعتماد وفهرسة', 'Approve and index')}{' '}
-                  · {scope(preview)}
-                </button>
-              )}
-              {preview.state === 'ACTIVE' && (
-                <button disabled={busy} onClick={() => transition(preview, 'retire')}>
-                  {pick('سحب من البحث', 'Retire from search')}
-                </button>
-              )}
-              {preview.state === 'RETIRED' && (
-                <button disabled={busy} onClick={() => transition(preview, 'reactivate')}>
-                  {pick('إعادة تفعيل آخر إصدار', 'Reactivate latest version')}
-                </button>
-              )}
-              {['DRAFT', 'FAILED', 'RETIRED'].includes(preview.state) && (
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    if (
-                      confirm(
-                        pick(
-                          'حذف من المكتبة مع حفظ سجل التدقيق؟',
-                          'Remove from library and retain the audit history?',
-                        ),
+              <div className="staff-actions">
+                {['DRAFT', 'FAILED'].includes(preview.state) && (
+                  <button
+                    className="staff-primary"
+                    disabled={busy}
+                    onClick={() => transition(preview, 'approve')}
+                  >
+                    {preview.state === 'FAILED'
+                      ? pick('إعادة المحاولة', 'Retry')
+                      : pick('اعتماد للنشر', 'Approve for publication')}{' '}
+                    · {scope(preview)}
+                  </button>
+                )}
+                {preview.state === 'ACTIVE' && (
+                  <button disabled={busy} onClick={() => transition(preview, 'retire')}>
+                    {pick('سحب من البحث', 'Retire from search')}
+                  </button>
+                )}
+                {preview.state === 'RETIRED' && (
+                  <button disabled={busy} onClick={() => transition(preview, 'reactivate')}>
+                    {pick('إعادة تفعيل آخر إصدار', 'Reactivate latest version')}
+                  </button>
+                )}
+                {['DRAFT', 'FAILED', 'RETIRED'].includes(preview.state) && (
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          pick(
+                            'حذف من المكتبة مع حفظ سجل التدقيق؟',
+                            'Remove from library and retain the audit history?',
+                          ),
+                        )
                       )
-                    )
-                      transition(preview, 'archive')
-                  }}
-                >
-                  {pick('حذف من المكتبة', 'Remove from library')}
-                </button>
-              )}
-              <button onClick={() => select(undefined)}>{pick('إغلاق', 'Close')}</button>
+                        transition(preview, 'archive')
+                    }}
+                  >
+                    {pick('حذف من المكتبة', 'Remove from library')}
+                  </button>
+                )}
+                {!preview.guidance && (
+                  <button disabled={busy} onClick={() => editDraft(true)}>
+                    {pick('إنشاء إصدار جديد', 'Create new version')}
+                  </button>
+                )}
+              </div>
             </article>
           )}
-          {!preview?.guidance && (
+          {editing && !preview?.guidance && (
             <>
-              <h2>{preview ? pick('نسخة جديدة', 'New version') : pick('مسودة جديدة', 'New draft')}</h2>
+              <h2 ref={heading} tabIndex={-1}>
+                {preview ? pick('إصدار جديد', 'New version') : pick('مسودة جديدة', 'New draft')}
+              </h2>
+              <p className="staff-muted">
+                {pick(
+                  'تُحفظ المسودة للمراجعة ولا تُنشر إلا بعد الاعتماد.',
+                  'Drafts are saved for review and require approval before publication.',
+                )}
+              </p>
               <form
+                className="edition-form"
                 key={preview?.id ?? 'new'}
                 onSubmit={(e) => {
                   e.preventDefault()
@@ -311,6 +446,9 @@ export default function Library({ identity }: { identity: Identity }) {
                       }),
                     )
                     form.reset()
+                    setEditing(false)
+                    select(undefined)
+                    notify(pick('حُفظت المسودة للمراجعة.', 'Draft saved for review.'))
                     const list = await docs.refetch()
                     const saved = list.data?.find((d) => d.id === doc.id)
                     if (saved) select({ ...saved, ...(await api<{ markdown: string }>(path + '/' + doc.id)) })
@@ -319,9 +457,14 @@ export default function Library({ identity }: { identity: Identity }) {
               >
                 <label>
                   {pick('العنوان', 'Title')}
-                  <input name="title" required maxLength={100} defaultValue={preview?.title} />
+                  <input dir="auto" name="title" required maxLength={100} defaultValue={preview?.title} />
                 </label>
-                {!preview && (
+                {preview ? (
+                  <div>
+                    {pick('نطاق النشر', 'Audience')}
+                    <p>{scope(preview)}</p>
+                  </div>
+                ) : (
                   <label>
                     {pick('نطاق النشر', 'Audience')}
                     <select name="scope" required defaultValue="">
@@ -343,13 +486,18 @@ export default function Library({ identity }: { identity: Identity }) {
                   {pick('نهاية الصلاحية (اختياري)', 'Expiry (optional)')}
                   <input type="date" name="until" defaultValue={preview?.valid_until ?? ''} />
                 </label>
-                <label>
-                  {pick(
-                    'استيراد نص أو PDF · راجع ترتيب الصفحات والنص قبل الاعتماد',
-                    'Import Markdown, text or PDF · check text and reading order before approval',
-                  )}
+                <label className="edition-import">
+                  {pick('استيراد من ملف (اختياري)', 'Import a file (optional)')}
+                  <small id="import-help">
+                    {pick(
+                      'اختر ملف TXT أو MD أو PDF نصياً. سيحلّ النص المستورد محلّ المحتوى أدناه. راجع ترتيب الصفحات قبل الحفظ.',
+                      'Choose a TXT, MD or text PDF. Imported text replaces the content below. Check the reading order before saving.',
+                    )}
+                  </small>
                   <input
                     type="file"
+                    aria-label={pick('اختيار ملف', 'Choose file')}
+                    aria-describedby="import-help"
                     accept=".md,.txt,.pdf"
                     disabled={busy}
                     onChange={async (event) => {
@@ -357,6 +505,19 @@ export default function Library({ identity }: { identity: Identity }) {
                         file = input.files?.[0],
                         area = input.form?.elements.namedItem('markdown')
                       if (!file || !(area instanceof HTMLTextAreaElement)) return
+                      if (
+                        area.value.trim() &&
+                        !confirm(
+                          pick(
+                            'استبدال النص الحالي بمحتوى الملف؟',
+                            'Replace the current text with the file content?',
+                          ),
+                        )
+                      ) {
+                        input.value = ''
+                        return
+                      }
+                      setImported('')
                       lock(true)
                       try {
                         const pdf = /\.pdf$/i.test(file.name)
@@ -366,13 +527,14 @@ export default function Library({ identity }: { identity: Identity }) {
                           : new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
                         if (!body.trim() || body.length > 32000 || body.includes('\0')) throw Error()
                         area.value = body
+                        setImported(file.name)
                         fail('')
                       } catch {
                         input.value = ''
                         fail(
                           pick(
                             'تعذر الاستخراج. استخدم PDF نصياً حتى ٥ ميغابايت و٤٠ صفحة أو نصاً مراجعاً حتى ٣٢٠٠٠ حرف. حوّل الصور إلى نص أولاً.',
-                            'Use a text PDF (5 MiB, 40 pages) or reviewed UTF-8 text (32,000 characters). OCR scans privately first.',
+                            'Use a text PDF (5 MiB, 40 pages) or text up to 32,000 characters. Convert scanned pages to text privately first.',
                           ),
                         )
                       } finally {
@@ -380,10 +542,19 @@ export default function Library({ identity }: { identity: Identity }) {
                       }
                     }}
                   />
+                  <span className="choose-file">{pick('اختيار ملف', 'Choose file')}</span>
+                  {imported && (
+                    <small role="status">
+                      {pick('تم استيراد النص من', 'Imported text from')} <bdi>{imported}</bdi>
+                    </small>
+                  )}
                 </label>
-                <label>
-                  {pick('نص المستند', 'Markdown text')}
+                {error && <p role="alert">{error}</p>}
+                <label className="edition-body">
+                  {pick('محتوى المستند', 'Document content')}
                   <textarea
+                    dir="auto"
+                    readOnly={busy}
                     name="markdown"
                     rows={9}
                     maxLength={32000}
@@ -391,11 +562,19 @@ export default function Library({ identity }: { identity: Identity }) {
                     defaultValue={preview?.markdown}
                   />
                 </label>
-                <button disabled={busy}>{pick('حفظ مسودة للمراجعة', 'Save for review')}</button>
+                <div className="staff-actions">
+                  <button className="staff-primary" disabled={busy}>
+                    {pick('حفظ المسودة', 'Save draft')}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => editDraft(false)}>
+                    {pick('إلغاء', 'Cancel')}
+                  </button>
+                  {busy && <span role="status">{pick('يرجى الانتظار…', 'Please wait…')}</span>}
+                </div>
               </form>
             </>
           )}
-        </>
+        </div>
       )}
     </section>
   )

@@ -1,5 +1,23 @@
 # Progress
 
+**16 December 2026 · Telegram voice review and staff usability · Local verification**
+
+`fix/26-voice-and-staff-ux` from `123bc85`. Refs #26, #28 and #30 on
+[Balagh Project 2](https://github.com/users/M7mdNassar/projects/2), all In Progress.
+
+- Voice corrections require fresh text confirmation before media and location.
+  Five focused cases passed on disposable PostgreSQL 17 with fixture adapters,
+  including cancellation, expiry, transcription failure, stale controls and
+  concurrent final submissions. Targeted Ruff and mypy checks passed.
+- Chrome reproduced three filter forms after two searches. Distinct form and
+  map keys kept one toolbar through search, pagination, detail return and reset.
+  Checked the attachment viewer, analytics and staff account search.
+- Separated document list, preview and editor. Checked Arabic and English layouts
+  at desktop and phone widths, Arabic tablet layout, employee access and privacy
+  text, and draft import from TXT, Markdown and PDF in Chrome with synthetic
+  responses. Frontend type check, targeted lint and both document tests passed.
+- Pending live verification after review. No production or worker changes.
+
 **15 December 2026 · Final integration candidate · Local acceptance**
 
 PR draft for `feature/17-final-integration` based on `492cafd`.
