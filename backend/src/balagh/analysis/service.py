@@ -134,10 +134,15 @@ class Analysis:
                     SELECT r.id,r.municipality_id FROM reports r
                     WHERE {ENABLED} AND r.received_at >= coalesce(%s::timestamptz, '-infinity')
                       AND NOT EXISTS (SELECT FROM ai_analyses a WHERE a.report_id=r.id)
-                      AND NOT EXISTS (
-                        SELECT FROM report_attachments a LEFT JOIN ai_jobs j ON j.attachment_id=a.id
-                        WHERE a.report_id=r.id AND a.media_type='IMAGE'
-                          AND (j.id IS NULL OR j.status NOT IN ('SUCCEEDED','FAILED','CANCELLED'))
+                      AND (
+                        EXISTS (SELECT FROM app_config c WHERE c.municipality_id=r.municipality_id
+                          AND c.key='ai_controls' AND c.value->'disabled' ? 'vision')
+                        OR NOT EXISTS (
+                          SELECT FROM report_attachments a
+                          LEFT JOIN ai_jobs j ON j.attachment_id=a.id
+                          WHERE a.report_id=r.id AND a.media_type='IMAGE'
+                            AND (j.id IS NULL OR j.status NOT IN ('SUCCEEDED','FAILED','CANCELLED'))
+                        )
                       )
                     ORDER BY r.received_at,r.id LIMIT 25 FOR UPDATE OF r SKIP LOCKED
                     """,

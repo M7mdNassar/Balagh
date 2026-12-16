@@ -232,8 +232,8 @@ export default function Library({ identity }: { identity: Identity }) {
             </h2>
           </div>
         )}
-        {hits?.map((hit) => (
-          <blockquote key={hit.id + hit.ordinal}>
+        {hits?.map((hit, position) => (
+          <blockquote key={hit.id + ':' + hit.ordinal + ':' + position}>
             <strong>
               <bdi>{hit.title}</bdi> · <bdi>{hit.section || '§' + (hit.ordinal + 1)}</bdi>
             </strong>
