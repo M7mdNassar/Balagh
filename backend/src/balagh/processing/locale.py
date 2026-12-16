@@ -13,8 +13,9 @@ EN = {
     "اكتب وصف المشكلة بالعربية.": "Describe the issue in writing.",
     "أرسل وصفاً نصياً أو تسجيلاً صوتياً بالعربية.": "Type a description or send an Arabic voice note.",
     "إعادة المحاولة": "Try again",
-    "النص المفرّغ:\n": "Transcript:\n",
-    "\nأكّد النص أو أرسل نسخة معدّلة منه.": "\nConfirm this text or send a corrected version.",
+    "هل النص صحيح؟": "Is this text correct?",
+    "تعديل النص": "Edit text",
+    "أرسل النص المصحّح كاملاً في رسالة واحدة.": "Send the full corrected text in one message.",
     "تأكيد النص": "Confirm text",
     "ما المشكلة التي لاحظتها؟ أضف تفصيلاً قصيراً يساعد على فهم البلاغ.": (
         "What did you notice? Add one short detail."
@@ -46,7 +47,7 @@ EN = {
     "استخدم /start لاستئناف البلاغ.": "Use /start to resume your report.",
     "١/٥ · التصنيف": "1/5 · Category",
     "٢/٥ · الوصف": "2/5 · Description",
-    "٢/٥ · مراجعة التفريغ": "2/5 · Review transcript",
+    "٢/٥ · مراجعة نص التسجيل": "2/5 · Review transcript",
     "٢/٥ · تفاصيل البلاغ": "2/5 · Report details",
     "٣/٥ · الصور": "3/5 · Photos",
     "٤/٥ · الموقع": "4/5 · Location",

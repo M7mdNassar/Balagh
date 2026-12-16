@@ -291,7 +291,13 @@ class Intake:
         return row
 
     async def _prompt(
-        self, connection: AsyncConnection[DictRow], recipient: int, draft: DictRow, notice: str = ""
+        self,
+        connection: AsyncConnection[DictRow],
+        recipient: int,
+        draft: DictRow,
+        notice: str = "",
+        *,
+        editing_voice: bool = False,
     ) -> Prompt:
         nonce = draft["client_nonce"]
         state = draft["state"]
@@ -340,12 +346,14 @@ class Intake:
                     if draft["voice_file_id"]:
                         button((tr("إعادة المحاولة")), "retry")
             case "AWAITING_VOICE_CONFIRM":
-                text = (
-                    tr("النص المفرّغ:\n")
-                    + f"{draft['description']}"
-                    + tr("\nأكّد النص أو أرسل نسخة معدّلة منه.")
-                )
-                button((tr("تأكيد النص")), "voice")
+                text = f"{draft['description']}\n\n"
+                if editing_voice:
+                    text += tr("أرسل النص المصحّح كاملاً في رسالة واحدة.")
+                    button(tr("رجوع"), "resume")
+                else:
+                    text += tr("هل النص صحيح؟")
+                    button(tr("تأكيد النص"), "voice")
+                    button(tr("تعديل النص"), "editvoice")
             case "AWAITING_CLARIFICATION":
                 text = tr("ما المشكلة التي لاحظتها؟ أضف تفصيلاً قصيراً يساعد على فهم البلاغ.")
                 button((tr("المتابعة بالنص الحالي")), "skipdetail")
@@ -402,7 +410,7 @@ class Intake:
         titles = {
             "AWAITING_CATEGORY": (tr("١/٥ · التصنيف")),
             "AWAITING_DESCRIPTION": (tr("٢/٥ · الوصف")),
-            "AWAITING_VOICE_CONFIRM": (tr("٢/٥ · مراجعة التفريغ")),
+            "AWAITING_VOICE_CONFIRM": tr("٢/٥ · مراجعة نص التسجيل"),
             "AWAITING_CLARIFICATION": (tr("٢/٥ · تفاصيل البلاغ")),
             "AWAITING_MEDIA": (tr("٣/٥ · الصور")),
             "AWAITING_LOCATION": (tr("٤/٥ · الموقع")),
@@ -413,7 +421,7 @@ class Intake:
         if state in {"AWAITING_MEDIA", "AWAITING_LOCATION"}:
             button((tr("رجوع")), "back")
         if state != "IDLE":
-            if self.citizen_rag_enabled:
+            if self.citizen_rag_enabled and state != "AWAITING_VOICE_CONFIRM":
                 buttons.append(Button(text=(tr("اسأل البلدية")), callback_data="ask"))
             button((tr("إلغاء البلاغ")), "cancel")
         return Prompt(
@@ -997,7 +1005,11 @@ class Intake:
                     keyboard=[[LocationButton(text=(tr("مشاركة موقعي الحالي")))]]
                 ),
             ), None
-        elif event.photo and (state != "AWAITING_MEDIA" or draft["media_count"] >= 3):
+        elif (
+            event.photo
+            and state != "AWAITING_VOICE_CONFIRM"
+            and (state != "AWAITING_MEDIA" or draft["media_count"] >= 3)
+        ):
             return await self._prompt(
                 connection, recipient, draft, (tr("لم تُضف الصورة. الحد ثلاث صور."))
             ), None
@@ -1050,8 +1062,18 @@ class Intake:
             notice = await self._apply_input(connection, event, draft, action, raw)
             current = await self._read_conversation(connection, draft["citizen_id"])
             assert current is not None
-            prompt = await self._prompt(connection, recipient, current, notice)
-            if action and event.callback_message and state != current["state"]:
+            voice_navigation = state == "AWAITING_VOICE_CONFIRM" and action in {
+                "editvoice",
+                "resume",
+            }
+            prompt = await self._prompt(
+                connection, recipient, current, notice, editing_voice=action == "editvoice"
+            )
+            if (
+                action
+                and event.callback_message
+                and (state != current["state"] or voice_navigation)
+            ):
                 # The new nonce invalidates controls in every earlier copy of this step.
                 prompt.method = "editMessageText"
                 prompt.message_id = event.callback_message
@@ -1206,10 +1228,14 @@ class Intake:
             if valid is None:
                 return tr("التصنيف غير متاح.")
             next_state = "AWAITING_DESCRIPTION"
+        elif state == "AWAITING_VOICE_CONFIRM" and action in {"editvoice", "resume"}:
+            next_state = state
         elif state in {"AWAITING_DESCRIPTION", "AWAITING_VOICE_CONFIRM", "AWAITING_CLARIFICATION"}:
             next_state = await self._description(connection, draft, raw, action)
             if not next_state and len(raw) > MAX_DESCRIPTION:
                 return tr("الوصف طويل جداً. أرسل وصفاً أقصر.")
+            if state == "AWAITING_VOICE_CONFIRM" and not next_state:
+                return tr("أرسل النص المصحّح كاملاً في رسالة واحدة.")
             if event.voice:
                 if isinstance(self.asr, DisabledASR):
                     return tr("التسجيل الصوتي غير متاح حالياً. اكتب وصف المشكلة.")
@@ -1234,7 +1260,8 @@ class Intake:
                 (action, draft["id"]),
             )
             next_state = "AWAITING_LOCATION" if action == "editloc" else "AWAITING_DESCRIPTION"
-        if next_state and next_state != state:
+        # A correction stays in voice review but must invalidate earlier confirmation buttons.
+        if next_state and (next_state != state or state == "AWAITING_VOICE_CONFIRM"):
             await connection.execute(
                 "UPDATE report_drafts SET client_nonce=gen_random_uuid() WHERE id=%s",
                 (draft["id"],),
@@ -1250,13 +1277,13 @@ class Intake:
             state == "AWAITING_CLARIFICATION" and action == "skipdetail"
         ):
             return "AWAITING_MEDIA"
-        if not raw.strip() or raw.startswith("/") or len(raw) > MAX_DESCRIPTION:
+        if not raw.strip() or raw.lstrip().startswith("/") or len(raw) > MAX_DESCRIPTION:
             return ""
         if state == "AWAITING_VOICE_CONFIRM":
             await connection.execute(
                 "UPDATE report_drafts SET description = %s WHERE id = %s", (raw, draft["id"])
             )
-            return "AWAITING_MEDIA"
+            return "AWAITING_VOICE_CONFIRM"
         description = f"{draft['description']}\n{raw}" if state == "AWAITING_CLARIFICATION" else raw
         if len(description) > MAX_DESCRIPTION:
             return ""

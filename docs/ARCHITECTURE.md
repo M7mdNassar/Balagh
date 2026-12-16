@@ -140,7 +140,10 @@ retry. Delivery remains at least once.
 ## Municipal AI controls and accounting
 
 The API transcribes confirmed-path Telegram voice inputs before the user
-reviews the transcript. The Mac worker performs all other hosted inference
+reviews the transcript. Editing or replacing the text keeps the draft in
+`AWAITING_VOICE_CONFIRM` and rotates the button nonce. Confirming that text
+opens the media step. Only the separate final confirmation submits the report.
+The Mac worker performs all other hosted inference
 and local E5 work. Existing domain queues and fenced results own retries.
 Revision 0020 adds one execution receipt per instrumented attempt, linked by
 subject UUID to a draft, job, analysis, question, search, edition or report.

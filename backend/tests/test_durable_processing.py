@@ -267,6 +267,35 @@ def test_voice_confirmation_advances_to_media_without_submission(
             assert connection.execute("SELECT count(*) FROM reports").fetchone() == (0,)
 
 
+def test_voice_correction_cancel_and_expiry(
+    postgres: dict[str, str], services: tuple[Runtime, LocalAdapters]
+) -> None:
+    with TestClient(app) as client:
+        open_draft(client)
+        transcript = post(client, 4, voice={"file_id": "voice", "duration": 2})
+        edit = post(client, 5, button=action(transcript, "editvoice:"))
+        restored = post(client, 6, button=action(edit, "resume:"))
+        assert "حفرة" in restored["text"]
+        invalid = post(client, 7, text="س" * 3001)
+        assert "طويل" in invalid["text"] and "حفرة" in invalid["text"]
+        corrected = post(client, 8, text="تسرّب مياه قرب المكتبة")
+        assert "تسرّب" in corrected["text"] and action(corrected, "voice:")
+        cancel = post(client, 9, button=action(corrected, "cancel:"))
+        post(client, 10, button=action(cancel, "discard:"))
+        open_draft(client, offset=10)
+        transcript = post(client, 14, voice={"file_id": "voice", "duration": 2})
+        corrected = post(client, 15, text="مياه أمام البلدية")
+        with psycopg.connect(make_conninfo(**postgres)) as connection:
+            connection.execute("UPDATE report_drafts SET expires_at=now() WHERE ended_at IS NULL")
+        expired = post(client, 16, button=action(corrected, "voice:"))
+        assert action(expired, "new") and "مياه" not in expired["text"]
+        with psycopg.connect(make_conninfo(**postgres)) as connection:
+            assert connection.execute("SELECT count(*) FROM reports").fetchone() == (0,)
+            assert connection.execute(
+                "SELECT count(*) FROM report_drafts WHERE ended_at IS NULL"
+            ).fetchone() == (0,)
+
+
 def test_voice_images_and_atomic_submission(
     postgres: dict[str, str],
     services: tuple[Runtime, LocalAdapters],
@@ -291,23 +320,31 @@ def test_voice_images_and_atomic_submission(
         open_draft(client)
         voice = post(client, 4, voice={"file_id": "voice", "duration": 2})
         assert "حفرة" in voice["text"]
-        post(client, 5, text="  توجد حفرة كبيرة أمام المدرسة  ")
-        rejected = post(client, 6, photo=[{"file_id": "invalid"}])
+        edit = post(client, 5, button=action(voice, "editvoice:"))
+        assert "رسالة واحدة" in edit["text"]
+        corrected = post(client, 6, text="  توجد حفرة كبيرة أمام المدرسة  ")
+        assert "أمام المدرسة" in corrected["text"]
+        assert action(corrected, "voice:") != action(voice, "voice:")
+        stale = post(client, 7, button=action(voice, "voice:"))
+        assert "لا يخص المسودة الحالية" in stale["text"] and "أمام المدرسة" in stale["text"]
+        media = post(client, 8, button=action(corrected, "voice:"))
+        assert "ثلاث صور" in media["text"]
+        rejected = post(client, 9, photo=[{"file_id": "invalid"}])
         assert "تعذّر" in rejected["text"]
-        for event in (7, 8, 9):
+        for event in (10, 11, 12):
             post(client, event, photo=[{"file_id": "image"}])
-        fourth = post(client, 10, photo=[{"file_id": "image"}])
+        fourth = post(client, 13, photo=[{"file_id": "image"}])
         assert "الحد ثلاث صور" in fourth["text"]
-        summary = post(client, 11, location={"latitude": 31.53, "longitude": 35.1})
+        summary = post(client, 14, location={"latitude": 31.53, "longitude": 35.1})
         confirm = action(summary, "submit:")
         with psycopg.connect(make_conninfo(**postgres)) as connection:
             assert connection.execute("SELECT count(*) FROM reports").fetchone() == (0,)
         with monkeypatch.context() as mock:
             mock.setattr(runtime.intake.jobs, "reconcile_images", interrupted_enqueue)
             with ThreadPoolExecutor(max_workers=2) as pool:
-                replies = list(pool.map(lambda n: post(client, n, button=confirm), (12, 13)))
+                replies = list(pool.map(lambda n: post(client, n, button=confirm), (15, 16)))
             assert any("تم حفظ البلاغ" in reply["text"] for reply in replies)
-        assert post(client, 12, button=confirm) == {"ok": True}
+        assert post(client, 15, button=confirm) == {"ok": True}
 
     with psycopg.connect(make_conninfo(**postgres)) as connection:
         row = connection.execute(
@@ -342,7 +379,7 @@ def test_voice_images_and_atomic_submission(
 
     asyncio.run(recover())
     assert len(adapters.deliveries) == 1 and "BLG-" in adapters.deliveries[0][1]
-    assert {"12", "13"}.issubset(adapters.callback_acks)
+    assert {"5", "8", "15", "16"}.issubset(adapters.callback_acks)
     with psycopg.connect(make_conninfo(**postgres)) as connection:
         assert connection.execute("SELECT count(*) FROM image_analyses").fetchone() == (3,)
 
