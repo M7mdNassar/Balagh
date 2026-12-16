@@ -71,6 +71,18 @@ fenced lease and atomic version change. Staff search stores ranked references
 for at most one request per account and filters the referenced passages again
 on each read. Retired versions are unavailable to both audiences.
 
+For each question, the Worker divides eligible chunks into numbered literal
+passages in memory. Groq returns an answer and a selection of passage IDs.
+The Worker resolves each ID against that request's sources and copies the
+supporting text itself. Unknown IDs, missing evidence, untrusted links and
+unsupported numbers cause abstention. Sequential numbered lists become
+bullets before numeric validation. The website clears citizen query data on
+session changes and blocks report reads after a failed tracking exchange.
+
+When the municipality pauses vision, its image jobs remain queued. An
+independently enabled report analysis can proceed with missing-image markers.
+After vision resumes, staff can request a new analysis with the new evidence.
+
 Revision 0018 adds an operator-approved internal scope for unofficial
 municipality-wide guidance. The staff worker verifies current membership
 and role, retrieves only authorized INTERNAL chunks, and optionally sends

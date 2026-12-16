@@ -6,9 +6,25 @@ from approval for remote inspection, GitHub publication, database changes, Rende
 deployment, webhook cutover, or hosted AI. Use synthetic reports for the first
 live rehearsal.
 
+## Connected acceptance on 0021
+
+The pilot was observed at revision 0021 on 16 December 2026. The citation,
+tracking and vision-pause fixes require a matching web and Worker release.
+No migration, webhook update, re-index or setting change is required.
+Use the owner-controlled cutover in steps 1 and 3 below. Skip step 2 on 0021.
+Require the merged commit in the health response and readiness HTTP 200 before
+starting the Worker. Check a fresh heartbeat. Ask the following separately
+after cutover and verify the actual responses, including their sources.
+
+- Telegram — `/ask كيف أبلغ عن تسرب مياه؟`
+- Employee Assistant — `ما الذي يجب توثيقه عند المعاينة الميدانية؟`
+
+The staff answer must label unofficial guidance. A successful provider receipt
+alone cannot confirm that evidence was accepted or a reply was delivered.
+
 ## Final integration · 0021 candidate
 
-The last confirmed production revision is 0020. No new secrets, service,
+The starting revision for the original 0021 cutover was 0020. No new secrets, service,
 model, webhook or knowledge import is required. Leave automatic closure off.
 Do not run the candidate worker on 0020. The on-demand launcher uses this
 checkout, even when the checked-out branch has not been published.
