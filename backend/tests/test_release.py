@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Iterator
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -202,6 +202,13 @@ def test_metrics(release: Release) -> None:
     assert response.json()["results"]["report_statistics"] == [
         {"label": "UNDER_REVIEW", "reports": 3}
     ]
+    flow = response.json()["results"]["daily_flow"]
+    assert len(flow) == 4 and sum(r["reports"] for r in flow) == 3
+    assert sum(r["resolved"] for r in flow) == 0
+    queue = "/api/v1/staff/reports"
+    assert len(client.get(queue, params={**dates, "state": "UNDER_REVIEW"}).json()) == 3
+    assert client.get(queue, params={"end": dates["start"]}).json() == []
+    assert client.get(queue, params={**dates, "category": str(uuid4())}).json() == []
     answer = client.post(path, json=dict(dates, question="كم عدد البلاغات؟"))
     assert list(answer.json()["results"]) == ["report_statistics"]
     assert client.post(path, json=dict(dates, question="All names")).json()["refused"]

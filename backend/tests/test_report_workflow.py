@@ -152,6 +152,12 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
         post(client, 9, sender=99, text="/start")
         assert "لا يوجد" in post(client, 10, sender=99, text=f"/info {reference}")["text"]
         assert "مدرسة" in post(client, 11, text=f"/info {reference}")["text"]
+        for n in range(3):
+            assert f"{n + 1}/3" in post(client, 501 + n, photo=[{"file_id": "image"}])["text"]
+        assert "لم تُرفق" in post(client, 504, photo=[{"file_id": "image"}])["text"]
+        with_photos = client.get(path).json()
+        assert with_photos["status"] == "NEEDS_INFORMATION"
+        assert len(with_photos["attachments"]) == 3
         assert "حُفظت" in post(client, 12, text="قرب مدرسة البلدية")["text"]
         assert post(client, 12, text="قرب مدرسة البلدية") == {"ok": True}
         assert (

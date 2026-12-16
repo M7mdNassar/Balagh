@@ -18,7 +18,7 @@ flowchart LR
     API -->|draft ASR| Providers
 ```
 
-**Identity and workflow.** FastAPI owns staff sessions and citizen website token exchange. One backend permission rule evaluates role, municipality, department, assignment and ownership as applicable. The Telegram module verifies the webhook secret, deduplicates updates and persists conversation state. Trusted in-process services derive citizen identity and issue reports/tokens. Report assignment is separate from its eight-state lifecycle. Private media access uses authorized short-lived signed URLs. Browser bundles contain public API configuration only.
+**Identity and workflow.** FastAPI owns staff sessions and citizen website token exchange. One backend permission rule evaluates role, municipality, department, assignment and ownership as applicable. The Telegram module verifies the webhook secret, deduplicates updates and persists conversation state. Trusted in-process services derive citizen identity and issue reports/tokens. Report assignment is separate from its eight-state lifecycle. FastAPI rechecks the staff session and report scope for each private attachment, then streams the bounded object from Storage through the same origin. The legacy URL endpoint returns only this protected application path. Browser bundles contain public API configuration only.
 
 **Domain boundaries.** Start with SRS Table 7.1 when adding a domain. Route handlers validate input and delegate to services. Services enforce rules and use repositories for persistence. Separate identity, reports/workflow/assignments, media, Telegram/notifications, knowledge, analytics and audit as implementation reaches each. Create modules when they own working behavior.
 

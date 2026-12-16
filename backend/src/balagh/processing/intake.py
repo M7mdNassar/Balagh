@@ -39,7 +39,7 @@ from balagh.processing.telegram import (
     Prompt,
 )
 from balagh.processing.usage import execution
-from balagh.report_lifecycle import change_status, information_fields
+from balagh.report_lifecycle import audit_report, change_status, information_fields
 
 logger = logging.getLogger(__name__)
 MAX_VOICE_BYTES = 5 * 1024 * 1024
@@ -81,7 +81,7 @@ class MediaWork:
     state: str
     revision: object
     kind: str
-    nonce: UUID
+    nonce: UUID | None
     file_id: str
     storage_path: str | None = None
 
@@ -302,24 +302,20 @@ class Intake:
 
         match state:
             case "IDLE":
-                text = tr("أهلاً بك في بلاغ. اختر بدء بلاغ جديد.")
-                buttons.append(Button(text=(tr("بلاغ جديد")), callback_data="new"))
+                text = choose(
+                    "أهلاً بك في بلاغ. كيف يمكننا مساعدتك؟", "Welcome to Balagh. How can we help?"
+                )
                 if not draft.get("locale"):
                     text = "اختر لغتك · Choose your language"
-                    buttons[0:0] = self.languages()
-                buttons.extend(
-                    [
-                        Button(text=choose("تغيير اللغة", "Language"), callback_data="language"),
-                        Button(text=choose("المساعدة", "Help"), callback_data="help"),
-                    ]
-                )
+                    buttons.extend(self.languages())
+                buttons.append(Button(text=choose("تقديم بلاغ", "New report"), callback_data="new"))
                 if self.tracking_origin:
                     buttons.append(
-                        Button(text=choose("فتح الموقع", "Open website"), url=self.tracking_origin)
+                        Button(text=choose("بلاغاتي", "My reports"), callback_data="track")
                     )
-                    buttons.append(Button(text=(tr("تابع بلاغاتك")), callback_data="track"))
                 if self.citizen_rag_enabled:
-                    buttons.append(Button(text=(tr("اسأل البلدية")), callback_data="ask"))
+                    buttons.append(Button(text=tr("اسأل البلدية"), callback_data="ask"))
+                buttons.append(Button(text=choose("المساعدة", "Help"), callback_data="help"))
             case "AWAITING_CATEGORY":
                 text = tr("اختر تصنيف البلاغ.")
                 rows = await (
@@ -511,6 +507,28 @@ class Intake:
                 return MediaWork(
                     draft["id"], state, draft["updated_at"], "voice", draft["client_nonce"], file_id
                 )
+        if state == "AWAITING_INFO_RESPONSE" and event.photo:
+            if event.photo.file_size and event.photo.file_size > IMAGE_LIMIT:
+                return None
+            report = await (
+                await connection.execute(
+                    """SELECT r.id,r.version FROM reports r WHERE r.id=%s AND r.citizen_id=%s
+                AND r.municipality_id=%s AND r.status='NEEDS_INFORMATION'
+                AND r.information_due_at>now() AND (SELECT count(*) FROM report_attachments
+                WHERE report_id=r.id AND media_type='IMAGE')<3""",
+                    (draft["awaiting_report_id"], draft["citizen_id"], self.municipality_id),
+                )
+            ).fetchone()
+            if not report:
+                return None
+            path = f"{self.municipality_id}/followup/{report['id']}/{token}"
+            await connection.execute(
+                "INSERT INTO draft_upload_intents (storage_path,municipality_id) VALUES (%s,%s)",
+                (path, self.municipality_id),
+            )
+            return MediaWork(
+                report["id"], state, report["version"], "followup", None, event.photo.file_id, path
+            )
         if state == "AWAITING_MEDIA" and event.photo and draft["media_count"] < 3:
             if event.photo.file_size and event.photo.file_size > IMAGE_LIMIT:
                 return None
@@ -585,6 +603,12 @@ class Intake:
                 raise UpdateBusy
             draft = await self._read_conversation(connection, citizen_id)
             assert draft is not None
+            if work.kind == "followup":
+                notice = await self._attach_reply(
+                    connection, draft, work, media if not failure else None
+                )
+                await self._complete(connection, event, token)
+                return Prompt(chat_id=event.sender.id, text=notice)
             unchanged = (
                 draft["id"] == work.draft_id
                 and draft["state"] == work.state
@@ -612,6 +636,68 @@ class Intake:
             duration_ms,
         )
         return prompt
+
+    async def _attach_reply(
+        self,
+        connection: AsyncConnection[DictRow],
+        draft: DictRow,
+        work: MediaWork,
+        media: Media | None,
+    ) -> str:
+        # A reply may have been cancelled, answered or superseded during Storage I/O.
+        stale = choose(
+            "تغيّر طلب المعلومات. لم تُرفق الصورة.", "Request changed. Photo not attached."
+        )
+        if draft["state"] != work.state or draft["awaiting_report_id"] != work.draft_id:
+            return stale
+        if not media:
+            return tr("تعذّر حفظ الصورة. أرسل صورة صالحة بحجم لا يتجاوز ٥ ميغابايت.")
+        report = await (
+            await connection.execute(
+                """SELECT * FROM reports WHERE id=%s AND municipality_id=%s AND citizen_id=%s
+            AND version=%s AND status='NEEDS_INFORMATION' AND information_due_at>clock_timestamp()
+            FOR UPDATE""",
+                (work.draft_id, self.municipality_id, draft["citizen_id"], work.revision),
+            )
+        ).fetchone()
+        if not report:
+            return stale
+        row = await (
+            await connection.execute(
+                """SELECT coalesce(max(display_order),0)+1 AS position FROM report_attachments
+            WHERE report_id=%s AND media_type='IMAGE'""",
+                (report["id"],),
+            )
+        ).fetchone()
+        assert row
+        position = row["position"]
+        if position > 3:
+            return choose(
+                "اكتمل حد الصور الثلاث. أرسل ردك نصاً أو موقعاً.",
+                "Three photos already attached. Reply with text or location.",
+            )
+        await connection.execute(
+            """INSERT INTO report_attachments (municipality_id,report_id,storage_path,media_type,
+            mime_type,file_size,display_order) VALUES (%s,%s,%s,'IMAGE',%s,%s,%s)""",
+            (
+                self.municipality_id,
+                report["id"],
+                work.storage_path,
+                media.mime_type,
+                len(media.content),
+                position,
+            ),
+        )
+        await connection.execute(
+            "DELETE FROM draft_upload_intents WHERE storage_path=%s", (work.storage_path,)
+        )
+        await audit_report(
+            connection, report, "INFO_PROVIDED", None, {"kind": "image", "position": position}
+        )
+        return choose(
+            f"أُرفقت الصورة ({position}/3). أرسل الرد النصي أو الموقع لإتمام الطلب.",
+            f"Photo attached ({position}/3). Send your text or location to complete the request.",
+        )
 
     async def _persist_media(
         self,
@@ -718,6 +804,12 @@ class Intake:
                 reply_markup=Keyboard(inline_keyboard=[self.languages()]),
             ), None
         if text == "/help" or event.callback == "help":
+            help_rows = [[Button(text=choose("تغيير اللغة", "Language"), callback_data="language")]]
+            if self.tracking_origin:
+                help_rows.append(
+                    [Button(text=choose("فتح الموقع", "Open website"), url=self.tracking_origin)]
+                )
+            help_rows.append([Button(text=choose("رجوع", "Back"), callback_data="home")])
             return Prompt(
                 chat_id=recipient,
                 text=choose(
@@ -726,9 +818,7 @@ class Intake:
                     "Use /report to start or resume a report, /cancel to "
                     "cancel and /language to switch languages.",
                 ),
-                reply_markup=Keyboard(
-                    inline_keyboard=[[Button(text=choose("رجوع", "Back"), callback_data="home")]]
-                ),
+                reply_markup=Keyboard(inline_keyboard=help_rows),
             ), None
         if not self.citizen_rag_enabled and (
             text == "/ask" or text.startswith("/ask ") or event.callback == "ask"
@@ -819,8 +909,27 @@ class Intake:
                 connection, self.municipality_id, draft["citizen_id"], event.update_id, question
             )
             await self._question_mode(connection, draft, False)
+            available = False
+            if added:
+                available = bool(
+                    await (
+                        await connection.execute(
+                            """SELECT 1 FROM worker_health WHERE municipality_id=%s
+                    AND sampled_at>now()-interval '3 minutes'
+                    AND capabilities->>'citizen'='true'""",
+                            (self.municipality_id,),
+                        )
+                    ).fetchone()
+                )
             notice = (
-                (tr("استلمنا استفسارك. سنرسل الإجابة هنا عند توفر الخدمة."))
+                (
+                    choose("جارٍ البحث عن الإجابة…", "Searching for your answer…")
+                    if available
+                    else choose(
+                        "حُفظ سؤالك في قائمة الانتظار. قد يتأخر الرد، ولا حاجة لإعادة الإرسال.",
+                        "Your question is queued. Replies may take longer. No need to resend.",
+                    )
+                )
                 if added
                 else (tr("لديك استفسار قيد المعالجة. ستصلك الإجابة هنا."))
             )
@@ -993,7 +1102,18 @@ class Intake:
             )
         if command in {"/info", "/start"}:
             return reply(
-                report["information_prompt"] or (tr("أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً."))
+                (report["information_prompt"] or tr("أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً."))
+                + choose(
+                    "\nيمكنك إرفاق صور (٣ إجمالاً) قبل إرسال الرد النصي أو الموقع.",
+                    "\nYou can attach photos (three total) before sending your text or location.",
+                )
+            )
+        if event.photo:
+            return reply(
+                choose(
+                    "لم تُرفق الصورة. الحد ٣ صور للبلاغ و٥ ميغابايت للصورة. أرسل نصاً أو موقعاً.",
+                    "Three photos per report, 5 MB each. Send text or location.",
+                )
             )
         if (not text or text.startswith("/") or len(text) > 600) and not event.location:
             return reply(tr("أرسل المعلومات المطلوبة في رسالة نصية قصيرة أو أرسل نقطة الموقع."))

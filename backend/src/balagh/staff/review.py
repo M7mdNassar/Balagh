@@ -59,7 +59,34 @@ async def analyses(report_id: UUID, request: Request, service: Staff) -> DictRow
         is_enabled = runtime_enabled(request, report) and await enabled(
             connection, actor.municipality_id
         )
-    return {"enabled": is_enabled, "analyses": rows}
+        settings: Settings = request.app.state.settings
+        reason = "available"
+        if not settings.report_analysis_enabled:
+            reason = "runtime_disabled"
+        elif not settings.use_fixture_adapters and settings.report_analysis_from is None:
+            reason = "unconfigured"
+        elif not runtime_enabled(request, report):
+            reason = "historical"
+        elif not is_enabled:
+            reason = "municipal_pause"
+        elif not rows:
+            reason = "no_job"
+        elif rows[0]["last_error"] == "monthly_limit":
+            reason = "monthly_limit"
+        elif rows[0]["job_status"] in {"PENDING", "RUNNING", "RETRY_PENDING"}:
+            if (
+                not settings.use_fixture_adapters
+                and not await (
+                    await connection.execute(
+                        """SELECT 1 FROM worker_health WHERE municipality_id=%s
+                AND sampled_at>now()-interval '3 minutes'
+                AND capabilities->>'analysis'='true'""",
+                        (actor.municipality_id,),
+                    )
+                ).fetchone()
+            ):
+                reason = "worker_unavailable"
+    return {"enabled": is_enabled, "availability": reason, "analyses": rows}
 
 
 @router.post("/reports/{report_id}/reanalyze", status_code=202)

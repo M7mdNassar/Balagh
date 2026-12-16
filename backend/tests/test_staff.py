@@ -4,18 +4,14 @@ from uuid import UUID
 import httpx2 as http
 import psycopg
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
-from pydantic import HttpUrl, SecretStr
 from test_database_baseline import new_id, run_migration
 
-from balagh.core.config import Settings
 from balagh.main import app
 from balagh.processing.database import Database
 from balagh.staff.auth import COOKIE, PASSWORDS
 from balagh.staff.bootstrap import Admin, create_admin
-from balagh.staff.reports import sign_attachment
 
 ORIGIN = "https://staff.example"
 PASSWORD = "synthetic password for tests"
@@ -126,6 +122,16 @@ def test_staff_scope_and_session_guards(
                 "UPDATE reports SET latitude=%s,longitude=35 WHERE id=%s",
                 (32 + index, report_ids[index]),
             )
+        attachment = new_id(
+            connection,
+            """INSERT INTO report_attachments
+            (municipality_id,report_id,storage_path,media_type,mime_type,file_size,display_order)
+            VALUES (%s,%s,'fixture/object','IMAGE','image/jpeg',5,1) RETURNING id""",
+            (town, report_ids[0]),
+        )
+    monkeypatch.setenv("SUPABASE_URL", "https://storage.example")
+    monkeypatch.setenv("PRIVATE_MEDIA_BUCKET", "private")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "fixture-only")
     admin = Admin(municipality_id=town, username="admin", name="Fixture Admin")
     asyncio.run(create_admin(database, admin, PASSWORD))
     with pytest.raises(ValueError, match="already"):
@@ -141,7 +147,27 @@ def test_staff_scope_and_session_guards(
             },
         )
         assert invalid.status_code == 422 and "private" not in invalid.text
+        media = f"/api/v1/reports/{report_ids[0]}/media/{attachment}"
+        assert client.get(media).status_code == 401
         csrf = login(client, "admin")
+        assert client.get(media + "/url").json() == {"url": media}
+        assert client.get(f"/api/v1/reports/{report_ids[1]}/media/{attachment}").status_code == 404
+
+        async def receive(req: http.Request, **kwargs: object) -> http.Response:
+            assert req.url.path == "/storage/v1/object/authenticated/private/fixture/object"
+            assert req.headers["authorization"] == "Bearer fixture-only"
+            return http.Response(200, stream=http.ByteStream(b"bytes"))
+
+        monkeypatch.setattr(app.state.http, "send", receive)
+        preview = client.get(media)
+        assert preview.content == b"bytes" and preview.headers["cache-control"] == "no-store"
+        assert "fixture" not in str(preview.headers)
+
+        async def redirect(req: http.Request, **kwargs: object) -> http.Response:
+            return http.Response(302, headers={"Location": "https://elsewhere.example"})
+
+        monkeypatch.setattr(app.state.http, "send", redirect)
+        assert client.get(media).status_code == 503
         assert {row["reference"]: row["latitude"] for row in client.get(QUEUE).json()} == {
             "A": 32,
             "B": None,
@@ -174,30 +200,3 @@ def test_staff_scope_and_session_guards(
             connection.execute("UPDATE staff_accounts SET is_active=false WHERE id=%s", (employee,))
         assert client.get(QUEUE).status_code == 401
         assert client.cookies.get(COOKIE)
-
-
-def test_private_media_signing_rejects_unexpected_urls() -> None:
-    settings = Settings(
-        _env_file=None,
-        supabase_url=HttpUrl("https://storage.example"),
-        private_media_bucket="private",
-        supabase_service_role_key=SecretStr("fixture-only"),
-    )
-    path = "/object/sign/private/fixture/object"
-    responses = iter([path + "?token=test.signed.value", "https://elsewhere.example" + path])
-
-    def respond(request: http.Request) -> http.Response:
-        assert request.url.path == "/storage/v1" + path
-        assert request.headers["authorization"] == "Bearer fixture-only"
-        return http.Response(200, json={"signedURL": next(responses)})
-
-    async def check() -> None:
-        async with http.AsyncClient(transport=http.MockTransport(respond)) as client:
-            assert await sign_attachment(settings, client, "fixture/object") == (
-                "https://storage.example/storage/v1" + path + "?token=test.signed.value"
-            )
-            with pytest.raises(HTTPException) as error:
-                await sign_attachment(settings, client, "fixture/object")
-            assert error.value.status_code == 503
-
-    asyncio.run(check())

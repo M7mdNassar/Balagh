@@ -79,7 +79,11 @@ function Report({ reportId }: { reportId: string }) {
       )}
       {!query.error && query.data && (
         <section className="staff-card tracking-card">
-          <h1>{status(query.data.status)}</h1>
+          <h1>
+            <span className="status-pill" data-status={query.data.status}>
+              {status(query.data.status)}
+            </span>
+          </h1>
           <p>
             <time>{date(query.data.received_at)}</time> · <bdi>{query.data.reference}</bdi>
           </p>
@@ -91,6 +95,9 @@ function Report({ reportId }: { reportId: string }) {
               <p>
                 {t('تابع في تيليغرام عبر إرسال')} <code dir="ltr">/info {query.data.reference}</code>
               </p>
+              <a className="cta" href="https://t.me/BalaghPS_Bot">
+                {t('افتح البوت')}
+              </a>
             </aside>
           )}
           {query.data.resolution && (
@@ -263,7 +270,14 @@ export default function CitizenPortal() {
                 <button onClick={() => void query.refetch()}>{t('إعادة المحاولة')}</button>
               </>
             )}
-            {!query.error && query.data?.length === 0 && <p>{t('ليس لديك بلاغات مسجّلة بعد.')}</p>}
+            {!query.error && query.data?.length === 0 && (
+              <section className="staff-card">
+                <p>{t('ليس لديك بلاغات مسجّلة بعد.')}</p>
+                <a className="cta" href="https://t.me/BalaghPS_Bot?start=report">
+                  {pick('تقديم بلاغ عبر تيليغرام', 'Report via Telegram')}
+                </a>
+              </section>
+            )}
             {!expired && !!query.data?.length && !query.error && (
               <ul className="tracking-list">
                 {query.data.map((entry) => (
@@ -274,7 +288,9 @@ export default function CitizenPortal() {
                         <small>{date(entry.received_at)}</small>
                       </span>
                       <span>
-                        <strong>{status(entry.status)}</strong>
+                        <strong className="status-pill" data-status={entry.status}>
+                          {status(entry.status)}
+                        </strong>
                         <small>
                           <bdi>{entry.reference}</bdi>
                         </small>

@@ -1,16 +1,19 @@
 import re
+from collections.abc import AsyncIterator
+from datetime import date
 from typing import Literal
-from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import httpx2 as http
 from fastapi import APIRouter, HTTPException, Query, Request
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
+from starlette.responses import StreamingResponse
 
 from balagh.core.config import Settings
 from balagh.processing.adapters import AdapterError, check_response, storage_headers
+from balagh.processing.jobs import IMAGE_LIMIT
 from balagh.processing.runtime import service_url
 from balagh.report_lifecycle import audit_report
 from balagh.staff.auth import Actor, Staff
@@ -79,9 +82,15 @@ async def report_queue(
     state: str = Query("", max_length=32),
     view: Literal["all", "open", "overdue", "critical", "verification", "unassigned"] = "all",
     order: Literal["new", "old"] = "new",
+    start: date | None = None,
+    end: date | None = None,
+    department: UUID | None = None,
+    category: UUID | None = None,
 ) -> list[DictRow]:
     async with service.database.transaction() as connection:
         actor = await service.actor(request, connection)
+        if start and end and start > end:
+            raise HTTPException(422, "Invalid date range")
         condition = {
             "all": "true",
             "open": "status NOT IN ('CLOSED','REJECTED')",
@@ -98,11 +107,25 @@ async def report_queue(
                 f"""SELECT {fields} FROM (SELECT {REPORT_COLUMNS} FROM reports r
                 JOIN issue_categories cat ON cat.id=r.category_id
                 WHERE {scope(actor)}) queue WHERE {condition}
+                  AND (%s::date IS NULL OR received_at >=
+                      (%s::date::timestamp AT TIME ZONE 'Asia/Hebron'))
+                  AND (%s::date IS NULL OR received_at <
+                      ((%s::date+1)::timestamp AT TIME ZONE 'Asia/Hebron'))
+                  AND (%s::uuid IS NULL OR current_department_id=%s)
+                  AND (%s::uuid IS NULL OR category_id=%s)
                   AND (%s='' OR status=%s)
                   AND strpos(lower(reference||' '||category),lower(%s))>0
                 ORDER BY received_at {direction},id LIMIT %s OFFSET %s""",
                 (
                     *scope_args(actor),
+                    start,
+                    start,
+                    end,
+                    end,
+                    department,
+                    department,
+                    category,
+                    category,
                     state,
                     state,
                     q.strip(),
@@ -208,7 +231,8 @@ async def report_detail(report_id: UUID, request: Request, service: Staff) -> Di
         result["attachments"] = await (
             await connection.execute(
                 """
-                SELECT a.id,a.media_type,a.mime_type,i.description AS image_description
+                SELECT a.id,a.media_type,a.mime_type,a.display_order,
+                       i.description AS image_description
                 FROM report_attachments a LEFT JOIN image_analyses i ON i.attachment_id=a.id
                 WHERE a.report_id=%s AND a.municipality_id=%s ORDER BY a.display_order,a.id
                 """,
@@ -257,56 +281,19 @@ async def report_detail(report_id: UUID, request: Request, service: Staff) -> Di
         return result
 
 
-async def sign_attachment(settings: Settings, client: http.AsyncClient, path: str) -> str:
-    base, bucket, key = (
-        settings.supabase_url,
-        settings.private_media_bucket,
-        settings.storage_key,
-    )
-    if not base or not bucket or not key:
-        raise HTTPException(503, "Private media unavailable")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)+", path):
-        raise HTTPException(503, "Private media unavailable")
-    endpoint = service_url(base).rstrip("/") + "/storage/v1"
-    signature_path = f"/object/sign/{bucket}/{path}"
-    try:
-        response = await client.post(
-            endpoint + signature_path,
-            headers=storage_headers(key.get_secret_value()),
-            json={"expiresIn": 60},
-        )
-        check_response(response)
-        signed = urlsplit(response.json()["signedURL"])
-        token = parse_qs(signed.query)
-        if (
-            signed.scheme
-            or signed.netloc
-            or signed.fragment
-            or signed.path != signature_path
-            or token.keys() != {"token"}
-            or len(token["token"]) != 1
-            or not re.fullmatch(r"[A-Za-z0-9_.-]+", token["token"][0])
-        ):
-            raise ValueError
-        return f"{endpoint}{signed.path}?{signed.query}"
-    except (http.RequestError, AdapterError, KeyError, ValueError, TypeError, ValidationError):
-        raise HTTPException(503, "Private media unavailable") from None
-
-
 media_router = APIRouter()
 
 
-@media_router.get("/reports/{report_id}/media/{attachment_id}/url")
-async def media_url(
+async def _attachment(
     report_id: UUID, attachment_id: UUID, request: Request, service: Staff
-) -> dict[str, str]:
+) -> DictRow:
     async with service.database.transaction() as connection:
         actor = await service.actor(request, connection)
         await authorized_report(connection, actor, report_id)
         row = await (
             await connection.execute(
                 """
-                SELECT storage_path FROM report_attachments
+                SELECT storage_path,mime_type,file_size FROM report_attachments
                 WHERE id=%s AND report_id=%s AND municipality_id=%s
                 """,
                 (attachment_id, report_id, actor.municipality_id),
@@ -314,8 +301,79 @@ async def media_url(
         ).fetchone()
     if row is None:
         raise HTTPException(404, "Attachment unavailable")
-    return {
-        "url": await sign_attachment(
-            request.app.state.settings, request.app.state.http, row["storage_path"]
+    return row
+
+
+@media_router.get("/reports/{report_id}/media/{attachment_id}/url")
+async def media_url(
+    report_id: UUID, attachment_id: UUID, request: Request, service: Staff
+) -> dict[str, str]:
+    # Compatibility for an already-open tab. The URL itself conveys no authority.
+    await _attachment(report_id, attachment_id, request, service)
+    return {"url": f"/api/v1/reports/{report_id}/media/{attachment_id}"}
+
+
+@media_router.get("/reports/{report_id}/media/{attachment_id}")
+async def media_content(
+    report_id: UUID, attachment_id: UUID, request: Request, service: Staff
+) -> StreamingResponse:
+    row = await _attachment(report_id, attachment_id, request, service)
+    settings: Settings = request.app.state.settings
+    base, bucket, key = settings.supabase_url, settings.private_media_bucket, settings.storage_key
+    path, mime, size = row["storage_path"], row["mime_type"], row["file_size"]
+    if not (
+        base
+        and bucket
+        and key
+        and 0 < size <= IMAGE_LIMIT
+        and mime in {"image/jpeg", "image/png", "image/webp", "audio/ogg"}
+        and re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)+", path)
+    ):
+        raise HTTPException(503, "Private media unavailable")
+    url = f"{service_url(base).rstrip('/')}/storage/v1/object/authenticated/{bucket}/{path}"
+    client: http.AsyncClient = request.app.state.http
+    headers = {**storage_headers(key.get_secret_value()), "Accept-Encoding": "identity"}
+    try:
+        upstream = await client.send(
+            client.build_request("GET", url, headers=headers), stream=True, follow_redirects=False
         )
-    }
+        try:
+            check_response(upstream)
+            if upstream.headers.get(
+                "content-encoding", "identity"
+            ).lower() != "identity" or upstream.headers.get("content-length", str(size)) != str(
+                size
+            ):
+                raise AdapterError("invalid_media_length")
+        except AdapterError:
+            await upstream.aclose()
+            raise
+    except (http.RequestError, AdapterError):
+        raise HTTPException(503, "Private media unavailable") from None
+
+    async def chunks() -> AsyncIterator[bytes]:
+        remaining = int(size)
+        try:
+            async for chunk in upstream.aiter_raw(chunk_size=65536):
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise RuntimeError("Invalid media length")
+                yield chunk
+            if remaining:
+                raise RuntimeError("Incomplete media")
+        except http.RequestError:
+            raise RuntimeError("Media stream interrupted") from None
+        finally:
+            await upstream.aclose()
+
+    return StreamingResponse(
+        chunks(),
+        media_type=mime,
+        headers={
+            "Content-Length": str(size),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )

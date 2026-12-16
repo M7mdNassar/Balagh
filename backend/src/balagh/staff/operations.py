@@ -190,7 +190,8 @@ async def ai_usage(request: Request, service: Staff) -> DictRow:
         policy = await controls(conn, tenant)
         sample = await (
             await conn.execute(
-                """SELECT sampled_at, sampled_at>now()-interval '3 minutes' AS fresh, capabilities
+                """SELECT sampled_at, sampled_at>now()-interval '3 minutes' AS fresh, capabilities,
+               pending_questions,failed_questions
                FROM worker_health WHERE municipality_id=%s""",
                 (tenant,),
             )

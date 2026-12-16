@@ -6,9 +6,52 @@ from approval for remote inspection, GitHub publication, database changes, Rende
 deployment, webhook cutover, or hosted AI. Use synthetic reports for the first
 live rehearsal.
 
-## Controlled cutover to 0020
+## Final integration · 0021 candidate
 
-**Current candidate. Owner approval pending.** The older sections below are
+The last confirmed production revision is 0020. No new secrets, service,
+model, webhook or knowledge import is required. Leave automatic closure off.
+Do not run the candidate worker on 0020. The on-demand launcher uses this
+checkout, even when the checked-out branch has not been published.
+
+1. Review and merge the candidate after owner authorization. Coordinate a
+   short cutover with the worker stopped. Confirm the approved merge SHA on
+   the Mac. In `backend/`, run `uv sync --locked --group migrations --group embeddings`.
+2. With explicit migration approval use the existing private operator DSN,
+   verified TLS and the established Alembic operator environment. Confirm a
+   single 0020 with `uv run --no-sync alembic -c ../supabase/alembic.ini current`.
+   Stop on unexpected state. Replace YOUR_OPERATOR_ID with the acting
+   deployer. This revision updates the two notification type/report checks and
+   records the migration audit. It does not process existing questions.
+
+   ```sh
+   uv run --no-sync alembic -c ../supabase/alembic.ini -x deployer=YOUR_OPERATOR_ID upgrade 0021
+   uv run --no-sync alembic -c ../supabase/alembic.ini current
+   ```
+
+3. Confirm the single 0021 head and MIGRATION_APPLIED audit entry. Old and
+   new images require their matching revision for readiness. The owner deploys
+   the approved merge to balagh-web with unchanged settings. Verify the release
+   header on /api/v1/health and HTTP 200 on /api/v1/ready before the owner
+   runs `balagh-worker start` and `balagh-worker status`. Confirm a new
+   heartbeat and active capabilities in staff administration. On mismatch,
+   keep the worker stopped and coordinate a forward fix. Retained question
+   notices prevent downgrade. Never discard jobs for rollback.
+4. Use synthetic data only for approved live acceptance. Follow the Telegram
+   responsiveness section below. Confirm a cited public answer, employee-only
+   guidance and denial from citizen scope. Check the existing job receipts
+   for speech, vision, analysis, retrieval and delivery. Never send real
+   citizen records for testing. Confirm that a pending outage returns a
+   queue acknowledgement and terminal failures create a recoverable notice.
+5. Walk one report through voice confirmation or text fallback, photos,
+   location, reference, assignment, an information request, supplementary
+   evidence, verified resolution and tracking. Check private media access,
+   human decisions, notification delivery and scoped analytics. Compare warm
+   menu and queue timing with the documented targets. Record measured
+   outcomes separately from configuration and deployment.
+
+## Historical cutover to 0020
+
+**Previous release.** The older sections below are
 historical. Do not replay them. No webhook change, new credentials, new
 service or reimport is required by this revision. Do not sync the reference
 `render.yaml` to an existing blueprint. Keep the existing Render Free web

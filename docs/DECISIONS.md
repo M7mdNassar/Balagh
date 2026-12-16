@@ -40,7 +40,7 @@ The owner approved a fresh baseline after a read-only PostgreSQL 17.12 inventory
 
 - Keep focused staff review on the existing role and ownership rules. Assigned employees can dismiss routine suggestions. Heads and administrators decide critical suggestions and apply eligible category or priority changes. A human status transition, reassignment, or duplicate confirmation remains a separate workflow.
 - Use PostgreSQL analysis, job and agent-run records for durability. LangGraph coordinates independent branches. The application validates outputs and publishes atomically after the graph completes. Successful branches are reused, and no external tracing receives report inputs.
-- Staff cookies and CSRF tokens use the same-origin web interface. Local Vite proxies the API, and staging requires a single HTTPS staff origin. Staff media is authorized per request and signed for 60 seconds.
+- Staff cookies and CSRF tokens use the same-origin web interface. Local Vite proxies the API, and staging requires a single HTTPS staff origin. Staff media authorization remains per request. The 0021 candidate supersedes the original 60-second signed URL handoff with a same-origin streaming endpoint.
 - Use deterministic model fixtures until a hosted provider and data-handling policy are approved. Keep retrieval, geocoding and knowledge enrichment in their own slices.
 
 ## Pilot deployment decisions
@@ -170,3 +170,21 @@ Keep the durable queue authoritative.
 | --- | --- |
 | Can other internal sources be sent to a provider? | Require separate explicit review of content, audience and hosted use. |
 | Can the PDF be published? | Keep the exact privately supplied local copy ignored until the owner authorizes distribution. |
+
+## Proposed final integration · 15 December 2026
+
+- Keep the API and Mac worker on separate restricted logins. Reuse one bounded
+  pool in the API process across intake, staff and tracking. Analytics releases
+  the first actor transaction before its read-only query, then rechecks the
+  same actor and scope before the audited response.
+- Keep the three-photo citizen limit across intake and requested supplements.
+  An accepted photo is linked immediately, recorded as INFO_PROVIDED with
+  image position and remains part of the report. Text or a pin completes the
+  request. Staff evidence keeps its separate before/after positions.
+- Queue a generic QUESTION_FAILED notification in the transaction that
+  finalizes a failed answer or recovers an expired final lease. Deduplicate
+  by question ID. Neither question nor answer text belongs in that job.
+  Telegram delivery remains at least once following ambiguous network failure.
+- Count receipts and recorded resolutions on their own Asia/Hebron dates.
+  Resolution flow can include reports received outside the selected period.
+  Workload and compliance still refer to the receipt cohort and current scope.

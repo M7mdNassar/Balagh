@@ -7,7 +7,8 @@ import { csvCell } from './csv'
 import Analytics from './Analytics'
 import Library from './Library'
 import Admin from './Admin'
-import { useEffect, useRef, useState } from 'react'
+import Gallery from './Gallery'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   api,
@@ -217,10 +218,12 @@ function Overview() {
           {error} · {t('إعادة المحاولة')}
         </button>
       ) : !data ? (
-        <p role="status">…</p>
+        <p className="loading-line" role="status">
+          {pick('تحميل نظرة عامة…', 'Loading overview…')}
+        </p>
       ) : (
         <>
-          <div className="metrics">
+          <div className="overview-metrics">
             {(['open', 'overdue', 'critical', 'verification', 'unassigned'] as const).map((k) => (
               <Link key={k} to={'/staff?view=' + k}>
                 <strong>{data[k].toLocaleString(locale())}</strong>
@@ -385,6 +388,14 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
   return (
     <section className="staff-card">
       <h1>{t('قائمة البلاغات')}</h1>
+      {params.get('start') && (
+        <p className="scope-note">
+          <bdi>
+            {params.get('start')} – {params.get('end')}
+          </bdi>{' '}
+          · {pick('نتائج ضمن نطاق الإحصاءات', 'Filtered analytics results')}
+        </p>
+      )}
       {data && <Exports path={params.toString()} />}
       <form
         key={location.search}
@@ -398,6 +409,9 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
           navigate('/staff?' + values.toString())
         }}
       >
+        {['start', 'end', 'category', 'department'].map((key) =>
+          params.has(key) ? <input type="hidden" key={key} name={key} value={params.get(key) ?? ''} /> : null,
+        )}
         <input
           type="search"
           name="q"
@@ -506,47 +520,6 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
   )
 }
 
-function PrivateMedia({ reportId, attachment }: { reportId: string; attachment: Attachment }) {
-  const [url, setUrl] = useState<string>()
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function load() {
-    setBusy(true)
-    setError('')
-    try {
-      const response = await api<{ url: string }>(`/reports/${reportId}/media/${attachment.id}/url`)
-      setUrl(response.url)
-    } catch (failure) {
-      setError(message(failure))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <li className="staff-media">
-      <p>{label(attachment.media_type)}</p>
-      {attachment.image_description && (
-        <p>
-          {t('وصف آلي:')} {attachment.image_description}
-        </p>
-      )}
-      <button type="button" disabled={busy} onClick={load}>
-        {url ? t('تجديد الرابط') : t('عرض المرفق')}
-      </button>
-      {url && (
-        <a href={url} target="_blank" rel="noreferrer">
-          {t('فتح المرفق في تبويب جديد')}
-        </a>
-      )}
-      {error && (
-        <p role="alert" className="staff-error">
-          {error}
-        </p>
-      )}
-    </li>
-  )
-}
-
 function Review({
   reportId,
   identity,
@@ -573,13 +546,34 @@ function Review({
     selected ? `${base}/suggestions?version=${selected.analysis_version}` : null,
     revision,
   )
+  const availability = analysis.data?.availability
+  const notices: Record<string, string> = {
+    historical: pick('هذا البلاغ سابق لتاريخ تفعيل التحليل.', 'This report predates analysis activation.'),
+    runtime_disabled: pick('التحليل غير مفعّل على الخادم.', 'Server analysis is off.'),
+    unconfigured: pick('إعداد التحليل غير مكتمل.', 'Analysis setup is incomplete.'),
+    municipal_pause: pick('أوقفت البلدية التحليل مؤقتاً.', 'Analysis paused by the municipality.'),
+    worker_unavailable: pick(
+      'لم يصل تأكيد حديث من المعالج. المهمة محفوظة.',
+      'No recent worker confirmation. The job is saved.',
+    ),
+    monthly_limit: pick('استُنفدت حصة المعالجة الشهرية.', 'Monthly processing allowance reached.'),
+    no_job: pick('لا توجد مهمة تحليل مسجلة لهذا البلاغ.', 'No analysis job is recorded for this report.'),
+  }
   const poll =
-    analysis.data?.enabled && (!latest || ['PENDING', 'RUNNING', 'RETRY_PENDING'].includes(latest.job_status))
+    availability === 'available' &&
+    latest &&
+    ['PENDING', 'RUNNING', 'RETRY_PENDING'].includes(latest.job_status)
   useEffect(() => {
     if (!poll || analysis.error) return
-    const timer = setInterval(() => setRevision((current) => current + 1), 4000)
-    return () => clearInterval(timer)
-  }, [poll, analysis.error])
+    const timer = setInterval(() => {
+      if (!document.hidden) setRevision((current) => current + 1)
+    }, 4000)
+    const timeout = setTimeout(() => clearInterval(timer), 180000)
+    return () => {
+      clearInterval(timer)
+      clearTimeout(timeout)
+    }
+  }, [poll, analysis.error, latest?.analysis_version])
 
   async function reanalyze() {
     const key = requestKey.current ?? crypto.randomUUID()
@@ -638,9 +632,14 @@ function Review({
           {error || analysis.error || findings.error}
         </p>
       )}
-      {analysis.data && !analysis.data.enabled && <p>{t('التحليل الآلي معطّل لهذه البلدية.')}</p>}
+      {availability && notices[availability] && <p role="status">{notices[availability]}</p>}
+      {(poll || (availability && notices[availability])) && (
+        <button type="button" onClick={analysis.retry}>
+          {pick('تحديث الحالة', 'Refresh status')}
+        </button>
+      )}
       {!analysis.error && !analysis.data && <p role="status">{t('جارٍ تحميل التحليل…')}</p>}
-      {analysis.data?.enabled && !selected && <p role="status">{t('بانتظار التحليل الأول.')}</p>}
+
       {selected && (
         <>
           <label htmlFor="analysis-version">{t('نسخة التحليل')}</label>
@@ -732,7 +731,7 @@ function Review({
                 {item.evidence
                   .map((ref) =>
                     ref.startsWith('image:')
-                      ? `${pick('وصف الصورة', 'Image description')} ${attachments.findIndex((attachment) => attachment.id === ref.slice(6)) + 1}`
+                      ? `${pick('وصف الصورة', 'Image description')} ${attachments.find((attachment) => attachment.id === ref.slice(6))?.display_order ?? '—'}`
                       : label(ref),
                   )
                   .join('، ')}
@@ -1157,6 +1156,7 @@ function Detail({
   identity: Identity
   onExpired: () => void
 }) {
+  const [showMatches, setShowMatches] = useState(false)
   const [copyStatus, setCopyStatus] = useState('')
   const { data, error, failure, retry } = useResource<Report>(`/staff/reports/${reportId}`)
   const offset = useQueueOffset()
@@ -1201,7 +1201,12 @@ function Detail({
           <Workflow reportId={reportId} identity={identity} onExpired={onExpired} onChange={changed} />
         )}
         {data.workflow_enabled && identity.staff.role !== 'EMPLOYEE' && (
-          <Duplicates base={'/staff/reports/' + reportId} identity={identity} changed={changed} />
+          <details className="staff-card" onToggle={(e) => setShowMatches(e.currentTarget.open)}>
+            <summary>{pick('مراجعة البلاغات المتشابهة', 'Review similar reports')}</summary>
+            {showMatches && (
+              <Duplicates base={'/staff/reports/' + reportId} identity={identity} changed={changed} />
+            )}
+          </details>
         )}
       </aside>
       <section className="staff-card">
@@ -1286,11 +1291,7 @@ function Detail({
         {data.attachments.length > 0 && (
           <>
             <h2>{t('المرفقات')}</h2>
-            <ul>
-              {data.attachments.map((attachment) => (
-                <PrivateMedia key={attachment.id} reportId={reportId} attachment={attachment} />
-              ))}
-            </ul>
+            <Gallery key={reportId} report={reportId} attachments={data.attachments} />
           </>
         )}
         {!!data.assignments?.length && (
@@ -1367,7 +1368,21 @@ function Detail({
 
 export default function StaffPortal() {
   useLanguage()
-  const [identity, setIdentity] = useState<Identity | null>()
+  const session = useQuery({
+    queryKey: ['staff-session'],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api<Identity>('/auth/me', { signal })
+      } catch (failure) {
+        if (failure instanceof ApiError && failure.status === 401) return null
+        throw failure
+      }
+    },
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  })
+  const identity = session.data
   const [error, setError] = useState('')
   const client = useQueryClient()
   const reportId = useMatch('/staff/reports/:reportId')?.params.reportId
@@ -1375,33 +1390,36 @@ export default function StaffPortal() {
   const library = useMatch('/staff/library')
   const overview = useMatch('/staff/overview')
   const admin = useMatch('/staff/admin')
-  function expire() {
+  const queue = useMatch('/staff')
+  const sessions = useRef<BroadcastChannel | null>(null)
+  const expire = useCallback(() => {
     void client.cancelQueries({ queryKey: ['staff'] })
     client.removeQueries({ queryKey: ['staff'] })
-    setIdentity(null)
-  }
+    client.setQueryData(['staff-session'], null)
+  }, [client])
   useEffect(() => {
-    client.removeQueries({ queryKey: ['staff'] })
     window.addEventListener('staff-expired', expire)
-    const controller = new AbortController()
-    api<Identity>('/auth/me', { signal: controller.signal })
-      .then(setIdentity)
-      .catch((failure: unknown) => {
-        if (controller.signal.aborted) return
-        if (!(failure instanceof ApiError) || failure.status !== 401) setError(message(failure))
-        setIdentity(null)
-      })
-    return () => {
-      controller.abort()
-      window.removeEventListener('staff-expired', expire)
+    if (typeof BroadcastChannel !== 'undefined') {
+      sessions.current = new BroadcastChannel('balagh-staff-session')
+      sessions.current.onmessage = () => {
+        expire()
+        void client.invalidateQueries({ queryKey: ['staff-session'] })
+      }
     }
-  }, [])
+    return () => {
+      sessions.current?.close()
+      sessions.current = null
+      window.removeEventListener('staff-expired', expire)
+      client.removeQueries({ queryKey: ['staff'] })
+    }
+  }, [client, expire])
 
   async function logout() {
     if (!identity) return
     setError('')
     try {
       await api('/auth/logout', write(identity))
+      sessions.current?.postMessage('changed')
       expire()
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) expire()
@@ -1462,12 +1480,24 @@ export default function StaffPortal() {
               {error}
             </p>
           )}
-          {identity === undefined && <p role="status">{t('جارٍ التحقق من الجلسة…')}</p>}
+          {session.isPending && (
+            <p role="status" className="loading-line">
+              {t('جارٍ التحقق من الجلسة…')}
+            </p>
+          )}
+          {session.isError && (
+            <section className="staff-card">
+              <p role="alert">{message(session.error)}</p>
+              <button onClick={() => void session.refetch()}>{t('إعادة المحاولة')}</button>
+            </section>
+          )}
           {identity === null && (
             <Login
               onLogin={(value) => {
                 setError('')
-                setIdentity(value)
+                client.removeQueries({ queryKey: ['staff'] })
+                client.setQueryData(['staff-session'], value)
+                sessions.current?.postMessage('changed')
               }}
             />
           )}
@@ -1482,8 +1512,13 @@ export default function StaffPortal() {
               <Detail key={reportId} reportId={reportId} identity={identity} onExpired={expire} />
             ) : admin && identity.administration_enabled ? (
               <Admin identity={identity} onExpired={expire} />
-            ) : (
+            ) : queue ? (
               <Queue identity={identity} onExpired={expire} />
+            ) : (
+              <section className="staff-card">
+                <h1>{pick('الصفحة غير متاحة', 'Page unavailable')}</h1>
+                <Link to="/staff">{t('العودة إلى قائمة البلاغات')}</Link>
+              </section>
             ))}
         </main>
       </div>

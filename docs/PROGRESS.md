@@ -1,5 +1,30 @@
 # Progress
 
+**15 December 2026 · Final integration candidate · Local acceptance**
+
+PR draft for `feature/17-final-integration` based on `492cafd`.
+Refs #17, #18, #25–#32 on [Balagh Project 2](https://github.com/users/M7mdNassar/projects/2).
+All remain In Progress. SRS §§4–5 and §§11–15.
+
+- Recover failed Q&A via the existing durable notification queue, distinguish
+  analysis eligibility from worker health, reuse API connections, and keep
+  identity stable across protected navigation. Keep municipal decisions human.
+- Simplify Telegram navigation, integrate private attachments and requested
+  evidence, separate administration and library tasks, and add scoped
+  receipt/resolution trends and filtered report links.
+- Verified locally with 15 distinct focused backend cases, including
+  PostgreSQL 17 role checks, 0021 upgrade/downgrade and retained-data guard,
+  notice delivery, media access, follow-up and analytics. Targeted Python
+  and frontend type and lint checks passed. Synthetic Chrome checked staff
+  navigation, gallery, management trends, language switching, mobile tracking,
+  one identity request during navigation, transient identity failure and
+  cross-tab session expiry. No full suite or performance benchmark.
+- The Mac dependencies are synchronized. Worker imports succeeded and the
+  manual service was stopped at handoff. Production migration, publication,
+  Render deployment, Worker start and live acceptance remain owner-controlled.
+  The historical missing-answer incident has no verified per-question trace.
+  See the [cutover](PRODUCTION_PILOT.md#final-integration--0021-candidate).
+
 **15 December 2026 · Telegram and citizen retrieval performance · Local review**
 
 **Prepared PR** · Reduce Telegram menu and citizen Q&A latency on the

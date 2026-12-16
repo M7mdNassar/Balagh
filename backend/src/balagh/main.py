@@ -21,6 +21,7 @@ from starlette.staticfiles import StaticFiles
 from balagh.citizen import router as citizen_router
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
+from balagh.processing.database import Database
 from balagh.processing.runtime import build_runtime
 from balagh.processing.webhook import TelegramIngress, WebhookTiming
 from balagh.processing.webhook import router as telegram_router
@@ -72,10 +73,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         AsyncExitStack() as resources,
     ):
         app.state.http = client
+        # One bounded pool for the API login. No pool is shared across processes or roles.
+        database = app.state.staff.database if app.state.staff else None
         if settings.durable_processing_enabled:
             intake = build_runtime(settings, client).intake
-            await resources.enter_async_context(intake.database.pooled())
+            database = intake.database
             app.state.intake = intake
+        if (
+            database is None
+            and settings.citizen_lifecycle_enabled
+            and settings.processing_database_url
+        ):
+            database = Database(settings.processing_database_url.get_secret_value())
+        if database is not None:
+            await resources.enter_async_context(database.pooled())
+            if app.state.staff:
+                app.state.staff.database = database
+        app.state.api_database = database
         try:
             yield
         finally:
@@ -119,6 +133,7 @@ SUPPORTED_SCHEMA_REVISIONS = {
     "0018",
     "0019",
     "0020",
+    "0021",
 }
 
 
@@ -126,6 +141,7 @@ SUPPORTED_SCHEMA_REVISIONS = {
 async def prevent_staff_response_caching(
     request: Request, call_next: RequestResponseEndpoint
 ) -> Response:
+    started = monotonic()
     if not request.url.path.startswith(PRIVATE_PATHS):
         return await call_next(request)
     request_id = uuid4().hex
@@ -145,6 +161,7 @@ async def prevent_staff_response_caching(
             },
         )
         response = JSONResponse({"detail": "Staff service unavailable"}, status_code=503)
+    response.headers["Server-Timing"] = f"app;dur={(monotonic() - started) * 1000:.1f}"
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Request-ID"] = request_id
     return response

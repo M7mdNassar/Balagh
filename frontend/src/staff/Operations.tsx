@@ -99,7 +99,9 @@ export default function Operations({ identity }: { identity: Identity }) {
         {query.error ? (
           <p role="alert">{message(query.error)}</p>
         ) : !data ? (
-          <p role="status">…</p>
+          <p role="status" className="loading-line">
+            {pick('تحميل سجل التشغيل…', 'Loading operations…')}
+          </p>
         ) : (
           <>
             <h3>{pick('آخر سبعة أيام حسب تاريخ الإنشاء', 'Created in the last seven days')}</h3>
@@ -163,7 +165,11 @@ export default function Operations({ identity }: { identity: Identity }) {
               <article key={j.id}>
                 <p>
                   <bdi>
-                    {j.id.slice(0, 8)} · {j.notification_type} · {j.error}
+                    {j.id.slice(0, 8)} ·{' '}
+                    {j.notification_type === 'QUESTION_FAILED'
+                      ? pick('إشعار تعذّر الإجابة', 'Question failure notice')
+                      : j.notification_type}{' '}
+                    · {j.error}
                   </bdi>{' '}
                   · {time(j.created_at)} · {pick('المحاولات', 'Attempts')} {j.attempt_count}
                 </p>

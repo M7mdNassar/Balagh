@@ -71,6 +71,21 @@ COHORT = """WITH cohort AS MATERIALIZED (
 ), selected AS MATERIALIZED(SELECT * FROM cohort WHERE current)
 """
 QUERIES = {
+    # Resolution dates are independent of receipt dates. Include older reports
+    # resolved during this interval and retain empty days in the local calendar.
+    "daily_flow": """WITH resolved AS (
+      SELECT resolved_at::date AS day,count(*) AS total FROM reports
+      WHERE municipality_id=%(tenant)s AND resolved_at>=%(first)s AND resolved_at<%(stop)s
+        AND (%(dept)s::uuid IS NULL OR current_department_id=%(dept)s)
+        AND (%(cat)s::uuid IS NULL OR category_id=%(cat)s)
+      GROUP BY resolved_at::date
+    ), received AS (
+      SELECT received_at::date AS day,count(*) AS total FROM selected GROUP BY received_at::date
+    )
+    SELECT day AS label,coalesce(received.total,0) AS reports,coalesce(resolved.total,0) AS resolved
+    FROM (SELECT %(first)s::date+n AS day
+          FROM generate_series(0,%(stop)s::date-%(first)s::date-1) AS n) d
+    LEFT JOIN received USING(day) LEFT JOIN resolved USING(day) ORDER BY day""",
     "report_statistics": """SELECT status AS label,count(*) AS reports
        FROM selected GROUP BY status ORDER BY reports DESC""",
     "date_range_comparison": """SELECT count(*) FILTER(WHERE current) AS reports,
@@ -205,7 +220,11 @@ async def dashboard(request: Request, service: Staff, body: Filters) -> DictRow:
                 body = body.model_copy(
                     update=dict(start=plan.start, end=plan.end, category=plan.category)
                 )
-        rows = await metrics(service, actor, body, tools) if tools else {}
+    # Never wait for a second pool checkout while holding the actor transaction.
+    rows = await metrics(service, actor, body, tools) if tools else {}
+    async with service.database.transaction() as conn:
+        if await service.actor(request, conn, write=True) != actor:
+            raise HTTPException(403, "Staff scope changed")
         filters = body.model_dump(mode="json")
         if actor.role == "HEAD":
             filters["department"] = str(actor.department_id)

@@ -45,7 +45,8 @@ def database(request: Request, *, write: bool = False) -> Database:
         }
         if request.headers.get("origin") not in origins:
             raise HTTPException(403, "Origin denied")
-    return Database(settings.processing_database_url.get_secret_value())
+    db: Database = request.app.state.api_database
+    return db
 
 
 async def issue_token(
