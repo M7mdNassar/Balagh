@@ -33,6 +33,9 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
     queryFn: ({ signal }) => api<Catalogue>('/staff/admin', { signal }),
   })
   const [filter, search] = useState('')
+  const accounts = admin.data?.accounts.filter((a) =>
+    (a.full_name + ' ' + a.username).toLowerCase().includes(filter.trim().toLowerCase()),
+  )
   const [selected, select] = useState<Account>()
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
@@ -93,6 +96,9 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
         <div className="admin-sections">
           <section hidden={tab !== 'departments'}>
             <h2>{t('الأقسام')}</h2>
+            {!admin.data.departments.length && (
+              <p role="status">{pick('لا توجد أقسام بعد.', 'No departments yet.')}</p>
+            )}
             <ul className="admin-list">
               {admin.data.departments.map((d) => (
                 <li key={d.id}>{d.name}</li>
@@ -111,27 +117,28 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
           <section hidden={tab !== 'staff'}>
             <h2>{t('حسابات الموظفين')}</h2>
             <input
-              aria-label={pick('بحث', 'Search staff')}
-              placeholder={pick('بحث', 'Search staff')}
+              type="search"
+              dir="auto"
+              aria-label={pick('بحث في حسابات الموظفين', 'Search staff accounts')}
+              placeholder={pick('الاسم أو اسم المستخدم', 'Name or username')}
               value={filter}
               onChange={(e) => search(e.target.value)}
             />
+            {accounts?.length === 0 && (
+              <p role="status">{pick('لا توجد حسابات مطابقة.', 'No matching accounts.')}</p>
+            )}
             <ul className="admin-list">
-              {admin.data.accounts
-                .filter((a) => (a.full_name + ' ' + a.username).toLowerCase().includes(filter.toLowerCase()))
-                .map((account) => (
-                  <li key={account.id}>
-                    <span>
-                      {account.full_name}{' '}
-                      <small>
-                        <bdi>{account.username}</bdi> · {account.is_active ? t('نشط') : t('موقوف')}
-                      </small>
-                    </span>
-                    {account.role !== 'ADMIN' && (
-                      <button onClick={() => select(account)}>{t('تعديل')}</button>
-                    )}
-                  </li>
-                ))}
+              {accounts?.map((account) => (
+                <li key={account.id}>
+                  <span>
+                    <bdi>{account.full_name}</bdi>
+                    <small>
+                      <bdi>{account.username}</bdi> · {account.is_active ? t('نشط') : t('موقوف')}
+                    </small>
+                  </span>
+                  {account.role !== 'ADMIN' && <button onClick={() => select(account)}>{t('تعديل')}</button>}
+                </li>
+              ))}
             </ul>
             <form
               key={selected?.id ?? 'new'}

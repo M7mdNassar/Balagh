@@ -149,11 +149,6 @@
 .staff-media button {
   margin-inline-end: 0.6rem;
 }
-.staff-model {
-  color: #40566c;
-  text-align: end;
-  font-size: 0.875rem;
-}
 .staff-agents {
   margin-block: 0.65rem;
 }
@@ -382,9 +377,97 @@
     font-size: 1.25rem;
   }
 }
-.filters,
 .overview-metrics {
   margin-block: 1.3rem;
+}
+.report-list, .library {container-type:inline-size}
+.report-list .filters, .assistant-form, .edition-form {
+  display:grid;
+  gap:.85rem;
+  align-items:end;
+}
+.report-list .filters {
+  grid-template-columns:1.6fr 1.15fr 1.15fr .85fr auto;
+  margin-block:1rem;
+}
+:is(.report-list .filters, .library form) label {
+  display:grid;
+  gap:.35rem;
+  min-inline-size:0;
+  font-weight:650;
+}
+:is(.report-list .filters, .library form) :is(input,select,textarea) {
+  inline-size:100%;
+  font-weight:400;
+}
+.report-list .filters .staff-actions {margin:0;gap:1rem}
+.report-list .filters a {display:grid;min-height:44px;align-items:center}
+.assistant-form {grid-template-columns:minmax(0,1fr) auto}
+.assistant .privacy-hint, .edition-form small, .edition-list :is(p,span) {
+  color:var(--muted);
+  font-size:.92rem;
+  font-weight:400;
+}
+.assistant .privacy-hint {margin-block:.6rem}
+.assistant details p {padding-block-end:.6rem}
+.library summary {cursor:pointer}
+.library :is(summary,.edition-content):focus-visible, .edition-import input:focus-visible + .choose-file {
+  outline:3px solid var(--teal);
+  outline-offset:3px;
+}
+.library :is(h2,h3,blockquote) {overflow-wrap:anywhere}
+.edition-list {list-style:none;padding:0;margin-block:1rem 0}
+.edition-list li {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 6rem 8rem auto;
+  align-items:center;
+  gap:.85rem;
+  padding-block:1rem;
+  border-block-start:1px solid var(--line);
+}
+.edition-list h3 {font-size:1.05rem;line-height:1.55}
+.edition-list p {margin-block-start:.2rem}
+.edition-list [data-state="ACTIVE"] {color:var(--teal)}
+.edition-list [data-state="FAILED"] {color:#9d3221}
+.edition-content {white-space:pre-wrap;max-block-size:45vh;overflow:auto}
+.edition-form {grid-template-columns:1.4fr 1fr minmax(12rem,.85fr);gap:1.1rem}
+.edition-form :is(.edition-import,.edition-body,.staff-actions,[role=alert]) {grid-column:1/-1}
+.edition-form .edition-import {
+  position:relative;
+  padding:1rem;
+  background:var(--canvas);
+  border-radius:.75rem;
+  overflow-wrap:anywhere;
+}
+.edition-import input[type=file] {position:absolute;clip-path:inset(50%)}
+.edition-import .choose-file {
+  justify-self:start;
+  color:var(--teal);
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:.5rem;
+  padding:.55rem .85rem;
+  cursor:pointer;
+}
+.edition-form textarea {resize:vertical;line-height:1.75}
+@container (max-width:55rem) {
+  .report-list .filters, .edition-form {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .report-list .filters label:first-of-type, .edition-form label:first-child {grid-column:1/-1}
+}
+@container (max-width:40rem) {
+  .edition-list li {grid-template-columns:auto 1fr auto;gap:.6rem}
+  .edition-list li > div {grid-column:1/-1}
+  .assistant-form, .edition-form {grid-template-columns:minmax(0,1fr)}
+}
+@container (max-width:24rem) {
+  .report-list .filters {gap:.65rem}
+  .report-list .filters .staff-actions {gap:.55rem}
+  .report-list .filters button {flex:1}
+}
+@container (max-width:19rem) {
+  .report-list .filters {grid-template-columns:minmax(0,1fr)}
+  .edition-list li {grid-template-columns:auto 1fr}
+  .edition-list button {grid-column:1/-1}
 }
 .overview-metrics {
   display: grid;
@@ -543,6 +626,10 @@
 .staff-card input,.staff-card select,.staff-card textarea {min-width:0;max-width:100%}
 .staff-card .admin-list {max-height:25rem;overflow:auto}
 .admin-sections form {max-inline-size:44rem}
+.admin-sections input[type=search] {inline-size:min(100%,24rem);margin-block-end:.55rem}
+.staff-card input[dir=auto]:placeholder-shown {direction:inherit}
+.metrics .staff-card .metrics-question {flex-basis:20rem}
+.metrics form {margin-block-end:.75rem}
 .question-link {display:inline-flex;padding-block:.6rem;align-items:center;min-height:44px;font-weight:600}
 .section-switch,.viewer-bar {display:flex;flex-wrap:wrap;align-items:center;gap:.55rem;margin-block:.85rem}
 .section-switch {padding-block-end:1rem;border-block-end:1px solid var(--line)}

@@ -176,19 +176,21 @@ export default function Analytics({ identity }: { identity: Identity }) {
               ))}
             </select>
           </label>
-          <label>
+          <label className="metrics-question">
             {pick(
               'سؤال اختياري · المدة في السؤال تحل محل التاريخين',
               'Optional question · named periods override dates',
             )}
-            <input name="question" list="tools" maxLength={160} />
+            <input dir="auto" name="question" list="tools" maxLength={160} />
           </label>
           <datalist id="tools">
             {questions.map((q) => (
               <option value={q} key={q} />
             ))}
           </datalist>
-          <button disabled={dashboard.isFetching}>{pick('عرض النتائج', 'Show results')}</button>
+          <button className="staff-primary" disabled={dashboard.isFetching}>
+            {pick('عرض النتائج', 'Show results')}
+          </button>
           <button disabled={dashboard.isFetching} value="week">
             {pick('تقرير آخر سبعة أيام مكتملة', 'Report · last 7 complete days')}
           </button>
