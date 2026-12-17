@@ -58,7 +58,7 @@ function Neighbourhood() {
 
 function Landing() {
   useLanguage()
-  const { data } = useQuery<{ questions: boolean; tracking: boolean }>({
+  const { data, error, refetch, isFetching } = useQuery<{ questions: boolean; tracking: boolean }>({
     queryKey: ['services'],
     queryFn: async () => {
       const r = await fetch('/api/v1/services')
@@ -99,6 +99,14 @@ function Landing() {
               </Link>
             )}
           </div>
+          {error && (
+            <p role="alert">
+              {pick('تعذّر تحميل روابط الخدمات الأخرى.', 'Could not load the other service links.')} {' '}
+              <button type="button" disabled={isFetching} onClick={() => void refetch()}>
+                {pick('إعادة المحاولة', 'Retry')}
+              </button>
+            </p>
+          )}
           {data?.questions && (
             <p>
               <a className="question-link" href="https://t.me/BalaghPS_Bot?start=ask">

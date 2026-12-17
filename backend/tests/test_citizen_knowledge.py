@@ -96,6 +96,12 @@ def test_citizen_tracking_with_restricted_api(
         assert client.post(exchange, json={"token": token}).status_code == 403
         assert client.post(exchange, json={"token": token}, headers=ORIGIN).status_code == 204
         assert client.post(exchange, json={"token": token}, headers=ORIGIN).status_code == 409
+        assert client.get(path).status_code == 401
+        assert (
+            client.post(exchange, json={"token": asyncio.run(mint())}, headers=ORIGIN).status_code
+            == 204
+        )
+        assert client.get("/api/v1/citizen/reports?offset=1&limit=1").json() == []
         assert client.get(f"/api/v1/citizen/reports/{other_report}").status_code == 404
         detail = client.get(path)
         assert detail.headers["Cache-Control"] == "no-store"
@@ -160,6 +166,10 @@ def test_citizen_tracking_with_restricted_api(
         assert decision.status_code == 200
         assert client.get(path).json()["reopen_status"] == "DECLINED"
         assert "Internal reason" not in client.get(path).text
+        assert (
+            client.post(path + "/reopen", json={"reason": "Repeat"}, headers=ORIGIN).status_code
+            == 409
+        )
         assert client.post("/api/v1/citizen/logout", headers=ORIGIN).status_code == 204
         assert client.get(path).status_code == 401
 
