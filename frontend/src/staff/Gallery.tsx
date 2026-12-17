@@ -23,13 +23,17 @@ export default function Gallery({ report, attachments }: { report: string; attac
   const item = photos[index]
   const grid = useRef<HTMLDivElement>(null)
   const [loaded, setLoaded] = useState<Record<string, string>>({})
-  const [round, retry] = useState(0)
+  const retry = useRef<(id: string) => void>(() => {})
   const manifest = JSON.stringify(attachments.map(({ id, mime_type }) => ({ id, mime_type })))
   useEffect(() => {
-    const urls: string[] = []
+    const urls = new Map<string, string>()
     const abort = new AbortController()
-    const queue: Pick<Attachment, 'id' | 'mime_type'>[] = JSON.parse(manifest)
+    const media: Pick<Attachment, 'id' | 'mime_type'>[] = JSON.parse(manifest)
+    const queue = [...media]
+    let active = 0
     async function next() {
+      if (active >= 2) return
+      active++
       while (queue.length && !abort.signal.aborted) {
         const a = queue.shift()!
         let url = ''
@@ -41,12 +45,27 @@ export default function Gallery({ report, attachments }: { report: string; attac
           const blob = await response.blob()
           if (abort.signal.aborted) return
           url = URL.createObjectURL(blob)
-          urls.push(url)
+          urls.set(a.id, url)
         } catch {
           if (abort.signal.aborted) return
         }
         setLoaded((v) => ({ ...v, [a.id]: url }))
       }
+      active--
+    }
+    retry.current = (id) => {
+      const target = media.find((a) => a.id === id)
+      if (!target) return
+      const prior = urls.get(id)
+      if (prior) URL.revokeObjectURL(prior)
+      urls.delete(id)
+      setLoaded((current) => {
+        const copy = { ...current }
+        delete copy[id]
+        return copy
+      })
+      queue.push(target)
+      void next()
     }
     const observer = new IntersectionObserver(
       (entries) => {
@@ -64,7 +83,7 @@ export default function Gallery({ report, attachments }: { report: string; attac
       abort.abort()
       urls.forEach((url) => URL.revokeObjectURL(url))
     }
-  }, [report, manifest, round])
+  }, [report, manifest])
   const move = (step: number) => select(photos[(index + step + photos.length) % photos.length]?.id)
   useEffect(() => {
     if (current && item) dialog.current?.showModal()
@@ -75,9 +94,7 @@ export default function Gallery({ report, attachments }: { report: string; attac
     return loaded[id] === '' ? (
       <button
         onClick={() => {
-          select(undefined)
-          setLoaded({})
-          retry((n) => n + 1)
+          retry.current(id)
         }}
       >
         {pick('تعذّر العرض · إعادة المحاولة', 'Preview unavailable · Retry')}
@@ -100,7 +117,7 @@ export default function Gallery({ report, attachments }: { report: string; attac
                   {!loaded[a.id] ? (
                     placeholder(a.id)
                   ) : kind === 'AUDIO' ? (
-                    <audio controls src={loaded[a.id]} />
+                    <audio controls src={loaded[a.id]} onError={() => setLoaded((v) => ({ ...v, [a.id]: '' }))} />
                   ) : (
                     <button type="button" className="thumbnail" onClick={() => select(a.id)}>
                       <img

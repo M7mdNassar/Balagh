@@ -70,7 +70,9 @@ class Database:
                 yield pooled
 
     @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[AsyncConnection[DictRow]]:
+    async def transaction(
+        self, *, vectors: bool = False
+    ) -> AsyncIterator[AsyncConnection[DictRow]]:
         timings = database_timings.get()
         started = monotonic()
         body_started = exit_started = None
@@ -78,9 +80,9 @@ class Database:
             async with self._connection() as connection:
                 body_started = monotonic()
                 try:
+                    path = "pg_catalog, public, extensions" if vectors else "pg_catalog, public"
                     await connection.execute(
-                        "SET LOCAL search_path TO pg_catalog, public; "
-                        "SET LOCAL statement_timeout TO 5000",
+                        f"SET LOCAL search_path TO {path}; SET LOCAL statement_timeout TO 5000",
                         prepare=False,
                     )
                     yield connection

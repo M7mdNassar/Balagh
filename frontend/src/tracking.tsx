@@ -10,6 +10,7 @@ type Summary = { id: string; reference: string; status: string; category: string
 type Tracking = Omit<Summary, 'category'> & {
   latitude: number | null
   longitude: number | null
+  older_history?: boolean
   history: { new_status: string; created_at: string }[]
   resolution: string | null
   information_prompt: string | null
@@ -41,14 +42,28 @@ const json = (value: object) => ({
   body: JSON.stringify(value),
 })
 
+const pageSize = 50
+
+function Pages({ offset, more, change }: { offset: number; more?: boolean; change: (n: number) => void }) {
+  if (!offset && !more) return null
+  return (
+    <div className="staff-actions">
+      <button disabled={!offset} onClick={() => change(offset - pageSize)}>{pick('الأحدث', 'Newer')}</button>
+      <span aria-live="polite">{pick('الصفحة', 'Page')} {offset / pageSize + 1}</span>
+      <button disabled={!more} onClick={() => change(offset + pageSize)}>{pick('الأقدم', 'Older')}</button>
+    </div>
+  )
+}
+
 function Report({ reportId }: { reportId: string }) {
   const client = useQueryClient()
+  const [offset, setOffset] = useState(0)
   const queryKey = ['citizen', 'report', reportId]
   const path = `/citizen/reports/${reportId}`
   const query = useQuery({
-    queryKey,
+    queryKey: [...queryKey, offset],
     staleTime: 15000,
-    queryFn: ({ signal }) => api<Tracking>(path, { signal }),
+    queryFn: ({ signal }) => api<Tracking>(offset ? path + '?history_offset=' + offset : path, { signal }),
   })
   const update = useMutation({
     mutationFn: ({ action, values }: { action: 'feedback' | 'reopen'; values: object }) =>
@@ -119,6 +134,7 @@ function Report({ reportId }: { reportId: string }) {
               </li>
             ))}
           </ol>
+          <Pages offset={offset} more={query.data.older_history} change={setOffset} />
           {query.data.rating && (
             <p>
               {t('تقييمك')} {query.data.rating} {t('من ٥.')}
@@ -178,6 +194,7 @@ export default function CitizenPortal() {
   const navigate = useNavigate()
   const client = useQueryClient()
   const report = useMatch('/track/:reportId')?.params.reportId
+  const [offset, setOffset] = useState(0)
   const [expired, setExpired] = useState(false)
   const [notice, setNotice] = useState('')
   const [exchanging, setExchanging] = useState(() => new URLSearchParams(location.hash.slice(1)).has('t'))
@@ -186,6 +203,7 @@ export default function CitizenPortal() {
   const expire = useCallback(() => {
     pending.current?.abort()
     setExchanging(false)
+    setOffset(0)
     setExpired(true)
     setNotice('')
     void client.cancelQueries({ queryKey: ['citizen'] })
@@ -219,6 +237,7 @@ export default function CitizenPortal() {
       const controller = new AbortController()
       pending.current = controller
       history.replaceState(history.state, '', location.pathname + location.search)
+      setOffset(0)
       setExchanging(true)
       setNotice('')
       void client.cancelQueries({ queryKey: ['citizen'] })
@@ -232,6 +251,7 @@ export default function CitizenPortal() {
         .catch(() => {
           if (controller.signal.aborted) return
           // A rejected link must never fall back to an earlier visitor's cookie.
+          sessions.current?.postMessage('changed')
           expire()
           setNotice(t('انتهت صلاحية الرابط أو تعذّر تفعيله. اطلب رابطاً جديداً من البوت.'))
         })
@@ -248,10 +268,10 @@ export default function CitizenPortal() {
   }, [client, expire])
 
   const query = useQuery({
-    queryKey: ['citizen', 'reports'],
+    queryKey: ['citizen', 'reports', offset],
     staleTime: 30000,
     enabled: !expired && !exchanging && !report,
-    queryFn: ({ signal }) => api<Summary[]>('/citizen/reports', { signal }),
+    queryFn: ({ signal }) => api<Summary[]>(`/citizen/reports?offset=${offset}&limit=${pageSize + 1}`, { signal }),
   })
   const logout = useMutation({
     mutationFn: () => api('/citizen/logout', json({})),
@@ -308,7 +328,7 @@ export default function CitizenPortal() {
                 <button onClick={() => void query.refetch()}>{t('إعادة المحاولة')}</button>
               </>
             )}
-            {!needsLink && !query.error && query.data?.length === 0 && (
+            {!needsLink && !query.error && !offset && query.data?.length === 0 && (
               <section className="staff-card">
                 <p>{t('ليس لديك بلاغات مسجّلة بعد.')}</p>
                 <a className="cta" href="https://t.me/BalaghPS_Bot?start=report">
@@ -318,7 +338,7 @@ export default function CitizenPortal() {
             )}
             {!expired && !!query.data?.length && !query.error && (
               <ul className="tracking-list">
-                {query.data.map((entry) => (
+                {query.data.slice(0, pageSize).map((entry) => (
                   <li key={entry.id}>
                     <Link to={`/track/${entry.id}`}>
                       <span>
@@ -337,6 +357,9 @@ export default function CitizenPortal() {
                   </li>
                 ))}
               </ul>
+            )}
+            {!needsLink && query.data && (
+              <Pages offset={offset} more={query.data.length > pageSize} change={setOffset} />
             )}
           </section>
         )}

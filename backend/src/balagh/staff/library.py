@@ -4,7 +4,7 @@ from datetime import date
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from balagh.knowledge.model import VERSION
@@ -71,7 +71,15 @@ async def results(query: UUID, request: Request, service: Staff) -> dict[str, ob
         job = await (
             await conn.execute(
                 """SELECT matches,answer,
-            attempts>=3 AND due_at<=now() AS failed FROM staff_searches
+            attempts>=3 AND due_at<=now() AS failed,
+            NOT EXISTS (SELECT FROM worker_health h WHERE h.municipality_id=s.municipality_id
+              AND h.sampled_at>now()-interval '3 minutes'
+              AND h.capabilities->>'index'='true') AS delayed,
+            (SELECT outcome IN ('FAILED','BLOCKED') FROM ai_executions x
+              WHERE s.matches IS NOT NULL AND s.answer IS NULL
+              AND x.municipality_id=s.municipality_id AND x.subject_id=s.request_id
+              AND operation='employee' ORDER BY x.started_at DESC LIMIT 1) AS interrupted
+            FROM staff_searches s
             WHERE request_id=%s AND municipality_id=%s AND staff_id=%s
             AND staff_role=%s AND admin=%s AND expires_at>now()
             AND department_id IS NOT DISTINCT FROM %s""",
@@ -88,7 +96,11 @@ async def results(query: UUID, request: Request, service: Staff) -> dict[str, ob
         if not job:
             raise HTTPException(404)
         if job["matches"] is None:
-            return {"state": "FAILED" if job["failed"] else "PENDING", "hits": []}
+            return {
+                "state": "FAILED" if job["failed"] else "PENDING",
+                "hits": [],
+                "delayed": job["delayed"],
+            }
         rows = await (
             await conn.execute(
                 f"""
@@ -124,11 +136,18 @@ async def results(query: UUID, request: Request, service: Staff) -> dict[str, ob
             if rows and len(rows) == len(job["matches"]) and all(r["quote"] for r in rows)
             else None
         )
+        if job["interrupted"] and not answer:
+            return {"state": "READY", "hits": rows, "answer": None, "unavailable": True}
         return {"state": "READY", "hits": rows, "answer": answer}
 
 
 @router.get("")
-async def catalog(request: Request, service: Staff) -> list[dict[str, object]]:
+async def catalog(
+    request: Request,
+    service: Staff,
+    offset: int = Query(0, ge=0, le=2147483647),
+    limit: int = Query(100, ge=1, le=100),
+) -> list[dict[str, object]]:
     async with service.database.transaction() as conn:
         actor = await administrator(request, service, conn)
         return await (
@@ -141,8 +160,8 @@ async def catalog(request: Request, service: Staff) -> list[dict[str, object]]:
                  AND x.operation='index' ORDER BY started_at DESC LIMIT 1),'index_interrupted')
                  END AS failure
             FROM knowledge_editions e WHERE municipality_id=%s
-            AND state<>'ARCHIVED' ORDER BY due_at DESC,id LIMIT 100""",
-                (actor.municipality_id,),
+            AND state<>'ARCHIVED' ORDER BY due_at DESC,id LIMIT %s OFFSET %s""",
+                (actor.municipality_id, limit, offset),
             )
         ).fetchall()
 

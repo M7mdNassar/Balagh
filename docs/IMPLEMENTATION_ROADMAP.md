@@ -22,7 +22,7 @@ assignment history, deadlines, escalation and period reports. See
 
 ## Phase 2 — Production Activation & Final Acceptance
 
-After review, owner approval and merge, follow the [0020 cutover](PRODUCTION_PILOT.md#controlled-cutover-to-0020).
+After review, owner approval and merge, follow [connected acceptance on 0021](PRODUCTION_PILOT.md#connected-acceptance-on-0021).
 Record deployment identity, configuration, effective enablement and a dated
 outcome per row. Reuse still-applicable synthetic evidence for rare failure
 paths. Live acceptance uses only approved synthetic inputs. A configured

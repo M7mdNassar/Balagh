@@ -62,6 +62,8 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
       await client.invalidateQueries({ queryKey: key })
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) onExpired()
+      else if (selected && type === 'account' && error instanceof ApiError && error.status === 409)
+        setSaveError(pick('أعد إسناد البلاغات النشطة أولاً، بما فيها التي تنتظر رد المواطن.', 'Reassign active reports first, including reports awaiting a citizen reply.'))
       else setSaveError(message(error))
     } finally {
       setSaving(false)

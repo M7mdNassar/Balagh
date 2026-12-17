@@ -4,7 +4,7 @@ import secrets
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 from pydantic import BaseModel, Field, StringConstraints
@@ -23,7 +23,7 @@ CitizenText = Annotated[
 
 
 class Exchange(BaseModel):
-    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    token: str
 
 
 class Feedback(BaseModel):
@@ -65,6 +65,13 @@ async def issue_token(
 async def exchange(body: Exchange, request: Request, response: Response) -> None:
     token = secrets.token_urlsafe(32)
     async with database(request, write=True).transaction() as conn:
+        # Rotate the browser identity even for a consumed or malformed link.
+        previous = request.cookies.get(COOKIE, "")
+        if TOKEN_PATTERN.fullmatch(previous):
+            await conn.execute(
+                "UPDATE citizen_sessions SET revoked_at=now() WHERE session_hash=%s",
+                (session_hash(previous),),
+            )
         row = await (
             await conn.execute(
                 """UPDATE website_login_tokens AS t SET used_at=now()
@@ -73,11 +80,14 @@ async def exchange(body: Exchange, request: Request, response: Response) -> None
                  AND m.is_active AND NOT c.is_blocked AND t.token_hash=%s
                  AND t.used_at IS NULL AND t.expires_at>now()
                RETURNING t.municipality_id,t.citizen_id""",
-                (session_hash(body.token),),
+                (session_hash(body.token) if TOKEN_PATTERN.fullmatch(body.token) else None,),
             )
         ).fetchone()
         if not row:
-            raise HTTPException(409, "Tracking link is expired or used")
+            # Raising here would roll back revocation of the previous session.
+            response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+            response.status_code = 409
+            return
         await conn.execute(
             """INSERT INTO citizen_sessions (municipality_id,citizen_id,session_hash,expires_at)
                VALUES (%s,%s,%s,now() + %s * interval '1 second')""",
@@ -120,7 +130,11 @@ async def logout(request: Request, response: Response) -> None:
 
 
 @router.get("/reports")
-async def reports(request: Request) -> list[DictRow]:
+async def reports(
+    request: Request,
+    offset: int = Query(0, ge=0, le=2147483647),
+    limit: int = Query(100, ge=1, le=100),
+) -> list[DictRow]:
     async with database(request).transaction() as conn:
         actor = await identity(conn, request)
         return await (
@@ -129,8 +143,8 @@ async def reports(request: Request) -> list[DictRow]:
                FROM reports r JOIN issue_categories c
                ON (r.municipality_id,r.category_id)=(c.municipality_id,c.id)
                WHERE r.municipality_id=%s AND r.citizen_id=%s
-               ORDER BY r.received_at DESC,r.id LIMIT 100""",
-                (actor["municipality_id"], actor["citizen_id"]),
+               ORDER BY r.received_at DESC,r.id LIMIT %s OFFSET %s""",
+                (actor["municipality_id"], actor["citizen_id"], limit, offset),
             )
         ).fetchall()
 
@@ -153,8 +167,26 @@ async def owned(
     return row
 
 
+async def current_reopen(
+    conn: AsyncConnection[DictRow], scope: tuple[UUID, UUID]
+) -> DictRow | None:
+    return await (
+        await conn.execute(
+            """SELECT decision FROM report_reopen_requests
+           WHERE municipality_id=%s AND report_id=%s
+           AND created_at >= COALESCE((
+                SELECT max(created_at) FROM report_status_history
+               WHERE municipality_id=%s AND report_id=%s AND new_status='RESOLVED'),'-infinity')
+           ORDER BY created_at DESC,id DESC LIMIT 1""",
+            (*scope, *scope),
+        )
+    ).fetchone()
+
+
 @router.get("/reports/{report_id}")
-async def detail(report_id: UUID, request: Request) -> DictRow:
+async def detail(
+    report_id: UUID, request: Request, history_offset: int = Query(0, ge=0, le=2147483647)
+) -> DictRow:
     async with database(request).transaction() as conn:
         report = await owned(conn, request, report_id)
         scope = (report["municipality_id"], report_id)
@@ -162,8 +194,8 @@ async def detail(report_id: UUID, request: Request) -> DictRow:
             await conn.execute(
                 """SELECT new_status,created_at FROM report_status_history
                WHERE municipality_id=%s AND report_id=%s AND citizen_visible ORDER BY
-                  created_at,id LIMIT 100""",
-                scope,
+                  created_at DESC,id DESC LIMIT 51 OFFSET %s""",
+                (*scope, history_offset),
             )
         ).fetchall()
         feedback = await (
@@ -172,23 +204,14 @@ async def detail(report_id: UUID, request: Request) -> DictRow:
                 scope,
             )
         ).fetchone()
-        reopen = await (
-            await conn.execute(
-                """SELECT decision FROM report_reopen_requests
-               WHERE municipality_id=%s AND report_id=%s
-               AND created_at >= COALESCE((
-                    SELECT max(created_at) FROM report_status_history
-                   WHERE municipality_id=%s AND report_id=%s AND new_status='RESOLVED'),'-infinity')
-               ORDER BY created_at DESC,id DESC LIMIT 1""",
-                (*scope, *scope),
-            )
-        ).fetchone()
+        reopen = await current_reopen(conn, scope)
         return {
             "id": report_id,
             "reference": report["reference"],
             "status": report["status"],
             "received_at": report["received_at"],
-            "history": history,
+            "history": history[:50][::-1],
+            "older_history": len(history) > 50,
             "latitude": report["latitude"],
             "longitude": report["longitude"],
             "information_prompt": report["information_prompt"]
@@ -228,7 +251,9 @@ def reopenable(report: DictRow) -> bool:
 async def reopen(report_id: UUID, body: Reopen, request: Request) -> None:
     async with database(request, write=True).transaction() as conn:
         report = await owned(conn, request, report_id, lock=True)
-        if not reopenable(report):
+        if not reopenable(report) or await current_reopen(
+            conn, (report["municipality_id"], report_id)
+        ):
             raise HTTPException(409, "Reopening unavailable")
         result = await conn.execute(
             """INSERT INTO report_reopen_requests (municipality_id,citizen_id,report_id,reason)

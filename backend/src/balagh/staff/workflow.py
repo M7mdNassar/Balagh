@@ -93,6 +93,7 @@ class TransitionInput(BaseModel):
     reason: Reason | None = None
     department_id: UUID | None = None
     public_summary: Reason | None = None
+    replacement_id: UUID | None = None
 
 
 class AssignmentInput(BaseModel):
@@ -113,7 +114,10 @@ def staff_can(actor: Actor, action: Action) -> bool:
 
 
 def can_assign(actor: Actor, report: DictRow) -> bool:
-    return actor.role != "EMPLOYEE" and report["status"] in {"ACCEPTED", "IN_PROGRESS"}
+    return actor.role != "EMPLOYEE" and (
+        report["status"] in {"ACCEPTED", "IN_PROGRESS"}
+        or (report["status"] == "NEEDS_INFORMATION" and report["current_employee_id"] is not None)
+    )
 
 
 def can_transition(report: DictRow, action: Action) -> bool:
@@ -164,7 +168,9 @@ async def workflow_options(report_id: UUID, request: Request, service: Staff) ->
             await mapped_departments(connection, actor, report) if "accept" in actions else []
         )
         employees = []
-        if can_assign(actor, report):
+        assignable = can_assign(actor, report)
+        reopening = actor.role != "EMPLOYEE" and ("reopen_closed" in actions or reopenable(report))
+        if assignable or reopening:
             employees = await (
                 await connection.execute(
                     """SELECT id,full_name FROM staff_accounts WHERE municipality_id=%s
@@ -187,9 +193,16 @@ async def workflow_options(report_id: UUID, request: Request, service: Staff) ->
             "citizen_lifecycle": lifecycle,
             "pending_reopen": pending,
             "can_add_evidence": lifecycle and report["status"] == "IN_PROGRESS",
-            "actions": actions,
+            # A pending citizen request must have an explicit decision first.
+            "actions": [] if pending else actions,
             "departments": departments,
-            "employees": employees,
+            "employees": employees if assignable else [],
+            "replacements": (
+                employees
+                if reopening
+                and not any(e["id"] == report["current_employee_id"] for e in employees)
+                else None
+            ),
         }
 
 
@@ -206,12 +219,30 @@ async def transition(
             raise HTTPException(403, "Transition denied")
         if report["version"] != body.version or not can_transition(report, action):
             raise HTTPException(409, "Report changed or transition unavailable")
+        if request.app.state.settings.citizen_lifecycle_enabled and reopenable(report):
+            # Submission takes the same report lock. A stale form cannot silently
+            # decline a request or close a report awaiting a decision.
+            pending = await (
+                await connection.execute(
+                    """SELECT 1 FROM report_reopen_requests WHERE municipality_id=%s
+                    AND report_id=%s AND decision IS NULL""",
+                    (actor.municipality_id, report_id),
+                )
+            ).fetchone()
+            if pending:
+                raise HTTPException(409, "Decide the pending reopening request first")
         if action in REQUIRED_REASON and not body.reason:
             raise HTTPException(422, "The selected action requires a reason")
         if action in {"start_work", "reopen_closed"} and not report["current_employee_id"]:
             raise HTTPException(409, "An employee must be assigned first")
         fields: dict[str, object] = {}
         now = datetime.now(UTC)
+        if action == "reopen_closed":
+            fields.update(
+                await reopening_assignment(
+                    connection, actor, report, body.replacement_id, body.reason
+                )
+            )
         if action == "accept":
             if report["location_confidence"] not in {"APPROXIMATE", "EXACT"}:
                 raise HTTPException(409, "A usable location is required")
@@ -281,12 +312,6 @@ async def transition(
                 fields["public_resolution"] = body.public_summary
             elif action in {"return_to_work", "reopen_closed", "administrative_close"}:
                 fields["public_resolution"] = None
-                await connection.execute(
-                    """UPDATE report_reopen_requests
-                       SET decision='DECLINED',decided_by=%s,decided_at=now()
-                       WHERE municipality_id=%s AND report_id=%s AND decision IS NULL""",
-                    (actor.id, actor.municipality_id, report_id),
-                )
         if action == "accept":
             fields["current_employee_id"] = None
         version = await change_status(
@@ -378,9 +403,36 @@ async def assign(
         return {"version": body.version + 1}
 
 
+async def reopening_assignment(
+    conn: AsyncConnection[DictRow],
+    actor: Actor,
+    report: DictRow,
+    replacement: UUID | None,
+    reason: str | None,
+) -> dict[str, UUID]:
+    department = report["current_department_id"]
+    employee = replacement or report["current_employee_id"]
+    eligible = await (
+        await conn.execute(
+            """SELECT id FROM staff_accounts WHERE municipality_id=%s AND id=%s
+            AND department_id=%s AND role='EMPLOYEE' AND is_active FOR SHARE""",
+            (actor.municipality_id, employee, department),
+        )
+    ).fetchone()
+    if not eligible:
+        raise HTTPException(409, "Select an active employee before reopening")
+    if employee == report["current_employee_id"]:
+        return {}
+    if not reason:
+        raise HTTPException(422, "Reassignment requires a reason")
+    await record_assignment(conn, actor, report, department, employee, reason)
+    return {"current_employee_id": employee}
+
+
 class ReopenDecision(BaseModel):
     version: int = Field(gt=0)
     approve: bool
+    replacement_id: UUID | None = None
     reason: Reason
 
 
@@ -414,6 +466,9 @@ async def decide_reopen(
         if not result.rowcount:
             raise HTTPException(409, "Reopening request unavailable")
         if body.approve:
+            assignment = await reopening_assignment(
+                conn, actor, report, body.replacement_id, body.reason
+            )
             version = await change_status(
                 conn,
                 report,
@@ -422,6 +477,7 @@ async def decide_reopen(
                 actor=actor.id,
                 reason=body.reason,
                 fields={
+                    **assignment,
                     "closed_at": None,
                     "closure_type": None,
                     "resolved_at": None,

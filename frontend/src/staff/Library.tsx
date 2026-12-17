@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { locale, pick } from '../i18n'
-import { api, write, message, type Identity } from './api'
+import { api, ApiError, write, message, type Identity } from './api'
 
 type Doc = {
   id: string
@@ -31,18 +31,22 @@ export default function Library({ identity }: { identity: Identity }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const [notice, notify] = useState('')
   const [request, show] = useState<string>()
+  const [offset, page] = useState(0)
   const search = useQuery({
     queryKey: ['staff', 'excerpts', request],
-    enabled: !!request,
+    enabled: !!request && !manage,
     queryFn: ({ signal }) =>
-      api<{ state: string; hits: Excerpt[]; answer?: string | null }>(path + '/search/' + request, {
+      api<{ state: string; hits: Excerpt[]; answer?: string | null; delayed?: boolean; unavailable?: boolean }>(path + '/search/' + request, {
         signal,
       }),
     refetchInterval: (q) =>
-      q.state.data?.state === 'PENDING' && !q.state.error && q.state.dataUpdateCount < 60 ? 3000 : false,
+      q.state.data?.state === 'PENDING' && !q.state.error
+        ? q.state.data.delayed || q.state.dataUpdateCount >= 10 ? 15000 : 3000
+        : false,
     gcTime: 0,
     staleTime: 0,
   })
+  const expired = search.error instanceof ApiError && search.error.status === 404
   const hits = !search.error && search.data?.state === 'READY' ? search.data.hits : undefined
   const [error, fail] = useState('')
   const [preview, select] = useState<Doc & { markdown: string }>()
@@ -57,7 +61,13 @@ export default function Library({ identity }: { identity: Identity }) {
   }
   const [busy, lock] = useState(false)
   const enabled = !!identity.administration_enabled && manage
-  const docs = useQuery({ queryKey: ['staff', path], queryFn: () => api<Doc[]>(path), enabled })
+  const client = useQueryClient()
+  const catalog = (start: number) => ({
+    queryKey: ['staff', path, start],
+    queryFn: ({ signal }: { signal: AbortSignal }) => api<Doc[]>(path + '?offset=' + start + '&limit=51', { signal }),
+    staleTime: 1000,
+  })
+  const docs = useQuery({ ...catalog(offset), enabled })
   const departments = useQuery({
     queryKey: ['staff', 'admin'],
     queryFn: () => api<{ departments: { id: string; name: string; is_active: boolean }[] }>('/staff/admin'),
@@ -82,7 +92,8 @@ export default function Library({ identity }: { identity: Identity }) {
       select(undefined)
       show(undefined)
       notify(pick('تم تحديث الإصدار.', 'Edition updated.'))
-      await docs.refetch()
+      if (offset) page(0)
+      else await docs.refetch()
     })
   }
   const states: Record<string, string> = {
@@ -192,17 +203,27 @@ export default function Library({ identity }: { identity: Identity }) {
           </p>
         </details>
         {error && <p role="alert">{error}</p>}
-        {search.data?.state === 'PENDING' && (
+        {!search.error && search.data?.state === 'PENDING' && (
           <p role="status">
-            {pick('جارٍ إعداد الإجابة…', 'Preparing your answer…')}{' '}
+            {search.data.delayed
+              ? pick('قد يتأخر الرد. يبقى السؤال متاحاً لعشر دقائق من وقت إرساله.', 'Processing is delayed. Questions expire ten minutes after submission.')
+              : pick('جارٍ إعداد الإجابة…', 'Preparing your answer…')}{' '}
             <button onClick={() => void search.refetch()}>{pick('تحديث', 'Refresh')}</button>
           </p>
         )}
         {search.data?.state === 'FAILED' && (
           <p role="alert">{pick('تعذر البحث. حاول مجدداً.', 'Search failed. Please retry.')}</p>
         )}
-        {search.error && <p role="alert">{message(search.error)}</p>}
-        {hits?.length === 0 && (
+        {search.error && (
+          <p role="alert">
+            {expired ? pick('انتهت صلاحية السؤال أو استُبدل. أرسل سؤالك من جديد.', 'Question expired or replaced. Submit again.') : message(search.error)}
+            {!expired && <button onClick={() => void search.refetch()}>{pick('تحديث', 'Refresh')}</button>}
+          </p>
+        )}
+        {!search.error && search.data?.unavailable && (
+          <p role="status">{pick('تعذّر إعداد الإجابة الآن. راجع المقاطع المتاحة أو حاول لاحقاً.', 'Answer generation is unavailable. Check available excerpts or try later.')}</p>
+        )}
+        {hits?.length === 0 && !search.data?.unavailable && (
           <p role="status">
             {pick(
               'لم أجد في المصادر المتاحة ما يكفي للإجابة. راجع المسؤول المختص.',
@@ -267,7 +288,7 @@ export default function Library({ identity }: { identity: Identity }) {
               <div className="staff-heading">
                 <h2>
                   {pick('إصدارات المستندات', 'Document editions')}{' '}
-                  {docs.data && <span>({docs.data.length})</span>}
+                  {docs.data && <span>({Math.min(50, docs.data.length)})</span>}
                 </h2>
                 <div className="staff-actions">
                   <button
@@ -296,7 +317,7 @@ export default function Library({ identity }: { identity: Identity }) {
                 </p>
               )}
               <ul className="edition-list">
-                {docs.data?.map((d) => (
+                {docs.data?.slice(0, 50).map((d) => (
                   <li key={d.id}>
                     <div>
                       <h3>
@@ -322,6 +343,13 @@ export default function Library({ identity }: { identity: Identity }) {
                   </li>
                 ))}
               </ul>
+              {(offset > 0 || (docs.data?.length ?? 0) > 50) && (
+                <div className="staff-actions">
+                  <button disabled={!offset || busy} onClick={() => page(offset - 50)}>{pick('السابق', 'Previous')}</button>
+                  <span aria-live="polite">{pick('الصفحة', 'Page')} {offset / 50 + 1}</span>
+                  <button disabled={(docs.data?.length ?? 0) <= 50 || busy} onClick={() => page(offset + 50)}>{pick('التالي', 'Next')}</button>
+                </div>
+              )}
             </>
           )}
           {preview && !editing && (
@@ -449,8 +477,9 @@ export default function Library({ identity }: { identity: Identity }) {
                     setEditing(false)
                     select(undefined)
                     notify(pick('حُفظت المسودة للمراجعة.', 'Draft saved for review.'))
-                    const list = await docs.refetch()
-                    const saved = list.data?.find((d) => d.id === doc.id)
+                    const latest = await client.fetchQuery({ ...catalog(0), staleTime: 0 })
+                    page(0)
+                    const saved = latest.find((d) => d.id === doc.id)
                     if (saved) select({ ...saved, ...(await api<{ markdown: string }>(path + '/' + doc.id)) })
                   })
                 }}

@@ -30,6 +30,7 @@ type Snapshot = {
   used: number
   api: Record<string, boolean>
   worker: {
+    questions_7d?: { cited: number; abstained: number; generation_failed: number; delivery_failed: number } | null
     pending_questions: number
     failed_questions: number
     sampled_at: string
@@ -127,10 +128,23 @@ export default function AiControls({ identity }: { identity: Identity }) {
               {worker.failed_questions}
             </p>
           )}
+          {worker?.questions_7d && (
+            <section className="scope-note">
+              <h3>{pick('إجابات المواطنين خلال ٧ أيام حتى آخر اتصال', 'Citizen replies in the seven days before check-in')}</h3>
+              <p>
+                {pick('أُرسلت بمصادر', 'Sent with sources')} {worker.questions_7d.cited} ·{' '}
+                {pick('ردّ بعدم كفاية الأدلة', 'Abstained')} {worker.questions_7d.abstained}
+              </p>
+              <p>
+                {pick('تعذّر الإعداد', 'Generation failed')} {worker.questions_7d.generation_failed} ·{' '}
+                {pick('تعذّر الإرسال', 'Delivery failed')} {worker.questions_7d.delivery_failed}
+              </p>
+            </section>
+          )}
           <p>
             {pick(
-              'التهيئة لا تثبت نجاح التنفيذ. راجع نتائج الشهر.',
-              'Check monthly outcomes to confirm execution.',
+              'نجاح طلب النموذج لا يضمن قبول المصادر أو وصول الإجابة. يعرض الجدول محاولات الشهر.',
+              'Monthly model attempts below do not confirm that citations passed or replies arrived.',
             )}
           </p>
           <p>

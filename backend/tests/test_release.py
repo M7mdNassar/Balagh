@@ -103,7 +103,9 @@ def test_editions(release: Release) -> None:
     result = client.post(path + "/search", json={"question": "المياه"})
     assert result.status_code == 202
     query = path + "/search/" + result.json()["id"]
-    assert client.get(query).json()["state"] == "PENDING"
+    waiting = client.get(query).json()
+    assert waiting["state"] == "PENDING" and waiting["delayed"]
+    assert client.get(path + "?offset=1&limit=1").json() == []
     assert asyncio.run(search_one(db, Model(), VERSION))
     assert len(client.get(query).json()["hits"]) == 1
     assert client.post(f"{path}/{internal}/retire").status_code == 204
@@ -193,7 +195,7 @@ def test_metrics(release: Release) -> None:
     from datetime import date, timedelta
 
     client, _, tenant, owner = release
-    reports(release)
+    report_ids = reports(release)
     path = "/api/v1/staff/analytics"
     today = date.today()
     dates = {"start": str(today - timedelta(days=2)), "end": str(today + timedelta(days=1))}
@@ -219,6 +221,21 @@ def test_metrics(release: Release) -> None:
             AND entity_type='ANALYTICS'""",
             (tenant,),
         ).fetchone() == (3,)
+    with psycopg.connect(owner) as conn:
+        conn.execute(
+            """UPDATE reports SET received_at=now()-interval '30 days',
+            status='RESOLVED',resolved_at=now() WHERE id=%s""",
+            (report_ids[0],),
+        )
+    flow = client.post(path, json=dates).json()["results"]["daily_flow"]
+    assert sum(row["resolved"] for row in flow) == 1
+    assert sum(row["reports"] for row in flow) == len(client.get(queue, params=dates).json()) == 2
+    with psycopg.connect(owner) as conn:
+        conn.execute(
+            "UPDATE reports SET status='IN_PROGRESS',resolved_at=NULL WHERE id=%s", (report_ids[0],)
+        )
+    flow = client.post(path, json=dates).json()["results"]["daily_flow"]
+    assert sum(row["resolved"] for row in flow) == 0
 
 
 def test_hotspot_scope_and_threshold(release: Release) -> None:
@@ -346,7 +363,7 @@ def test_catalog_and_scope(release: Release) -> None:
     assert detail.status_code == 200 and detail.json()["notes"][0]["body"] == "Internal only"
 
 
-def test_employee_guidance(release: Release) -> None:
+def test_employee_guidance(release: Release, monkeypatch: pytest.MonkeyPatch) -> None:
     import json
 
     import httpx2 as http
@@ -442,6 +459,19 @@ def test_employee_guidance(release: Release) -> None:
     result = client.get(url).json()
     assert result["answer"] == "• تجنب الاقتراب\n• ابتعد عن التسرب"
     assert result["hits"][0]["section"] == "السلامة"
+    assert client.get(admin + "/ai").status_code == 403
+
+    async def unavailable(request: http.Request) -> http.Response:
+        return http.Response(403)
+
+    async def denied() -> None:
+        async with http.AsyncClient(transport=http.MockTransport(unavailable)) as c:
+            assert await search_one(db, Model(), VERSION, Groq(c, "fixture"))
+
+    url = ask()
+    asyncio.run(denied())
+    fallback = client.get(url).json()
+    assert fallback["unavailable"] and fallback["hits"] and fallback["answer"] is None
     sign_in(client, "supervisor")
     assert client.get(url).status_code == 404
     url = ask()
@@ -451,6 +481,35 @@ def test_employee_guidance(release: Release) -> None:
             "UPDATE knowledge_editions SET state='RETIRED' WHERE operator_guidance IS NOT NULL"
         )
     assert client.get(url).json() == {"state": "READY", "hits": [], "answer": None}
+
+    # An account revoked during ranking must not consume a hosted call.
+    from typing import Any
+
+    from balagh.knowledge import staff_search
+
+    async def revoke(*args: Any, **kwargs: Any) -> Any:
+        rows = await retrieve(*args, **kwargs)
+        assert any(row["operator_guidance"] for row in rows)
+        with psycopg.connect(owner) as conn:
+            conn.execute("UPDATE staff_accounts SET is_active=false WHERE username='supervisor'")
+        return rows
+
+    with psycopg.connect(owner) as conn:
+        conn.execute(
+            "UPDATE knowledge_editions SET state='ACTIVE' WHERE operator_guidance IS NOT NULL"
+        )
+        previous = conn.execute(
+            "SELECT count(*) FROM ai_executions WHERE operation='employee'"
+        ).fetchone()
+    monkeypatch.setattr(staff_search, "retrieve", revoke)
+    url = ask()
+    asyncio.run(process())
+    assert client.get(url).status_code == 401
+    with psycopg.connect(owner) as conn:
+        assert (
+            conn.execute("SELECT count(*) FROM ai_executions WHERE operation='employee'").fetchone()
+            == previous
+        )
 
 
 def test_questions(release: Release) -> None:
@@ -636,11 +695,29 @@ def test_municipal_controls_and_shared_budget(release: Release) -> None:
     client, worker, tenant, owner = release
     web = Database(make_conninfo(owner, user="api_login"))
     path = "/api/v1/staff/admin/ai"
+    with psycopg.connect(owner) as conn:
+        conn.execute(
+            """WITH citizen AS (
+                INSERT INTO citizen_accounts(municipality_id,telegram_user_id)
+                VALUES (%s, 99) RETURNING id,municipality_id)
+            INSERT INTO knowledge_questions
+            (municipality_id,citizen_id,update_id,question,finished_at,outcome,cited_document_ids)
+            SELECT municipality_id,id,n,'',now(),outcome,ARRAY[gen_random_uuid()]
+            FROM citizen CROSS JOIN unnest(ARRAY['ANSWERED','ABSTAINED','DELIVERY_FAILED'])
+            WITH ORDINALITY AS result(outcome,n)""",
+            (tenant,),
+        )
     jobs = Jobs(worker)
     jobs.capabilities = {"citizen": True, "employee": False}
     asyncio.run(jobs.sample(True))
     current = client.get(path).json()
-    assert current["worker"]["fresh"] and current["worker"]["capabilities"]["citizen"]
+    assert current["worker"]["fresh"] and current["worker"]["capabilities"] == jobs.capabilities
+    assert current["worker"]["questions_7d"] == {
+        "cited": 1,
+        "abstained": 1,
+        "generation_failed": 0,
+        "delivery_failed": 1,
+    }
     update = {
         "previous": current["controls"],
         "updated": {"monthly_requests": 1, "disabled": ["vision"]},

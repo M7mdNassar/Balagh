@@ -438,11 +438,14 @@ function Flow({ data }: { data: Output }) {
           <strong>{met == null ? '—' : Number(met).toLocaleString(locale()) + '%'}</strong>
         </div>
       </div>
+      {filters.department && (
+        <p>{pick('تشمل النتائج البلاغات المسندة حالياً إلى القسم فقط.', 'Only reports currently assigned to the selected department are included.')}</p>
+      )}
       <h2>{name('daily_flow')}</h2>
       <p>
         {pick(
-          'بحسب يوم الاستلام أو الحل بتوقيت فلسطين. يشمل الحل بلاغات واردة قبل الفترة.',
-          'Local receipt and resolution dates. Resolutions include earlier submissions.',
+          'بتوقيت فلسطين. يُحتسب آخر حل مسجّل ولو ورد البلاغ قبل الفترة. يُستبعد البلاغ المعاد فتحه حتى يُحلّ مجدداً.',
+          'Palestine local dates. The latest recorded resolution counts even for earlier submissions. Reopened reports are excluded until resolved again.',
         )}
       </p>
       <div className="section-switch">

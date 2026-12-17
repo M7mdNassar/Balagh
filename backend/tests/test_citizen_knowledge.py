@@ -96,6 +96,12 @@ def test_citizen_tracking_with_restricted_api(
         assert client.post(exchange, json={"token": token}).status_code == 403
         assert client.post(exchange, json={"token": token}, headers=ORIGIN).status_code == 204
         assert client.post(exchange, json={"token": token}, headers=ORIGIN).status_code == 409
+        assert client.get(path).status_code == 401
+        assert (
+            client.post(exchange, json={"token": asyncio.run(mint())}, headers=ORIGIN).status_code
+            == 204
+        )
+        assert client.get("/api/v1/citizen/reports?offset=1&limit=1").json() == []
         assert client.get(f"/api/v1/citizen/reports/{other_report}").status_code == 404
         detail = client.get(path)
         assert detail.headers["Cache-Control"] == "no-store"
@@ -159,7 +165,24 @@ def test_citizen_tracking_with_restricted_api(
         )
         assert decision.status_code == 200
         assert client.get(path).json()["reopen_status"] == "DECLINED"
+        with psycopg.connect(owner) as conn:
+            conn.execute(
+                """INSERT INTO report_status_history
+                (municipality_id,report_id,actor_type,new_status,created_at,citizen_visible)
+                SELECT %s,%s,'SYSTEM',CASE WHEN n=0 THEN 'CLOSED' ELSE 'UNDER_REVIEW' END,
+                    now()-n*interval '1 second',n<>1 FROM generate_series(0,101) n""",
+                (tenant, own_report),
+            )
+        pages = [client.get(path, params={"history_offset": n}).json() for n in (0, 50, 100)]
+        assert [len(p["history"]) for p in pages] == [50, 50, 1]
+        assert [p["older_history"] for p in pages] == [True, True, False]
+        assert pages[0]["history"][-1]["new_status"] == "CLOSED"
+        assert len({h["created_at"] for p in pages for h in p["history"]}) == 101
         assert "Internal reason" not in client.get(path).text
+        assert (
+            client.post(path + "/reopen", json={"reason": "Repeat"}, headers=ORIGIN).status_code
+            == 409
+        )
         assert client.post("/api/v1/citizen/logout", headers=ORIGIN).status_code == 204
         assert client.get(path).status_code == 401
 
@@ -304,7 +327,7 @@ def test_public_knowledge_scope_and_recovery(
     asyncio.run(process())
     generated, delivered = [call.kwargs["extra"]["fields"] for call in logged.call_args_list]
     assert generated["question_id"] == delivered["question_id"]
-    assert generated["outcome"] == "RETRY" and generated["db_transactions"] == 9
+    assert generated["outcome"] == "RETRY" and generated["db_transactions"] == 8
     assert delivered["outcome"] == "ANSWERED" and delivered["cached_answer"]
     assert delivered["db_transactions"] == 3 and "groq_ms" not in delivered
     for key in (
@@ -348,6 +371,14 @@ def test_citations_use_full_quote_to_distinguish_sections() -> None:
         verification="GENERAL_GUIDANCE",
         content_hash="abcdef123456",
     )
+    from balagh.knowledge.service import topics
+
+    assert topics("مِيَاه") == topics("مياه")
+    assert Knowledge._cited_answer(
+        Answer(answer="تسرب مياه", evidence=[Evidence(source=1, quote=quote)]),
+        [row],
+        topics("الطرق"),
+    ) == (unavailable(), [])
     assert reference(row, quote)["section"] == "المياه"
     text, ids = Knowledge._cited_answer(
         Answer(answer="تسرب مياه", evidence=[Evidence(source=1, quote=quote)]), [row], set()

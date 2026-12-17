@@ -4,13 +4,14 @@ import asyncio
 import json
 import logging
 import re
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from balagh.knowledge.search import StaffScope, cited_section, retrieve
+from balagh.knowledge.search import INTERNAL_FILTER, StaffScope, cited_section, retrieve
 from balagh.knowledge.service import (
     EVIDENCE_FORMAT,
     Embedder,
@@ -24,7 +25,7 @@ from balagh.knowledge.service import (
 from balagh.processing.adapters import AdapterError
 from balagh.processing.database import Database
 from balagh.processing.groq import ANSWER_MODEL, Groq
-from balagh.processing.usage import execution
+from balagh.processing.usage import execution, record_execution, reserve_query
 
 logger = logging.getLogger(__name__)
 
@@ -86,43 +87,69 @@ async def generate(
     return answer, refs
 
 
+async def authorized_search(
+    conn: AsyncConnection[DictRow], token: UUID, guidance: list[DictRow] | None = None
+) -> bool:
+    # Check the live request and all selected operator editions under the same snapshot.
+    expected = {row["document_id"]: row["content_hash"] for row in guidance or []}
+    row = await (
+        await conn.execute(
+            f"""SELECT 1 FROM staff_searches s
+            JOIN staff_accounts a ON (a.id,a.municipality_id)=(s.staff_id,s.municipality_id)
+            JOIN municipalities m ON m.id=s.municipality_id
+            LEFT JOIN departments dept ON dept.id=a.department_id AND dept.municipality_id=m.id
+            WHERE s.token=%(token)s AND s.expires_at>clock_timestamp()
+            AND s.due_at>clock_timestamp() AND a.is_active AND m.is_active
+            AND s.staff_role=a.role AND s.admin=(a.role='ADMIN')
+            AND a.department_id IS NOT DISTINCT FROM s.department_id
+            AND (a.role='ADMIN' OR (a.role IN ('HEAD','EMPLOYEE') AND dept.is_active))
+            AND (SELECT count(*) FROM knowledge_documents d
+              JOIN knowledge_editions e ON e.id=d.edition_id AND e.municipality_id=d.municipality_id
+              WHERE d.municipality_id=s.municipality_id AND ({INTERNAL_FILTER})
+              AND e.operator_guidance IS NOT NULL AND d.id=ANY(%(ids)s::uuid[])
+              AND d.content_hash=(%(hashes)s::jsonb->>d.id::text)
+            )=%(count)s""",
+            dict(
+                token=token,
+                admin=False,
+                dept=None,
+                ids=list(expected),
+                hashes=Jsonb({str(k): v for k, v in expected.items()}),
+                count=len(expected),
+            ),
+        )
+    ).fetchone()
+    return row is not None
+
+
 async def search_one(
     db: Database, encoder: Embedder, version: str, groq: Groq | None = None
 ) -> bool:
     token = uuid4()
     async with db.transaction() as conn:
-        await conn.execute("DELETE FROM staff_searches WHERE expires_at<=now()")
         job = await (
             await conn.execute(
-                """WITH pick AS (
+                """WITH expired AS (DELETE FROM staff_searches WHERE expires_at<=now()), pick AS (
             SELECT request_id FROM staff_searches WHERE matches IS NULL AND attempts<3
-            AND due_at<=now() ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+            AND expires_at>now() AND due_at<=now()
+            ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED)
             UPDATE staff_searches s SET token=%s,due_at=now()+interval '75 seconds',
             attempts=attempts+1 FROM pick WHERE s.request_id=pick.request_id RETURNING s.*""",
                 (token,),
             )
         ).fetchone()
-    if not job:
-        return False
-    async with db.transaction() as conn:
-        active = await (
-            await conn.execute(
-                """SELECT 1 FROM staff_searches s
-            JOIN staff_accounts a ON (a.id,a.municipality_id)=(s.staff_id,s.municipality_id)
-            JOIN municipalities m ON m.id=s.municipality_id
-            LEFT JOIN departments d ON d.id=a.department_id AND d.municipality_id=m.id
-            WHERE s.token=%s AND s.expires_at>now() AND a.is_active AND m.is_active
-            AND s.staff_role=a.role AND s.admin=(a.role='ADMIN')
-            AND a.department_id IS NOT DISTINCT FROM s.department_id
-            AND (a.role='ADMIN' OR (a.role IN ('HEAD','EMPLOYEE') AND d.is_active))""",
-                (token,),
+        if not job:
+            return False
+        active = await authorized_search(conn, token)
+        if active:
+            receipt = await reserve_query(
+                conn, job["municipality_id"], job["request_id"], "employee_query"
             )
-        ).fetchone()
     answer = None
     matches: list[dict[str, object]] = []
     if active:
         question = job["question"]
-        async with execution(db, job["municipality_id"], job["request_id"], "employee_query"):
+        async with record_execution(db, receipt):
             vector = await asyncio.to_thread(encoder.encode, question, query=True)
         rows = await retrieve(
             db,
@@ -140,7 +167,12 @@ async def search_one(
         if groq and approved:
             try:
                 async with execution(
-                    db, job["municipality_id"], job["request_id"], "employee", ANSWER_MODEL
+                    db,
+                    job["municipality_id"],
+                    job["request_id"],
+                    "employee",
+                    ANSWER_MODEL,
+                    authorized=lambda conn: authorized_search(conn, token, approved),
                 ):
                     answer, cited = await generate(groq, question, job["locale"], approved)
                 matches = (
@@ -159,6 +191,8 @@ async def search_one(
                             (max(10 * job["attempts"], delay), token),
                         )
                     return True
+                if isinstance(exc, AdapterError) and exc.code == "authorization_changed":
+                    matches = []
                 logger.warning("staff_generation_unavailable error=%s", type(exc).__name__)
     async with db.transaction() as conn:
         await conn.execute(

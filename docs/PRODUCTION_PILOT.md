@@ -8,13 +8,40 @@ live rehearsal.
 
 ## Connected acceptance on 0021
 
-The pilot was observed at revision 0021 on 16 December 2026. The citation,
-tracking and vision-pause fixes require a matching web and Worker release.
-No migration, webhook update, re-index or setting change is required.
-Use the owner-controlled cutover in steps 1 and 3 below. Skip step 2 on 0021.
-Require the merged commit in the health response and readiness HTTP 200 before
-starting the Worker. Check a fresh heartbeat. Ask the following separately
-after cutover and verify the actual responses, including their sources.
+On 17 December 2026 the pilot was at revision 0021 and Render served
+464f378 (PR #42). The [readiness changes](FINAL_PRODUCTION_READINESS.md)
+are a separate local release. No new migration, webhook, key, setting or
+index operation is required. Keep automatic closure off.
+
+1. The owner checks `balagh-worker status` and keeps it stopped during
+   cutover. The launcher uses the current checkout. Do not start it on a
+   review branch. Publish the branch and review the PR against main.
+2. After approval and merge, run from the repository root on the Mac.
+
+   ```sh
+   git switch main
+   git pull --ff-only origin main
+   git rev-parse HEAD
+   (cd backend && uv sync --locked --group migrations --group embeddings)
+   ```
+
+3. In balagh-web choose Manual Deploy and the same merged commit. Verify
+   both responses return 200 and X-Balagh-Release equals the full local SHA.
+
+   ```sh
+   curl -fsS -D - https://balagh-web.onrender.com/api/v1/health
+   curl -fsS -w '\n%{http_code}\n' https://balagh-web.onrender.com/api/v1/ready
+   ```
+
+4. Only after both checks pass, the owner runs `balagh-worker start` and
+   `balagh-worker status`. Refresh Staff → Administration → AI controls.
+   Require a new heartbeat within three minutes and the expected capabilities.
+   On a mismatch leave the Worker stopped or run `balagh-worker stop`.
+   Resolve the version or configuration mismatch without deleting jobs.
+5. Use only the two synthetic questions and one synthetic report below.
+   The owner drives the signed-in sessions. Keep verification read-only.
+   Record the outcome and scope of the cited sources without copying private
+   text. A heartbeat snapshot predating the new Worker may lack outcome counts.
 
 - Telegram — `/ask كيف أبلغ عن تسرب مياه؟`
 - Employee Assistant — `ما الذي يجب توثيقه عند المعاينة الميدانية؟`
@@ -22,7 +49,16 @@ after cutover and verify the actual responses, including their sources.
 The staff answer must label unofficial guidance. A successful provider receipt
 alone cannot confirm that evidence was accepted or a reply was delivered.
 
-## Final integration · 0021 candidate
+Submit one clearly marked synthetic report via the bot. Edit and confirm
+a short Arabic voice message, attach a synthetic image, select a safe test
+location and submit once. Check the reference, private tracking link, image
+caption and advisory analysis. Use existing authorized staff accounts for
+review, acceptance, assignment, an information request and reply, evidence,
+resolution and human verification. Verify public summary, feedback, reopening
+decision, report history, scoped analytics and the resulting notifications.
+Use disposable fixtures for outage and unauthorized-action tests.
+
+## Historical initial cutover to 0021
 
 The starting revision for the original 0021 cutover was 0020. No new secrets, service,
 model, webhook or knowledge import is required. Leave automatic closure off.
