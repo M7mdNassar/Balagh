@@ -65,8 +65,7 @@ async def retrieve(
     staff: StaffScope | None = None,
 ) -> list[DictRow]:
     normalized = re.sub(MARKS, "", question.translate(str.maketrans(LETTERS, NORMALIZED)))
-    async with database.transaction() as conn:
-        await conn.execute("SET LOCAL search_path TO pg_catalog,public,extensions")
+    async with database.transaction(vectors=True) as conn:
         return await (
             await conn.execute(
                 f"""WITH query AS (

@@ -18,13 +18,13 @@ from psycopg import Error as DatabaseError
 from psycopg.rows import DictRow
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from balagh.knowledge.search import cited_section, retrieve, sources_active_in_transaction
+from balagh.knowledge.search import MARKS, cited_section, retrieve, sources_active_in_transaction
 from balagh.processing.adapters import AdapterError, Telegram
 from balagh.processing.database import Database, DatabaseTimings, database_timings
 from balagh.processing.groq import ANSWER_MODEL, Groq
 from balagh.processing.jobs import enqueue_notification
 from balagh.processing.locale import choose, language
-from balagh.processing.usage import execution
+from balagh.processing.usage import execution, record_execution, reserve_query
 
 logger = logging.getLogger(__name__)
 NO_ANSWER = "لم أجد إجابة موثوقة في مصادر البلدية المتاحة. تواصل مع البلدية للاستفسار."
@@ -144,6 +144,7 @@ def select_answer(output: str, spans: list[Evidence]) -> Answer:
 
 def topics(text: str) -> set[str]:
     """Match significant words across common Arabic clitics, including أتابع / متابعة."""
+    text = re.sub(MARKS, "", text)
     words = re.findall(r"[a-z]+|[ء-ي]+", text.lower().translate(str.maketrans("أإآى", "اااي")))
     skip = {
         "كيف",
@@ -264,6 +265,10 @@ class Knowledge:
                     outcome="INTERRUPTED",
                 )
                 recipient = await self._recipient(conn, job, token)
+                if recipient and job["answer"] is None:
+                    job["query_receipt"] = await reserve_query(
+                        conn, job["municipality_id"], job["id"], "citizen_query"
+                    )
             fields["claim_ms"] = int((monotonic() - started) * 1000)
             await self._process(job, token, recipient, encoder, version, fields)
             return True
@@ -404,7 +409,7 @@ class Knowledge:
         self, job: DictRow, encoder: Embedder, version: str, fields: dict[str, object]
     ) -> tuple[str, list[UUID]]:
         try:
-            async with execution(self.db, job["municipality_id"], job["id"], "citizen_query"):
+            async with record_execution(self.db, job["query_receipt"]):
                 with measure(fields, "embedding_ms"):
                     embedding = await asyncio.to_thread(encoder.encode, job["question"], query=True)
         except ValueError:
@@ -470,6 +475,7 @@ class Knowledge:
             return unavailable(), []
         cited: dict[tuple[UUID, str], DictRow] = {}
         seen_numbers: set[str] = set()
+        evidence_terms: set[str] = set()
         for evidence in answer.evidence:
             if evidence.source > len(rows):
                 return unavailable(), []
@@ -478,14 +484,11 @@ class Knowledge:
             if len(quote) < 10 or quote not in " ".join(row["content"].split()):
                 return unavailable(), []
             seen_numbers |= numbers(quote)
+            evidence_terms.update(topics(quote))
             section = cited_section(row["content"], quote)
             label = section[:55] if section else str(row["ordinal"] + 1)
             cited[(row["document_id"], label)] = dict(row, section=label)
-        if (
-            language.get() == "ar"
-            and terms
-            and not any(terms & topics(row["content"]) for row in cited.values())
-        ):
+        if language.get() == "ar" and terms and not terms & evidence_terms:
             return unavailable(), []
         if not numbers(body) <= seen_numbers:
             return unavailable(), []

@@ -128,12 +128,25 @@ class Jobs:
             (SELECT count(*) FROM notification_jobs WHERE municipality_id=m.id
              AND status IN ('PENDING','FAILED') AND next_attempt_at<=now()),
             (SELECT count(*) FROM notification_jobs WHERE municipality_id=m.id AND status='DEAD'),
-            (SELECT count(*) FROM knowledge_questions WHERE municipality_id=m.id AND
-                finished_at IS NULL),
-            (SELECT count(*) FROM knowledge_questions WHERE municipality_id=m.id
-             AND outcome IN ('GENERATION_FAILED','INTERRUPTED','DELIVERY_FAILED')),
-            (SELECT count(*) FROM ai_jobs WHERE municipality_id=m.id AND status='FAILED'),%s,%s
-            FROM municipalities m WHERE is_active
+            q.pending,q.failed,
+            (SELECT count(*) FROM ai_jobs WHERE municipality_id=m.id AND status='FAILED'),%s,
+            %s::jsonb || jsonb_build_object('questions_7d',q.recent)
+            FROM municipalities m CROSS JOIN LATERAL (
+              SELECT count(*) FILTER (WHERE finished_at IS NULL) AS pending,
+                count(*) FILTER (WHERE outcome IN
+                  ('GENERATION_FAILED','INTERRUPTED','DELIVERY_FAILED')) AS failed,
+                jsonb_build_object(
+                  'cited',count(*) FILTER (WHERE outcome='ANSWERED'
+                    AND cardinality(cited_document_ids)>0 AND finished_at>=now()-interval '7 days'),
+                  'abstained',count(*) FILTER (WHERE outcome='ABSTAINED'
+                    AND finished_at>=now()-interval '7 days'),
+                  'generation_failed',count(*) FILTER (WHERE outcome IN
+                    ('GENERATION_FAILED','INTERRUPTED') AND finished_at>=now()-interval '7 days'),
+                  'delivery_failed',count(*) FILTER (WHERE outcome='DELIVERY_FAILED'
+                    AND finished_at>=now()-interval '7 days')
+                ) AS recent
+              FROM knowledge_questions WHERE municipality_id=m.id
+            ) q WHERE m.is_active
             ON CONFLICT(municipality_id) DO UPDATE SET sampled_at=now(),
             due_notifications=excluded.due_notifications,dead_notifications=excluded.dead_notifications,
             pending_questions=excluded.pending_questions,failed_questions=excluded.failed_questions,

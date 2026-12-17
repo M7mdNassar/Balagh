@@ -242,7 +242,10 @@ async def controls(request: Request, service: Staff) -> DictRow:
         ).fetchall()
         sample = await (
             await conn.execute(
-                """SELECT *,sampled_at>now()-interval '3 minutes' AS fresh
+                """SELECT sampled_at,workflow,due_notifications,dead_notifications,
+            pending_questions,failed_questions,failed_jobs,
+            capabilities-'questions_7d' AS capabilities,
+            sampled_at>now()-interval '3 minutes' AS fresh
             FROM worker_health WHERE municipality_id=%s""",
                 scope,
             )

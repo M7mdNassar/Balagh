@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Literal
@@ -42,8 +42,36 @@ async def controls(conn: AsyncConnection[DictRow], tenant: UUID, *, lock: bool =
     return Controls.model_validate(row["value"]) if row else Controls()
 
 
+async def reserve_query(
+    conn: AsyncConnection[DictRow],
+    tenant: UUID,
+    subject: UUID,
+    operation: Literal["employee_query", "citizen_query"],
+) -> UUID:
+    """Commit the local embedding receipt with the lease, before leaving PostgreSQL."""
+    row = await (
+        await conn.execute(
+            """INSERT INTO ai_executions
+            (municipality_id,subject_id,operation,provider,model,outcome)
+            VALUES (%s,%s,%s,'local',%s,'RUNNING') RETURNING id""",
+            (tenant, subject, operation, MODEL),
+        )
+    ).fetchone()
+    assert row
+    key: UUID = row["id"]
+    return key
+
+
+DispatchCheck = Callable[[AsyncConnection[DictRow]], Awaitable[bool]]
+
+
 async def reserve(
-    db: Database, tenant: UUID, subject: UUID, operation: str, model: str
+    db: Database,
+    tenant: UUID,
+    subject: UUID,
+    operation: str,
+    model: str,
+    authorized: DispatchCheck | None = None,
 ) -> tuple[UUID, str | None]:
     hosted = model != MODEL
     async with db.transaction() as conn:
@@ -62,6 +90,8 @@ async def reserve(
             ).fetchone()
             if used and used["n"] >= policy.monthly_requests:
                 error = "monthly_limit"
+        if not error and authorized and not await authorized(conn):
+            raise AdapterError("authorization_changed", transient=False)
         row = await (
             await conn.execute(
                 """INSERT INTO ai_executions
@@ -92,13 +122,21 @@ async def execution(
     model: str = MODEL,
     *,
     enabled: bool = True,
+    authorized: DispatchCheck | None = None,
 ) -> AsyncIterator[None]:
     if not enabled:  # fixture adapters never consume the municipal allowance
         yield
         return
-    key, error = await reserve(db, tenant, subject, operation, model)
+    key, error = await reserve(db, tenant, subject, operation, model, authorized)
     if error:
         raise AdapterError(error, transient=False)
+    async with record_execution(db, key, model):
+        yield
+
+
+@asynccontextmanager
+async def record_execution(db: Database, key: UUID, model: str = MODEL) -> AsyncIterator[None]:
+    error = None
     token = tokens.set(None)
     try:
         yield
