@@ -193,7 +193,8 @@ async def workflow_options(report_id: UUID, request: Request, service: Staff) ->
             "citizen_lifecycle": lifecycle,
             "pending_reopen": pending,
             "can_add_evidence": lifecycle and report["status"] == "IN_PROGRESS",
-            "actions": actions,
+            # A pending citizen request must have an explicit decision first.
+            "actions": [] if pending else actions,
             "departments": departments,
             "employees": employees if assignable else [],
             "replacements": (
@@ -218,6 +219,18 @@ async def transition(
             raise HTTPException(403, "Transition denied")
         if report["version"] != body.version or not can_transition(report, action):
             raise HTTPException(409, "Report changed or transition unavailable")
+        if request.app.state.settings.citizen_lifecycle_enabled and reopenable(report):
+            # Submission takes the same report lock. A stale form cannot silently
+            # decline a request or close a report awaiting a decision.
+            pending = await (
+                await connection.execute(
+                    """SELECT 1 FROM report_reopen_requests WHERE municipality_id=%s
+                    AND report_id=%s AND decision IS NULL""",
+                    (actor.municipality_id, report_id),
+                )
+            ).fetchone()
+            if pending:
+                raise HTTPException(409, "Decide the pending reopening request first")
         if action in REQUIRED_REASON and not body.reason:
             raise HTTPException(422, "The selected action requires a reason")
         if action in {"start_work", "reopen_closed"} and not report["current_employee_id"]:
@@ -299,12 +312,6 @@ async def transition(
                 fields["public_resolution"] = body.public_summary
             elif action in {"return_to_work", "reopen_closed", "administrative_close"}:
                 fields["public_resolution"] = None
-                await connection.execute(
-                    """UPDATE report_reopen_requests
-                       SET decision='DECLINED',decided_by=%s,decided_at=now()
-                       WHERE municipality_id=%s AND report_id=%s AND decision IS NULL""",
-                    (actor.id, actor.municipality_id, report_id),
-                )
         if action == "accept":
             fields["current_employee_id"] = None
         version = await change_status(

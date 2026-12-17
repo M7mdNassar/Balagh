@@ -914,6 +914,11 @@ function Workflow({
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) onExpired()
       else setSaveError(message(failure))
+      if (failure instanceof ApiError && failure.status === 409) {
+        setDecision('')
+        retry()
+        onChange()
+      }
     } finally {
       setSaving(false)
     }
@@ -1040,7 +1045,10 @@ function Workflow({
           }}
         >
           <h3>{t('طلب المواطن إعادة الفتح')}</h3>
-          <p>{data.pending_reopen.reason}</p>
+          <p dir="auto">{data.pending_reopen.reason}</p>
+          <p className="staff-muted">
+            {pick('يرجى البتّ في الطلب قبل متابعة إجراءات البلاغ.', 'Decide this request before taking further action.')}
+          </p>
           <label>
             {t('القرار')}
             <select name="decision" required value={decision} onChange={(e) => setDecision(e.target.value)}>

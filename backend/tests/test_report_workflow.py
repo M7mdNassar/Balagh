@@ -304,7 +304,17 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
             == 204
         )
         head = login("head")
-        pending = client.get(f"{path}/workflow").json()["pending_reopen"]
+        options = client.get(f"{path}/workflow").json()
+        pending = options["pending_reopen"]
+        assert not options["actions"]
+        assert (
+            client.post(
+                path + "/transitions",
+                headers=head,
+                json={"action": "return_to_work", "version": version, "reason": "Stale form"},
+            ).status_code
+            == 409
+        )
         reopened = client.post(
             f"{path}/reopen/{pending['id']}",
             headers=head,
