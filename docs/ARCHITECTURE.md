@@ -194,8 +194,8 @@ generated nonce directly with the category step.
 Telegram intake and the Mac worker each own a separate async pool under
 their existing restricted login. All job loops share the worker pool.
 Connection checkout validates the session. Transaction-local search paths,
-timeouts, commit and rollback are preserved. Staff, citizen web, readiness
-and operator paths retain their existing connections. No database connection
+timeouts, commit and rollback are preserved. Staff and citizen web share the API pool. Readiness and
+operator paths use separate connections. No database connection
 is held for citizen embedding, Groq inference or Telegram answer delivery.
 
 A healthy empty citizen question poll waits 500 ms. A failed poll waits
@@ -205,3 +205,27 @@ the claim transaction. At delivery, a fresh transaction rechecks cited
 sources and recipient eligibility after committing the answer. This keeps
 delivery retry independent from generation. Provider reservations and
 completion records retain their own transactions.
+
+## Pilot readiness changes on 0021
+
+The local E5 query receipt commits alongside the corresponding citizen or
+employee claim. Cached delivery retries skip generation. The Worker checks
+the live staff request token, lease, actor, role, active department and
+approved edition hashes in the hosted reservation transaction. No connection
+is held during the provider call. The API rechecks source eligibility on read.
+The Worker includes seven-day counts in a reserved `questions_7d` member of
+its existing heartbeat JSON. The admin API separates counts from capability
+flags. No additional role can read citizen question rows.
+
+A valid-origin tracking exchange revokes the prior browser session even if
+the new token fails. The reports and library list endpoints accept bounded
+`limit` and nonnegative `offset`, retaining array responses. Citizen detail
+accepts `history_offset` from the newest visible entry and returns up to 50
+events chronologically with `older_history` indicating another page.
+
+An already assigned report awaiting citizen information may be reassigned
+by a scoped head or administrator without changing the paused status or
+deadline. A pending reopen request must be decided explicitly. When the old
+assignee is ineligible the workflow returns eligible `replacements`. An
+approved reopening can include `replacement_id`. The existing report lock,
+version, assignment history, audit and notice transaction cover this change.

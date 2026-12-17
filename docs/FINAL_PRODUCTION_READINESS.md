@@ -50,3 +50,47 @@ Complete means observed at the specified layer. Partial includes outstanding acc
 - [ ] NFR-14–17. Review workflow coverage evidence, sanitized diagnostics, accessible bilingual flows and actual provider usage against approved limits.
 - [ ] NFR-18. Record owner-provided recovery evidence or explicit exception. No live restore or data changes during testing.
 - [ ] Owner publishes and deploys approved release. Confirm exact SHA and compatibility before manual start, then observe a fresh heartbeat. Complete the [connected walkthrough](PRODUCTION_PILOT.md#connected-acceptance-on-0021) with one synthetic report and two questions. Verify citations, analysis, tracking, notification, feedback and reopening. Keep failed or unavailable results open.
+
+## Local implementation and verification
+
+The first commit records the baseline above. The following changes are local.
+Production remains at the observed baseline until a matching owner cutover.
+
+| Batch | Result and evidence |
+| --- | --- |
+| 86fdc38, 9c27a3e · #28, #29 | Fixed paused account conflicts, reassignment, department synchronization and replacement eligibility. Direct transitions previously could mark pending citizen requests declined, so the API now requires an explicit decision first. The restricted-role workflow case passed with stale-form rejection, employee replacement, edited voice, supplementary replies, evidence and human verification. |
+| ae749eb · #27 | Session rotation, rejected exchange, landing recovery, paging and one request per cycle. Restricted API tests covered replay, other-owner denial, feedback, decline, logout and 101 visible timeline events across three pages. |
+| fe667c4 · #18, #25, #30 | Local query accounting now shares the claim transaction. Citizen generation used eight transactions, previously nine. Cached retry used three and skipped inference. Arabic topic checks strip diacritics and use selected passages. Role revocation during retrieval prevented a hosted reservation. A simulated provider denial left authorized extracts available. Edition isolation and retirement passed. |
+| fe667c4 · #17, #28, #29, #32 | Seven-day outcome counts passed under restricted credentials, including abstention and failed delivery. Concurrent quota enforcement and separate catalog permission checks passed. The trend counts the latest recorded resolution until reopened. Earlier submissions, reopening and queue totals were checked against a synthetic cohort. |
+
+Ten distinct focused backend cases passed. The following are the test names
+without the common test prefix. Repeated cases were limited to changed paths.
+
+- report_workflow_uses_runtime_roles_and_durable_notifications
+- citizen_tracking_with_restricted_api
+- public_knowledge_scope_and_recovery
+- citations_use_full_quote_to_distinguish_sections
+- cached_answer_rechecks_sources_and_reclaims_final_lease
+- employee_guidance, editions, municipal_controls_and_shared_budget, catalog_and_scope, metrics
+
+Targeted Ruff, mypy, ESLint and frontend type checks passed. Isolated Chrome
+used synthetic HTTP responses. At 390, 820 and 1366 pixels, Arabic and English
+checks found no viewport overflow on landing, tracking history, library,
+gallery, analytics and administration. Checked same-tab and cross-tab session
+changes, expired links, refresh, paging, two citations, service lookup retry,
+and delayed and expired searches. Retrying the failed photo made one extra
+request for that photo and none for the successful photo. Mobile reopening
+required a deliberate decision and a replacement for approval when needed.
+
+Earlier evidence for unchanged paths remains in [progress](PROGRESS.md).
+Live RAG delivery, production response-time percentiles, final role walkthrough,
+recovery evidence and sign-off remain open. A failed or unavailable scenario
+cannot be signed off from a fixture result.
+
+## Review summary
+
+Refs #17, #18, #25–32. Review the scope above against SRS §§4–6 and 12–15.
+The candidate retains revision 0021, existing restricted logins, model
+assignments and the manual Mac Worker. Use the
+[owner walkthrough](PRODUCTION_PILOT.md#connected-acceptance-on-0021)
+after merge. Keep the issues open for connected acceptance.

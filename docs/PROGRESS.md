@@ -1,5 +1,25 @@
 # Progress
 
+**17 December 2026 · Pilot readiness · Local candidate**
+
+[Audit and evidence](FINAL_PRODUCTION_READINESS.md) · `fix/17-production-readiness`
+from 464f378. [#17](https://github.com/M7mdNassar/Balagh/issues/17), #18 and
+#25–32 remain In Progress on [Project 2](https://github.com/users/M7mdNassar/projects/2).
+
+- PR #42 was merged. Read-only checks found the matching Render release,
+  health and readiness 200, Supabase 0021, private media, all 145 vectors,
+  expected webhook and a stopped Mac Worker.
+- Protected paused assignments and reopening, revoked replaced tracking
+  sessions, paged citizen and library views, checked scope before hosted
+  dispatch and added seven-day citizen outcomes. One fewer transaction
+  in the synthetic citizen generation path. Production latency unmeasured.
+- Ten distinct focused backend cases passed using local fixtures. Type and
+  lint checks passed for affected code. Isolated Chrome verified bilingual
+  layouts and recovery paths with simulated responses.
+- Pending publication, owner deployment and manual start, then the two
+  cited replies and one synthetic lifecycle in the [runbook](PRODUCTION_PILOT.md#connected-acceptance-on-0021).
+  No Production changes, AI calls, migrations or re-indexing.
+
 **16 December 2026 · Connected acceptance · Local fixes pending publication**
 
 `fix/17-connected-acceptance` from `d406473`. Refs #17, #18, #25–#28 and #30
