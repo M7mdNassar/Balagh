@@ -225,13 +225,32 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
                 ).fetchone()
             version = move("ask_information", version, employee, reason="ما لون الباب؟")
             assert client.get(path).json()["status"] == "NEEDS_INFORMATION"
+            if state == "ACCEPTED":
+                admin = login("admin")
+                edit = {
+                    "department_id": str(department),
+                    "full_name": "Employee",
+                    "is_active": False,
+                }
+                account = f"/api/v1/staff/admin/accounts/{employee_id}"
+                assert client.patch(account, headers=admin, json=edit).status_code == 409
+                for replacement in (str(other[0]), employee_id):
+                    change = client.post(
+                        f"{path}/assignments",
+                        headers=admin,
+                        json={"employee_id": replacement, "reason": "Rotation", "version": version},
+                    )
+                    assert change.status_code == 200
+                    version = change.json()["version"]
+                    assert client.get(path).json()["status"] == "NEEDS_INFORMATION"
+                employee = login("employee")
             assert "الباب" in post(client, offset, text=f"/info {reference}")["text"]
             assert "الموظف" in post(client, offset + 1, text="أزرق")["text"]
             assert post(client, offset + 1, text="أزرق") == {"ok": True}
             version += 1
             detail = client.get(path).json()
             assert detail["status"] == state and detail["current_employee_id"] == employee_id
-            assert len(detail["assignments"]) == 3
+            assert len(detail["assignments"]) == 5
             with psycopg.connect(owner_dsn) as conn:
                 after = conn.execute(
                     "SELECT review_due_at,resolution_due_at,information_due_at "
@@ -293,7 +312,9 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
         )
         assert reopened.status_code == 200
         version = move("resolve", reopened.json()["version"], head, reason="Private second note.")
-        move("verify", version, head, reason="Private verification note.", public_summary="Fixed")
+        version = move(
+            "verify", version, head, reason="Private verification note.", public_summary="Fixed"
+        )
         assert client.get(path).json()["status"] == "CLOSED"
         public = client.get(citizen)
         assert public.json()["resolution"] == "Fixed" and "Private" not in public.text
@@ -301,6 +322,21 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
             client.post(citizen + "/feedback", headers=origin, json={"rating": 5}).status_code
             == 204
         )
+        admin = login("admin")
+        assert client.patch(account, headers=admin, json=edit).status_code == 204
+        assert (
+            client.post(
+                f"{path}/transitions",
+                headers=admin,
+                json={"version": version, "action": "reopen_closed", "reason": "Correction"},
+            ).status_code
+            == 409
+        )
+        assert [e["id"] for e in client.get(path + "/workflow").json()["replacements"]] == [
+            str(other[0])
+        ]
+        move("reopen_closed", version, admin, reason="Correction", replacement_id=str(other[0]))
+        assert client.get(path).json()["current_employee_id"] == str(other[0])
         submit_report(40, unclear=True)
 
     with psycopg.connect(owner_dsn) as conn:
@@ -321,7 +357,7 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
     assert sum("وصل ردك" in message for _, message in adapters.deliveries) == 2
     assert sum("تم قبول البلاغ" in message for _, message in adapters.deliveries) == 1
     with psycopg.connect(owner_dsn) as conn:
-        assert conn.execute("SELECT count(*) FROM report_assignments").fetchone() == (3,)
+        assert conn.execute("SELECT count(*) FROM report_assignments").fetchone() == (6,)
         assert conn.execute(
             "SELECT count(*) FROM audit_logs WHERE action='AUTO_CLOSED'"
         ).fetchone() == (1,)

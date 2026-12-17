@@ -797,6 +797,7 @@ type WorkflowAction = keyof ReturnType<typeof workflowLabels>
 type WorkflowOptions = {
   citizen_lifecycle?: boolean
   can_add_evidence?: boolean
+  replacements?: { id: string; full_name: string }[] | null
   pending_reopen?: { id: string; reason: string } | null
   version: number
   actions: WorkflowAction[]
@@ -822,6 +823,19 @@ function Workflow({
   const [notice, setNotice] = useState('')
   const [saveError, setSaveError] = useState('')
   const selected = data?.actions.includes(action as WorkflowAction) ? action : ''
+  const [decision, setDecision] = useState('')
+  const replacement = data?.replacements && (
+    <label>
+      {pick('الموظف السابق غير متاح. اختر موظفاً بديلاً', 'Previous assignee unavailable. Choose a replacement')}
+      <select required name="replacement" defaultValue="">
+        <option value="">{t('اختر موظفاً')}</option>
+        {data.replacements.map((entry) => (
+          <option key={entry.id} value={entry.id}>{entry.full_name}</option>
+        ))}
+      </select>
+      {!data.replacements.length && pick('لا يوجد موظف متاح في القسم.', 'No active employee in this department.')}
+    </label>
+  )
 
   async function submit(event: FormEvent<HTMLFormElement>, assignment: boolean) {
     event.preventDefault()
@@ -833,6 +847,7 @@ function Workflow({
       ? { employee_id: form.get('employee'), reason }
       : {
           action: selected,
+          replacement_id: form.get('replacement'),
           reason,
           department_id: form.get('department') || null,
           public_summary: form.get('public_summary') || null,
@@ -876,9 +891,11 @@ function Workflow({
           write(identity, {
             version: data.version,
             reason: form.get('reason'),
+            replacement_id: form.get('replacement'),
             approve: form.get('decision') === 'approve',
           }),
         )
+        setDecision('')
       } else {
         const file = form.get('file')
         if (!(file instanceof File) || !file.size || file.size > 5 * 1024 * 1024) {
@@ -934,6 +951,7 @@ function Workflow({
               </option>
             ))}
           </select>
+          {selected === 'reopen_closed' && replacement}
           {selected === 'accept' && (
             <label>
               {t('القسم المسؤول')}{' '}
@@ -1025,11 +1043,13 @@ function Workflow({
           <p>{data.pending_reopen.reason}</p>
           <label>
             {t('القرار')}
-            <select name="decision">
+            <select name="decision" required value={decision} onChange={(e) => setDecision(e.target.value)}>
+              <option value="">{pick('اختر القرار', 'Choose a decision')}</option>
               <option value="approve">{t('الموافقة')}</option>
               <option value="decline">{t('الرفض')}</option>
             </select>
           </label>
+          {decision === 'approve' && replacement}
           <label>
             {t('سبب القرار الداخلي')}
             <textarea name="reason" required maxLength={600} />

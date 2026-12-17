@@ -66,6 +66,11 @@ async def audit(
 
 
 async def department_exists(conn: AsyncConnection[DictRow], actor: Actor, department: UUID) -> None:
+    # Share the catalog lock with deactivation through the account write.
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+        (f"department:{actor.municipality_id}",),
+    )
     row = await (
         await conn.execute(
             "SELECT 1 FROM departments WHERE municipality_id=%s AND id=%s AND is_active",
@@ -174,7 +179,8 @@ async def edit_account(target: UUID, body: EditStaff, request: Request, service:
             active = await (
                 await conn.execute(
                     """SELECT 1 FROM reports WHERE municipality_id=%s AND current_employee_id=%s
-                   AND status IN ('ACCEPTED','IN_PROGRESS','RESOLVED') LIMIT 1""",
+                   AND status IN ('ACCEPTED','IN_PROGRESS','RESOLVED','NEEDS_INFORMATION')
+                   LIMIT 1""",
                     (actor.municipality_id, target),
                 )
             ).fetchone()
