@@ -49,7 +49,8 @@ class Vision(Protocol):
 
 class Telegram(Protocol):
     async def download(self, file_id: str, limit: int) -> bytes: ...
-    async def send(self, recipient: int, text: str) -> int: ...
+    async def typing(self, recipient: int) -> None: ...
+    async def send(self, recipient: int, text: str, *, cited: bool = False) -> int: ...
     async def acknowledge_callback(self, callback_id: str) -> None: ...
 
 
@@ -116,6 +117,49 @@ class Delivery(BaseModel):
     message_id: int
 
 
+def answer_message(text: str) -> dict[str, object]:
+    """Format a validated answer separately from its server-generated source list."""
+    parts = re.split(r"(\n\n(?:المصادر|Sources)\n)", text)
+    if len(parts) < 3:
+        return {"text": text}
+    body, heading, references = "".join(parts[:-2]), parts[-2], parts[-1]
+    entities: list[dict[str, object]] = []
+    output: list[str] = []
+    offset = 0
+
+    def append(value: str, bold: bool = False) -> None:
+        nonlocal offset
+        units = len(value.encode("utf-16-le")) // 2
+        if bold and value.strip() and len(entities) < 80:
+            entities.append({"type": "bold", "offset": offset, "length": units})
+        output.append(value)
+        offset += units
+
+    for line in body.splitlines():
+        title = bool(re.match(r"^#{1,6}\s+", line.strip()))
+        line = re.sub(r"^#{1,6}\s+", "", line.strip())
+        line = re.sub(r"^[-*+]\s+", "• ", line)
+        line = re.sub(r"^>\s*", "› ", line)
+        line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
+        for i, run in enumerate(
+            re.split(r"(\*\*[^*]+\*\*|__[^_]+__|\x60[^\x60]+\x60|\*[^*]+\*)", line)
+        ):
+            if i % 2:
+                trim = 2 if run.startswith(("**", "__")) else 1
+                append(run[trim:-trim], True)
+            else:
+                append(run, title)
+        append("\n")
+    append("\n")
+    append(heading.strip(), True)
+    append("\n" + references)
+    return {
+        "text": "".join(output),
+        "entities": entities,
+        "link_preview_options": {"is_disabled": True},
+    }
+
+
 class TelegramAPI:
     def __init__(self, client: http.AsyncClient, token: str) -> None:
         self.client = client
@@ -151,9 +195,15 @@ class TelegramAPI:
             raise AdapterError("invalid_telegram_file", transient=False)
         return await read_bounded(self.client, f"{self.files}/{info.file_path}", limit)
 
-    async def send(self, recipient: int, text: str) -> int:
+    async def typing(self, recipient: int) -> None:
+        await self._request("sendChatAction", {"chat_id": recipient, "action": "typing"})
+
+    async def send(self, recipient: int, text: str, *, cited: bool = False) -> int:
+        payload: dict[str, object] = {"chat_id": recipient, "text": text}
+        if cited:
+            payload.update(answer_message(text))
         try:
-            result = await self._request("sendMessage", {"chat_id": recipient, "text": text})
+            result = await self._request("sendMessage", payload)
             return Delivery.model_validate(result).message_id
         except ValidationError:
             raise AdapterError("invalid_telegram_response") from None
