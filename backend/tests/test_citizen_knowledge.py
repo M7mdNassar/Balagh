@@ -354,6 +354,42 @@ def test_public_knowledge_scope_and_recovery(
             conn.execute("SELECT title FROM knowledge_documents")
 
 
+@pytest.mark.parametrize(
+    ("question", "section", "guidance"),
+    [
+        ("كيف أشتكي؟", "الشكاوى", "اذكر موقع المشكلة ووصفها."),
+        ("كيف بَشتكي؟", "تقديم شكوى", "اذكر موقع المشكلة ووصفها."),
+        ("شو أعمل إذا المي مقطوعة؟", "انقطاع المياه", "حدد وقت البداية والحي والشارع."),
+        ("انقطعت الميّة", "انقطاع المياه", "حدد وقت البداية والحي والشارع."),
+    ],
+)
+def test_citizen_dialect_requires_relevant_literal_evidence(
+    question: str, section: str, guidance: str
+) -> None:
+    from balagh.knowledge.service import citizen_search_text, select_answer, source_passages, topics
+
+    row = dict(
+        content=f"دليل › {section}\n{guidance}\n\nدليل › الطرق\nحدد مكان الحفرة.",
+        document_id=uuid4(),
+        ordinal=0,
+        title="دليل",
+        document_title="دليل",
+        verification="GENERAL_GUIDANCE",
+    )
+    terms = topics(citizen_search_text(question))
+    spans = source_passages([row])
+    assert terms & topics(row["content"])
+    for selected in (1, 2):
+        answer = select_answer(json.dumps({"answer": guidance, "evidence": [selected]}), spans)
+        text, ids = Knowledge._cited_answer(answer, [row], terms)
+        if selected == 1:
+            assert ids == [row["document_id"]] and section in text and guidance in text
+        else:
+            assert (text, ids) == (unavailable(), [])
+    unrelated = topics(citizen_search_text("ما شروط منحة لدراسة الفيزياء في كندا؟"))
+    assert unrelated and not unrelated & topics(row["content"])
+
+
 def test_citations_use_full_quote_to_distinguish_sections() -> None:
     from uuid import uuid4
 
