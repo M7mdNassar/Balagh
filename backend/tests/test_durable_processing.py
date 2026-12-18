@@ -52,7 +52,10 @@ class LocalAdapters:
         assert len(value) <= limit
         return value
 
-    async def send(self, recipient: int, text: str) -> int:
+    async def typing(self, recipient: int) -> None:
+        pass
+
+    async def send(self, recipient: int, text: str, *, cited: bool = False) -> int:
         if self.send_failure:
             raise AdapterError("rate_limited", retry_after=600)
         self.deliveries.append((recipient, text))
@@ -324,6 +327,15 @@ def test_voice_images_and_atomic_submission(
         assert "رسالة واحدة" in edit["text"]
         corrected = post(client, 6, text="  توجد حفرة كبيرة أمام المدرسة  ")
         assert "أمام المدرسة" in corrected["text"]
+        quote = corrected["entities"][0]
+        assert quote["type"] == "blockquote"
+        start = quote["offset"] * 2
+        assert (
+            corrected["text"]
+            .encode("utf-16-le")[start : start + 2 * quote["length"]]
+            .decode("utf-16-le")
+            == "  توجد حفرة كبيرة أمام المدرسة  "
+        )
         assert action(corrected, "voice:") != action(voice, "voice:")
         stale = post(client, 7, button=action(voice, "voice:"))
         assert "لا يخص المسودة الحالية" in stale["text"] and "أمام المدرسة" in stale["text"]
@@ -343,7 +355,13 @@ def test_voice_images_and_atomic_submission(
             mock.setattr(runtime.intake.jobs, "reconcile_images", interrupted_enqueue)
             with ThreadPoolExecutor(max_workers=2) as pool:
                 replies = list(pool.map(lambda n: post(client, n, button=confirm), (15, 16)))
-            assert any("تم حفظ البلاغ" in reply["text"] for reply in replies)
+            saved = [reply for reply in replies if "تم حفظ البلاغ" in reply["text"]]
+            assert len(saved) == 1
+            code = saved[0]["entities"][0]
+            assert code["type"] == "code"
+            assert saved[0]["text"][code["offset"] : code["offset"] + code["length"]].startswith(
+                "BLG-"
+            )
         assert post(client, 15, button=confirm) == {"ok": True}
 
     with psycopg.connect(make_conninfo(**postgres)) as connection:
@@ -563,11 +581,21 @@ def test_job_claim_recovery_dead_letter_and_worker(
 
 
 def test_inflight_voice_replay_cannot_replace_a_newer_draft_step(
-    postgres: dict[str, str], services: tuple[Runtime, LocalAdapters]
+    postgres: dict[str, str],
+    services: tuple[Runtime, LocalAdapters],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    runtime, _ = services
+    runtime, adapters = services
     started = Event()
     release = Event()
+    progress = Event()
+
+    async def failed_indicator(recipient: int) -> None:
+        assert recipient == 42
+        progress.set()
+        raise AdapterError("rate_limited")
+
+    monkeypatch.setattr(adapters, "typing", failed_indicator)
 
     class PausingASR:
         async def transcribe(self, audio: Media) -> MediaResult:
@@ -582,6 +610,7 @@ def test_inflight_voice_replay_cannot_replace_a_newer_draft_step(
         original = pool.submit(post, client, 4, voice=voice)
         try:
             assert started.wait(5)
+            assert progress.wait(3)
             replay = client.post(WEBHOOK, headers=HEADERS, json=telegram_update(4, voice=voice))
             assert replay.status_code == 503
             newer = post(client, 5, text="مشكلة مياه قرب المدرسة")

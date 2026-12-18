@@ -1,5 +1,30 @@
 # Progress
 
+**18 December 2026 · Telegram and AI review experience · Local candidate**
+
+PR scope for `feature/17-pilot-ai-experience` from b375335 (merged PR #44).
+Refs [#17](https://github.com/M7mdNassar/Balagh/issues/17), #18, #25, #26,
+#28–30, In Progress on [Project 2](https://github.com/users/M7mdNassar/projects/2).
+SRS §§4.1, 4.8–4.9, NFR-1, NFR-7–10 and NFR-16.
+
+- Combined draft transitions with expiry renewal and moved attachments with
+  initial history in one statement. Added best-effort media progress, verbatim
+  transcript quoting, copyable references and formatted Telegram answers.
+- Kept the same models and provider call count. Triage can return a bounded
+  summary. Staff can compare suggestions with evidence, see uncertainty,
+  follow citations and distinguish unavailable results from abstentions.
+- Nine focused backend scenarios passed with synthetic inputs, including
+  private-socket PostgreSQL 17. Two concurrent confirmation requests took
+  21 and 25 ms locally with mock Telegram. This is not a production latency
+  measurement. Previous live retrieval evidence applies to the earlier prompt.
+- Isolated Chrome verified report review, staff guidance and monitoring at
+  390, 820 and 1366 px in both languages. A pending-to-complete analysis used
+  one suggestions request, refreshed caption metadata and fetched the successful
+  image once. A simulated forbidden refresh hid stale actions. Targeted Ruff,
+  mypy, ESLint, TypeScript and the Vite production build passed.
+- Pending owner review and [connected acceptance](PRODUCTION_PILOT.md#connected-acceptance-on-0021).
+  No changes to the live services, models, permissions, database or knowledge index.
+
 **18 December 2026 · Citizen evidence and page width · Local candidate**
 
 `fix/25-citizen-evidence-and-overflow` from 9535063. Refs

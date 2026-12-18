@@ -8,6 +8,36 @@ import pytest
 from balagh.processing.adapters import AdapterError, Media, SupabaseStorage, TelegramAPI
 
 
+def test_answer_entities_and_progress_do_not_interpret_html() -> None:
+    async def respond(request: http.Request) -> http.Response:
+        payload = json.loads(request.content)
+        if request.url.path.endswith("/sendChatAction"):
+            assert payload == {"chat_id": 42, "action": "typing"}
+            return http.Response(200, json={"ok": True, "result": True})
+        assert "parse_mode" not in payload
+        assert (
+            payload["text"] == "المياه\n• 🚰 أبلغ <b>هنا</b>\n\nالمصادر\n• https://example.org/a__b"
+        )
+        encoded = payload["text"].encode("utf-16-le")
+        assert [
+            encoded[2 * e["offset"] : 2 * (e["offset"] + e["length"])].decode("utf-16-le")
+            for e in payload["entities"]
+        ] == ["المياه", "أبلغ", "المصادر"]
+        return http.Response(200, json={"ok": True, "result": {"message_id": 7}})
+
+    async def run() -> None:
+        async with http.AsyncClient(transport=http.MockTransport(respond)) as client:
+            telegram = TelegramAPI(client, "fixture")
+            await telegram.typing(42)
+            await telegram.send(
+                42,
+                "## المياه\n- 🚰 **أبلغ** <b>[هنا](javascript:test)</b>\n\nالمصادر\n• https://example.org/a__b",
+                cited=True,
+            )
+
+    asyncio.run(run())
+
+
 def test_upstream_requests_and_bounded_download() -> None:
     requests: list[http.Request] = []
 

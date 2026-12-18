@@ -114,9 +114,16 @@ class LocationKeyboard(BaseModel):
     one_time_keyboard: Literal[True] = True
 
 
+class TextEntity(BaseModel):
+    type: Literal["bold", "blockquote", "code"]
+    offset: int
+    length: int
+
+
 class Prompt(BaseModel):
     method: Literal["sendMessage", "editMessageText"] = "sendMessage"
     chat_id: int
     message_id: int | None = None
     text: str = Field(max_length=4096)
     reply_markup: Keyboard | LocationKeyboard | None = None
+    entities: list[TextEntity] | None = None

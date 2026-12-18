@@ -391,8 +391,11 @@ class Analysis:
             return
         inputs = analysis["snapshot"] or {}
         providers = {"policy": policy} if policy else {}
+        summary = None
         for node in successful:
             result = node["structured_result"]
+            if node["agent_name"] == "triage":
+                summary = result.get("summary")
             providers[node["agent_name"]] = {
                 "provider": result["provider"],
                 "model": result["model"],
@@ -436,7 +439,16 @@ class Analysis:
             """,
             (
                 status,
-                "تعذر وصف صورة أو أكثر" if inputs.get("missing_images") else None,
+                "\n".join(
+                    filter(
+                        None,
+                        (
+                            summary,
+                            "تعذر وصف صورة أو أكثر" if inputs.get("missing_images") else None,
+                        ),
+                    )
+                )
+                or None,
                 analysis_id,
             ),
         )

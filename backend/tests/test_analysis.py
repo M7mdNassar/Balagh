@@ -65,6 +65,46 @@ def seed_report(connection: psycopg.Connection, *, with_image: bool = False) -> 
     return tenant, report
 
 
+def test_hosted_triage_uses_scoped_evidence_and_existing_call() -> None:
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from balagh.analysis.contracts import Category, ImageEvidence
+    from balagh.analysis.groq import GroqReview
+    from balagh.processing.groq import ANALYSIS_MODEL
+
+    category = Category(id=uuid4(), name="طرق", departments={uuid4(): "الأشغال"})
+    image = ImageEvidence(id=uuid4(), description="حفرة")
+    snapshot = Snapshot(
+        report_id=uuid4(),
+        municipality_id=uuid4(),
+        category_id=category.id,
+        categories=[category],
+        images=[image],
+        description="حفرة في الشارع",
+        priority=None,
+        area=None,
+        location_text=None,
+        location_confidence=None,
+        latitude=None,
+        longitude=None,
+    )
+    model = AsyncMock()
+    model.structured.return_value = (
+        '{"summary":"حفرة في الشارع","suggestions":[{"kind":"DEPARTMENT","value":"d1",'
+        '"reason":"تحقق من عمق الحفرة","evidence":["image:1"],"uncertainty":"HIGH"}]}'
+    )
+    result = asyncio.run(GroqReview(model).triage(snapshot))
+    model.structured.assert_awaited_once()
+    call = model.structured.await_args.kwargs
+    assert call["model"] == ANALYSIS_MODEL and str(image.id) not in str(call["content"])
+    assert result.summary == snapshot.description
+    assert result.suggestions[0].evidence == [f"image:{image.id}"]
+    model.structured.return_value = model.structured.return_value.replace("image:1", "image:2")
+    with pytest.raises(AdapterError):
+        asyncio.run(GroqReview(model).triage(snapshot))
+
+
 def test_analysis_revision_round_trip(postgres: dict[str, str]) -> None:
     run_migration(postgres, "upgrade", "0002")
     assert "CREATE TABLE public.ai_analyses" in run_migration(
@@ -88,7 +128,9 @@ class FailingPriority(FixtureModel):
 
     async def triage(self, snapshot: Snapshot) -> Result:
         self.triage_calls += 1
-        return await super().triage(snapshot)
+        result = await super().triage(snapshot)
+        result.summary = "حفرة في الطريق"
+        return result
 
     async def priority(self, snapshot: Snapshot) -> Result:
         self.priority_calls += 1
@@ -143,7 +185,10 @@ def test_worker_recovers_partial_analyses_without_repeating_success(
     asyncio.run(check())
     assert model.triage_calls == 1 and model.priority_calls == 3
     with psycopg.connect(dsn) as connection:
-        assert connection.execute("SELECT status FROM ai_analyses").fetchone() == ("PARTIAL",)
+        assert connection.execute("SELECT status,summary_text FROM ai_analyses").fetchone() == (
+            "PARTIAL",
+            "حفرة في الطريق\nتعذر وصف صورة أو أكثر",
+        )
         assert connection.execute("SELECT status,priority FROM reports").fetchone() == (
             "SUBMITTED",
             None,

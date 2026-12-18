@@ -62,6 +62,7 @@ class Suggestion(BaseModel):
 class Result(BaseModel):
     model_config = ConfigDict(extra="forbid")
     suggestions: list[Suggestion] = Field(max_length=2)
+    summary: str | None = Field(default=None, max_length=320, pattern=r"^[^\x00]*$")
     provider: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
     model: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_./:-]+$")
 

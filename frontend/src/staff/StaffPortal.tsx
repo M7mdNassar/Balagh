@@ -8,6 +8,7 @@ import Analytics from './Analytics'
 import Library from './Library'
 import Admin from './Admin'
 import Gallery from './Gallery'
+import Guidance from './Guidance'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
@@ -552,11 +553,26 @@ function Review({
   const requestKey = useRef<string | null>(null)
   const base = `/staff/reports/${reportId}`
   const analysis = useResource<AnalysisList>(`${base}/analysis`, revision)
-  const latest = analysis.data?.analyses[0]
-  const selected = analysis.data?.analyses.find((item) => item.analysis_version === version) ?? latest
+  // A failed refresh can leave an earlier authorized result in the query cache.
+  const analyses = analysis.error ? undefined : analysis.data?.analyses
+  const latest = analyses?.[0]
+  const selected = analyses?.find((item) => item.analysis_version === version) ?? latest
+  const cache = useQueryClient()
+  const awaitingImages = useRef<string | null>(null)
+  useEffect(() => {
+    const key = base + '/' + latest?.analysis_version
+    if (latest?.status === 'PENDING' && attachments.some((a) => a.media_type === 'IMAGE' && !a.image_description)) {
+      awaitingImages.current = key
+    } else if (latest && latest.status !== 'PENDING' && awaitingImages.current === key) {
+      // Captions live on report detail. Keep the existing image URLs and reload metadata once.
+      awaitingImages.current = null
+      void cache.invalidateQueries({ queryKey: ['staff', base], exact: true })
+    }
+  }, [attachments, base, cache, latest])
+  const [decisionRevision, refreshDecisions] = useState(0)
   const findings = useResource<Suggestion[]>(
-    selected ? `${base}/suggestions?version=${selected.analysis_version}` : null,
-    revision,
+    selected && selected.status !== 'PENDING' ? `${base}/suggestions?version=${selected.analysis_version}` : null,
+    decisionRevision,
   )
   const availability = analysis.data?.availability
   const notices: Record<string, string> = {
@@ -620,12 +636,14 @@ function Review({
     } catch (failure) {
       setError(message(failure))
     } finally {
-      setRevision((current) => current + 1)
+      refreshDecisions((current) => current + 1)
       setBusy(false)
     }
   }
 
-  const items = findings.data?.filter((item) => item.analysis_version === selected?.analysis_version) ?? []
+  const items = findings.error
+    ? []
+    : findings.data?.filter((item) => item.analysis_version === selected?.analysis_version) ?? []
   return (
     <section className="staff-card">
       <div className="staff-heading">
@@ -641,11 +659,16 @@ function Review({
       {feedback && <p role="status">{feedback}</p>}
       {(error || analysis.error || findings.error) && (
         <p role="alert" className="staff-error">
-          {error || analysis.error || findings.error}
+          {error || analysis.error || findings.error}{' '}
+          {(analysis.error || findings.error) && (
+            <button type="button" onClick={analysis.error ? analysis.retry : findings.retry}>
+              {t('إعادة المحاولة')}
+            </button>
+          )}
         </p>
       )}
       {availability && notices[availability] && <p role="status">{notices[availability]}</p>}
-      {(poll || (availability && notices[availability])) && (
+      {!analysis.error && (poll || (availability && notices[availability])) && (
         <button type="button" onClick={analysis.retry}>
           {pick('تحديث الحالة', 'Refresh status')}
         </button>
@@ -667,7 +690,13 @@ function Review({
             ))}
           </select>
           <p role="status">{label(selected.status === 'PENDING' ? selected.job_status : selected.status)}</p>
-          {selected.summary_text && <p>{selected.summary_text}</p>}
+          {selected.summary_text && (
+            <div className="answer-panel">
+              <h3>{pick('ملخص آلي للمراجعة', 'AI summary for review')}</h3>
+              <Guidance text={selected.summary_text} />
+              <a href="#report-description">{pick('قارن بوصف المواطن', 'Compare with the citizen’s description')}</a>
+            </div>
+          )}
           {selected.sources?.length ? (
             <section>
               <h3>
@@ -689,9 +718,7 @@ function Review({
                         : pick('داخلي', 'Internal')}{' '}
                     · <bdi>{s.title}</bdi> · {pick('المقطع', 'Passage')} {s.ordinal + 1}
                   </summary>
-                  <blockquote dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
-                    {s.content}
-                  </blockquote>
+                  <blockquote><Guidance text={s.content} /></blockquote>
                 </details>
               ))}
             </section>
@@ -705,11 +732,11 @@ function Review({
               </p>
             )
           )}
-          <ul className="staff-agents">
+          <ul className="staff-agents" aria-label={pick('خطوات التحليل', 'Analysis steps')}>
             {selected.agents.map((agent) => (
-              <li key={agent.name}>
-                {label(agent.name)} · {label(agent.status)} {t('· المحاولات:')} {agent.attempts}{' '}
-                {agent.error && pick('· تعذّر إكمال الخطوة', '· Could not complete this step')}
+              <li key={agent.name} data-state={agent.status}>
+                <strong>{label(agent.name)}</strong> · {label(agent.status)}
+                {agent.attempts > 1 && <> {t('· المحاولات:')} {agent.attempts}</>}
               </li>
             ))}
           </ul>
@@ -719,15 +746,23 @@ function Review({
               <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={800} />
             </label>
           )}
+          {!!items.length && (
+            <p className="scope-note">
+              {pick('راجع الأدلة قبل اتخاذ أي قرار. لا تُطبّق التوصيات تلقائياً.', 'Check the evidence before deciding. Suggestions require human review.')}
+            </p>
+          )}
           {items.map((item) => (
             <article key={item.id} className="staff-suggestion">
               <div className="staff-heading">
                 <h3>
                   {label(item.suggestion_type)}: {label(item.value_label)}
                 </h3>
-                <span>{label(item.status)}</span>
+                <span className="status-pill">{label(item.status)}</span>
               </div>
-              <p>{item.reason}</p>
+              <span className="uncertainty" data-level={item.uncertainty}>
+                {t('عدم اليقين:')} {label(item.uncertainty)}
+              </span>
+              <Guidance text={item.reason} />
               {item.suggestion_type !== 'LOCATION' &&
                 selected.sources?.map((s, i) => (
                   <a
@@ -738,16 +773,21 @@ function Review({
                     {pick('قارن بالمصدر', 'Compare with source')} · <bdi>{s.title}</bdi> §{s.ordinal + 1}{' '}
                   </a>
                 ))}
-              <p>
-                {t('عدم اليقين:')} {label(item.uncertainty)} {t('· الأدلة:')}{' '}
-                {item.evidence
-                  .map((ref) =>
-                    ref.startsWith('image:')
-                      ? `${pick('وصف الصورة', 'Image description')} ${attachments.find((attachment) => attachment.id === ref.slice(6))?.display_order ?? '—'}`
-                      : label(ref),
-                  )
-                  .join('، ')}
-              </p>
+              <div className="evidence-links">
+                <strong>{pick('الأدلة', 'Evidence')}</strong>
+                {item.evidence.map((ref, index) => {
+                  const image = attachments.find((a) => 'image:' + a.id === ref)
+                  if (image) {
+                    return <a key={index} href={'#attachment-' + image.id}>
+                      {pick('الصورة', 'Photo')} {image.display_order}
+                    </a>
+                  }
+                  const target = ref === 'description' ? '#report-description' : '#report-facts'
+                  return ref.startsWith('image:')
+                    ? <span key={index}>{pick('صورة غير متاحة', 'Photo unavailable')}</span>
+                    : <a key={index} href={target}>{label(ref)}</a>
+                })}
+              </div>
               {item.decided_by && (
                 <p>
                   {item.decided_by} · {item.decided_at && date(item.decided_at)}
@@ -773,7 +813,12 @@ function Review({
               </div>
             </article>
           ))}
-          {selected.status !== 'PENDING' && !items.length && <p>{t('لا توجد توصيات لهذه النسخة.')}</p>}
+          {selected.status !== 'PENDING' && !findings.error && !findings.data && (
+            <p role="status">{pick('جارٍ تحميل التوصيات…', 'Loading recommendations…')}</p>
+          )}
+          {!findings.error && findings.data && selected.status !== 'FAILED' && !items.length && (
+            <p>{t('لا توجد توصيات لهذه النسخة.')}</p>
+          )}
         </>
       )}
     </section>
@@ -1272,7 +1317,7 @@ function Detail({
             {pick('أولوية حرجة · تتطلب متابعة عاجلة', 'Critical priority · urgent follow-up required')}
           </p>
         )}
-        <dl className="staff-facts">
+        <dl id="report-facts" tabIndex={-1} className="staff-facts">
           {data.workflow_enabled &&
             ['SUBMITTED', 'UNDER_REVIEW'].includes(data.status) &&
             data.review_due_at && (
@@ -1324,7 +1369,7 @@ function Detail({
         </dl>
         <ReportMap key={reportId} reports={data} />
         <h2>{data.input_method === 'VOICE' ? t('التفريغ الصوتي المؤكد') : t('وصف المواطن')}</h2>
-        <p className="staff-original" dir="auto">
+        <p id="report-description" tabIndex={-1} className="staff-original" dir="auto">
           {data.description}
         </p>
         {data.attachments.length > 0 && (

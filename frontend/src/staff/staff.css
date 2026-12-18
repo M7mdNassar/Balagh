@@ -689,3 +689,52 @@
 .trends details {overflow:auto}
 .scope-note {padding:.7rem;border-radius:.6rem;background:var(--mint)}
 @media(prefers-reduced-motion:no-preference){.pair i{transition:height .18s ease}}
+
+.guidance {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.85;
+}
+.guidance > * + * { margin-block-start: .5rem }
+.guidance h4 { font-size: 1.06rem; color: var(--teal-hover); font-weight: 700 }
+.guidance :is(ol, ul) { padding-inline-start: 1.4rem }
+.guidance ol { list-style: decimal }
+.guidance ul { list-style: disc }
+.guidance li::marker { color: var(--teal); font-weight: 700 }
+.answer-panel, .image-observation {
+  padding: 1rem;
+  margin-block: .8rem;
+  background: #eff8f6;
+  border-inline-start: .25rem solid var(--teal);
+  border-radius: .65rem;
+}
+.image-observation { font-size: .93rem; padding: .75rem; margin: 0 }
+.answer-panel > h3 { margin-block: 0 .4rem }
+.answer-panel .guidance { margin-block-end: .65rem }
+.staff-agents, .evidence-links { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem }
+.staff-agents { list-style: none; padding: 0; font-size: .9rem; margin-block: 1rem }
+.staff-agents li, .uncertainty, .evidence-links a {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  padding: .35rem .65rem;
+  overflow-wrap: anywhere;
+}
+.staff-agents li[data-state='SUCCEEDED'] { color: var(--teal-hover); background: var(--mint) }
+.staff-suggestion .guidance, .evidence-links { margin-block: .8rem }
+.uncertainty { display: inline-block; font-size: .9rem; margin-block-start: .45rem }
+.uncertainty[data-level='HIGH'], .guidance-warning {
+  color: #844008;
+  background: #fff3de;
+  border-inline-start: .25rem solid #b55b21;
+  padding: .5rem .8rem;
+}
+.reply-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .65rem }
+.reply-counts > div { border-radius: .7rem; padding: .75rem; background: var(--paper) }
+.reply-counts dd { color: inherit; font-size: 1.45rem; font-weight: 700 }
+.reply-counts [data-alert='true'], .staff-agents li[data-state='FAILED'] { color: #952c20; background: #fff1ed }
+.staff-main :is(.attachment, blockquote, .staff-original, .staff-facts, details):target {
+  scroll-margin-block: 1.2rem;
+  outline: 2px solid var(--teal);
+  outline-offset: 3px;
+}

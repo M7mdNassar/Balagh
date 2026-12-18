@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import Guidance from './Guidance'
 import { direction, pick } from '../i18n'
 import { privateResponse, type Attachment } from './api'
 
@@ -113,7 +114,7 @@ export default function Gallery({ report, attachments }: { report: string; attac
           group.length > 0 && (
             <div key={kind} className="media-grid">
               {group.map((a) => (
-                <div className="attachment" key={a.id}>
+                <div className="attachment" id={'attachment-' + a.id} tabIndex={-1} key={a.id}>
                   {!loaded[a.id] ? (
                     placeholder(a.id)
                   ) : kind === 'AUDIO' ? (
@@ -130,9 +131,10 @@ export default function Gallery({ report, attachments }: { report: string; attac
                   )}
                   <strong>{caption(a)}</strong>
                   {a.image_description && (
-                    <p dir="auto">
-                      {pick('وصف آلي', 'AI description')} · {a.image_description}
-                    </p>
+                    <div className="image-observation">
+                      <strong>{pick('ملاحظة آلية · تحقّق من الصورة', 'AI observation · Check the image')}</strong>
+                      <Guidance text={a.image_description} />
+                    </div>
                   )}
                 </div>
               ))}

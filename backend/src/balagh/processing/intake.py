@@ -37,6 +37,7 @@ from balagh.processing.telegram import (
     LocationButton,
     LocationKeyboard,
     Prompt,
+    TextEntity,
 )
 from balagh.processing.usage import execution
 from balagh.report_lifecycle import audit_report, change_status, information_fields
@@ -239,16 +240,16 @@ class Intake:
     ) -> None:
         await connection.execute(
             """
-            UPDATE telegram_conversations SET state = %s, active_draft_id = %s,
-                updated_at = clock_timestamp() WHERE citizen_id = %s
+            WITH changed AS (
+                UPDATE telegram_conversations SET state = %s, active_draft_id = %s,
+                    updated_at = clock_timestamp() WHERE citizen_id = %s
+                RETURNING active_draft_id
+            )
+            UPDATE report_drafts SET expires_at = now() + interval '30 minutes'
+            FROM changed WHERE id = changed.active_draft_id
             """,
             (state, draft_id, citizen_id),
         )
-        if draft_id:
-            await connection.execute(
-                "UPDATE report_drafts SET expires_at = now() + interval '30 minutes' WHERE id = %s",
-                (draft_id,),
-            )
 
     async def _end(
         self,
@@ -428,9 +429,22 @@ class Intake:
             if self.citizen_rag_enabled and state != "AWAITING_VOICE_CONFIRM":
                 buttons.append(Button(text=(tr("اسأل البلدية")), callback_data="ask"))
             button((tr("إلغاء البلاغ")), "cancel")
+        prefix = f"{notice}\n\n" if notice else ""
+        entities = None
+        if state == "AWAITING_VOICE_CONFIRM" and draft["description"]:
+            # Quote the exact editable text. Telegram offsets count UTF-16 units.
+            before = prefix + titles[state] + "\n"
+            entities = [
+                TextEntity(
+                    type="blockquote",
+                    offset=len(before.encode("utf-16-le")) // 2,
+                    length=len(draft["description"].encode("utf-16-le")) // 2,
+                )
+            ]
         return Prompt(
             chat_id=recipient,
-            text=f"{notice}\n\n{text}" if notice else text,
+            text=prefix + text,
+            entities=entities,
             reply_markup=Keyboard(inline_keyboard=[[item] for item in buttons])
             if buttons
             else None,
@@ -461,12 +475,26 @@ class Intake:
                 await self._complete(connection, event, token)
         if work:
             try:
-                return await self._handle_media(event, token, citizen_id, work), None
+                progress = asyncio.create_task(self._media_progress(event.sender.id))
+                try:
+                    return await self._handle_media(event, token, citizen_id, work), None
+                finally:
+                    progress.cancel()
+                    await asyncio.gather(progress, return_exceptions=True)
             except (DatabaseError, UpdateBusy):
                 # A failed request can be retried. The token prevents clearing another claim.
                 await self._relinquish(event, token)
                 raise
         return prompt, report_id
+
+    async def _media_progress(self, recipient: int) -> None:
+        # One transient indicator only for slow uploads and transcription.
+        await asyncio.sleep(0.7)
+        try:
+            async with asyncio.timeout(1):
+                await self.telegram.typing(recipient)
+        except (TimeoutError, AdapterError):
+            pass
 
     async def enqueue_report_images(self, report_id: UUID) -> None:
         try:
@@ -1017,7 +1045,8 @@ class Intake:
             report_id = await self._submit(connection, draft)
             if report_id:
                 reference = report_reference(report_id)
-                text = tr("تم حفظ البلاغ. الرقم المرجعي: ") + f"{reference}"
+                prefix = tr("تم حفظ البلاغ. الرقم المرجعي: ")
+                text = prefix + reference
                 text += (
                     (tr("\nالبلاغ بانتظار البلدية. احتفظ بالرقم للمتابعة."))
                     if draft["latitude"] is not None or draft["area"]
@@ -1032,6 +1061,13 @@ class Intake:
                 return Prompt(
                     chat_id=recipient,
                     text=text,
+                    entities=[
+                        TextEntity(
+                            type="code",
+                            offset=len(prefix.encode("utf-16-le")) // 2,
+                            length=len(reference),
+                        )
+                    ],
                     reply_markup=Keyboard(
                         inline_keyboard=(
                             [
@@ -1388,23 +1424,21 @@ class Intake:
             )
         await connection.execute(
             """
-            INSERT INTO report_status_history
-                (municipality_id,report_id,new_status,actor_type,citizen_visible)
-            VALUES (%s,%s,%s,'SYSTEM',true)
-            """,
-            (self.municipality_id, report_id, status),
-        )
-        await connection.execute(
-            """
+            WITH initial_history AS (
+                INSERT INTO report_status_history
+                    (municipality_id,report_id,new_status,actor_type,citizen_visible)
+                VALUES (%s,%s,%s,'SYSTEM',true)
+            ), moved AS (
+                DELETE FROM draft_attachments WHERE draft_id = %s
+                RETURNING id,municipality_id,storage_path,media_type,mime_type,
+                          file_size,display_order
+            )
             INSERT INTO report_attachments
                 (id,municipality_id,report_id,storage_path,media_type,mime_type,file_size,display_order)
             SELECT id,municipality_id,%s,storage_path,media_type,mime_type,file_size,display_order
-            FROM draft_attachments WHERE draft_id = %s
+            FROM moved
             """,
-            (report_id, draft["id"]),
-        )
-        await connection.execute(
-            "DELETE FROM draft_attachments WHERE draft_id = %s", (draft["id"],)
+            (self.municipality_id, report_id, status, draft["id"], report_id),
         )
         await self._set_state(connection, draft["citizen_id"], "IDLE", None)
         await connection.execute("DELETE FROM report_drafts WHERE id = %s", (draft["id"],))

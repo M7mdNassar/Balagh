@@ -131,14 +131,19 @@ export default function AiControls({ identity }: { identity: Identity }) {
           {worker?.questions_7d && (
             <section className="scope-note">
               <h3>{pick('إجابات المواطنين خلال ٧ أيام حتى آخر اتصال', 'Citizen replies in the seven days before check-in')}</h3>
-              <p>
-                {pick('أُرسلت بمصادر', 'Sent with sources')} {worker.questions_7d.cited} ·{' '}
-                {pick('ردّ بعدم كفاية الأدلة', 'Abstained')} {worker.questions_7d.abstained}
-              </p>
-              <p>
-                {pick('تعذّر الإعداد', 'Generation failed')} {worker.questions_7d.generation_failed} ·{' '}
-                {pick('تعذّر الإرسال', 'Delivery failed')} {worker.questions_7d.delivery_failed}
-              </p>
+              <dl className="reply-counts">
+                {([
+                  ['cited', pick('أُرسلت بمصادر', 'Sent with sources')],
+                  ['abstained', pick('أدلة غير كافية', 'Insufficient evidence')],
+                  ['generation_failed', pick('تعذّر الإعداد', 'Generation failed')],
+                  ['delivery_failed', pick('تعذّر الإرسال', 'Delivery failed')],
+                ] as const).map(([key, title]) => (
+                  <div key={key} data-alert={key.endsWith('_failed') && !!worker.questions_7d?.[key]}>
+                    <dt>{title}</dt>
+                    <dd>{worker.questions_7d?.[key].toLocaleString(locale())}</dd>
+                  </div>
+                ))}
+              </dl>
             </section>
           )}
           <p>
