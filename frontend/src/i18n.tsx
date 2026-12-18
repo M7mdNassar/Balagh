@@ -11,13 +11,15 @@ function initial(): Locale {
   }
 }
 let selected = initial()
+export const direction = () => (selected === 'ar' ? 'rtl' : 'ltr')
 export function useLanguage() {
   const [current, set] = useState<Locale>(selected)
   useLayoutEffect(() => {
     const change = () => set(selected)
     window.addEventListener('languagechange-balagh', change)
     document.documentElement.lang = current
-    document.documentElement.dir = current === 'ar' ? 'rtl' : 'ltr'
+    // Keep off-screen elements outside the app from extending an RTL viewport to the left.
+    document.getElementById('root')!.dir = direction()
     document.title = pick('بلاغ · بلدية جنين', 'Balagh · Jenin Municipality')
     return () => window.removeEventListener('languagechange-balagh', change)
   }, [current])

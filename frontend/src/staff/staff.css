@@ -17,6 +17,10 @@
   gap: 1rem;
   flex-wrap: wrap;
 }
+.staff-header > .staff-actions {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
 .staff-header > a {
   font-size: 1.14rem;
   font-weight: 800;
@@ -303,8 +307,10 @@
   table-layout: auto;
   font-size: 0.94rem;
 }
-.staff-queue {
-  min-width: 35rem;
+@media (width > 38rem) {
+  .staff-queue {
+    min-width: 35rem;
+  }
 }
 .staff-suggestion,
 .staff-media {
@@ -541,8 +547,12 @@
   .staff-queue tr {
     display: block;
   }
+  .staff-queue {
+    position: relative;
+  }
   .staff-queue thead {
     position: absolute;
+    overflow: hidden;
     clip-path: inset(100%);
     width: 1px;
     height: 1px;

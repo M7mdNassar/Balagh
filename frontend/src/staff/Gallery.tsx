@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { pick } from '../i18n'
+import { direction, pick } from '../i18n'
 import { privateResponse, type Attachment } from './api'
 
 function caption(item: Attachment) {
@@ -89,7 +89,7 @@ export default function Gallery({ report, attachments }: { report: string; attac
     if (current && item) dialog.current?.showModal()
     else dialog.current?.close()
   }, [current, item])
-  const forward = document.documentElement.dir === 'rtl' ? -1 : 1
+  const forward = direction() === 'rtl' ? -1 : 1
   function placeholder(id: string) {
     return loaded[id] === '' ? (
       <button

@@ -1,4 +1,4 @@
-import { t, pick, useLanguage, locale, LanguageSwitch, catalogName } from '../i18n'
+import { t, pick, useLanguage, locale, LanguageSwitch, catalogName, direction } from '../i18n'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useLocation, useMatch } from 'react-router'
@@ -345,7 +345,7 @@ function PrintSummary({ id }: { id: string }) {
       {error && <span role="alert">{error}</span>}
       {summary &&
         createPortal(
-          <article className="print-summary">
+          <article className="print-summary" dir={direction()}>
             <h1>{pick('بلاغ · ملخص البلاغ', 'Balagh · Report summary')}</h1>
             <p>
               <bdi dir="ltr">{summary.reference}</bdi> · {date(summary.received_at)}
