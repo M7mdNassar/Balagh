@@ -285,6 +285,48 @@ def test_hotspot_scope_and_threshold(release: Release) -> None:
     assert client.post(path, json=dates).status_code == 403
 
 
+def test_metric_selection(release: Release, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from pydantic import SecretStr
+
+    from balagh.processing.groq import Groq
+
+    client, _, _, owner = release
+    reports(release)
+    path = "/api/v1/staff/analytics"
+    query = {"question": "هل زادت البلاغات وهل تحسن وقت المراجعة؟"}
+    stub = AsyncMock(return_value='{"tools":["date_range_comparison","response_comparison"]}')
+    monkeypatch.setattr(Groq, "structured", stub)
+    settings = app.state.settings
+    monkeypatch.setattr(settings, "groq_api_key", SecretStr("fixture"))
+    monkeypatch.setattr(settings, "groq_analytics_enabled", False)
+    assert client.post(path + "/suggest", json=query).status_code == 404
+    monkeypatch.setattr(settings, "groq_analytics_enabled", True)
+    assert client.get(path + "/filters").json()["suggestions"]
+    proposal = client.post(path + "/suggest", json=query)
+    assert proposal.status_code == 200, proposal.text
+    assert stub.await_args is not None
+    assert stub.await_args.kwargs["content"] == [{"type": "text", "text": query["question"]}]
+    body = dict(query, start="2026-01-01", end="2026-01-31", selected=proposal.json()["tools"])
+    result = client.post(path, json=body).json()["results"]
+    assert list(result) == ["date_range_comparison", "response_comparison"]
+    assert "previous_review_h" in result["response_comparison"][0]
+    assert client.post(path, json=dict(body, selected=["employee_load"])).status_code == 422
+    stub.return_value = '{"tools":["employee_load"]}'
+    assert client.post(path + "/suggest", json=query).status_code == 503
+    with psycopg.connect(owner) as conn:
+        assert conn.execute(
+            "SELECT outcome FROM ai_executions WHERE operation='analytics' ORDER BY started_at"
+        ).fetchall() == [("SUCCEEDED",), ("FAILED",)]
+    admin = "/api/v1/staff/admin/ai"
+    original = client.get(admin).json()["controls"]
+    update = dict(previous=original, updated=dict(original, disabled=["analytics"]))
+    assert client.put(admin, json=update).status_code == 204
+    assert client.post(path + "/suggest", json=query).status_code == 503
+    assert stub.await_count == 2
+
+
 def test_catalog_and_scope(release: Release) -> None:
     from balagh.processing.jobs import Jobs
 

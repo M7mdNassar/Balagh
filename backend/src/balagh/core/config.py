@@ -57,9 +57,16 @@ class Settings(BaseSettings):
     employee_rag_enabled: bool = False
     citizen_rag_enabled: bool = False
     groq_api_key: SecretStr | None = None
+    groq_analytics_enabled: bool = False
     groq_asr_enabled: bool = False
     groq_vision_enabled: bool = False
     balagh_embedding_model_dir: Path | None = None
+
+    @property
+    def analytics_available(self) -> bool:
+        return bool(
+            self.groq_analytics_enabled and self.groq_api_key and not self.use_fixture_adapters
+        )
 
     @property
     def storage_key(self) -> SecretStr | None:
