@@ -1,5 +1,26 @@
 # Progress
 
+**18 December 2026 · Citizen evidence and page width · Local candidate**
+
+`fix/25-citizen-evidence-and-overflow` from 9535063. Refs
+[#25](https://github.com/M7mdNassar/Balagh/issues/25), #27, #28 and #32.
+
+- FR-55–58. Align colloquial complaint and water-outage phrasing with published
+  headings for citizen lexical retrieval and matching literal evidence. Keep
+  the original E5 and Groq inputs, tenant and publication checks. All 27 public
+  chunks were eligible. Read-only retrieval and isolated generation produced
+  five cited Arabic answers and one unsupported abstention. Two requests hit
+  rate limits before successful retries. Six focused backend cases passed.
+- NFR-16. Scope direction to the application and print portal. Published assets
+  alone had no excess width in clean Chrome. A synthetic element at left
+  -99999px reproduced the RTL window scroll on overview, queue and home.
+  Check both window scroll extremes with and without that element. All eight
+  routes at 390, 820 and 1366 pixels in both languages stayed at zero locally,
+  with independent table scrolling. The original browser element is unconfirmed.
+- Report reset is guidance only. The staff queue accepts a municipality-scoped
+  start date. Existing history stays protected. No production writes, deployment,
+  Worker start or index changes. Live Telegram and original browser checks remain.
+
 **17 December 2026 · Pilot readiness · Local candidate**
 
 [Audit and evidence](FINAL_PRODUCTION_READINESS.md) · `fix/17-production-readiness`

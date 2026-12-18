@@ -142,6 +142,15 @@ def select_answer(output: str, spans: list[Evidence]) -> Answer:
     )
 
 
+def citizen_search_text(question: str) -> str:
+    """Align local phrasing with published headings for lexical and evidence matching."""
+    text = re.sub(MARKS, "", question)
+    water = r"(?:المي(?:ة|ه)?|المياه|الماء)"
+    outage = rf"\b(?:{water}\s+(?:مقطوع[ةه]?|قاطع[ةه]?)|انقطعت\s+{water})\b"
+    text = re.sub(outage, "انقطاع المياه", text)
+    return re.sub(r"\b(?:(?:[أا]|ب[أا]?)شتكي|شكواي|شكاوي)\b", "شكوى الشكاوى", text)
+
+
 def topics(text: str) -> set[str]:
     """Match significant words across common Arabic clitics, including أتابع / متابعة."""
     text = re.sub(MARKS, "", text)
@@ -416,13 +425,14 @@ class Knowledge:
             return unavailable(), []
         except Exception as exc:
             raise AdapterError("embedding_runtime", transient=True) from exc
+        # Keep the original input for E5 and generation. Only the citizen search
+        # and its two relevance checks need the same lexical variants.
+        search_text = citizen_search_text(job["question"])
         with measure(fields, "retrieval_ms"):
-            rows = await retrieve(
-                self.db, job["municipality_id"], version, embedding, job["question"]
-            )
+            rows = await retrieve(self.db, job["municipality_id"], version, embedding, search_text)
         if not rows or not self.prompt:
             return unavailable(), []
-        terms = topics(job["question"])
+        terms = topics(search_text)
         if (
             language.get() == "ar"
             and terms
