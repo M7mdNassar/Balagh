@@ -1,5 +1,15 @@
 # Progress
 
+**18 December 2026 · Staff analytics · Local candidate**
+
+[Issue #32](https://github.com/M7mdNassar/Balagh/issues/32) remains In Progress.
+SRS §4.7. Added bilingual shortcuts, comparison of first review times with
+sample sizes and optional Groq metric selection for compound questions.
+Staff confirm metrics and filters before the existing scoped SQL tools run.
+Five focused PostgreSQL/API and readiness checks passed with a mocked provider.
+Chrome checked the confirmation flow and RTL/LTR widths 390, 820 and 1366
+with synthetic responses. No live inference, migration or deployment performed.
+
 **18 December 2026 · Telegram and AI review experience · Local candidate**
 
 PR scope for `feature/17-pilot-ai-experience` from b375335 (merged PR #44).

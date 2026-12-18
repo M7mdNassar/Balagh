@@ -9,6 +9,7 @@ const features = {
   citizen: ['إجابات المواطنين', 'Citizen answers'],
   employee: ['إجابات الموظفين', 'Staff answers'],
   policy: ['مراجع التحليل', 'Policy evidence'],
+  analytics: ['اقتراح مؤشرات الإحصاءات', 'Analytics suggestions'],
   semantic: ['التشابه الدلالي', 'Semantic matching'],
 } as const
 

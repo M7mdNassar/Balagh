@@ -16,7 +16,7 @@ from balagh.knowledge.model import MODEL
 from balagh.processing.adapters import AdapterError
 from balagh.processing.database import Database
 
-Feature = Literal["speech", "vision", "citizen", "employee", "policy", "semantic"]
+Feature = Literal["speech", "vision", "citizen", "employee", "policy", "semantic", "analytics"]
 PERIOD = "date_trunc('month', now(), 'Asia/Hebron')"
 tokens: ContextVar[int | None] = ContextVar("provider_tokens", default=None)
 logger = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 class Controls(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    disabled: list[Feature] = Field(default_factory=list, max_length=6)
+    disabled: list[Feature] = Field(default_factory=list, max_length=7)
     monthly_requests: int | None = Field(default=None, ge=0, le=10_000_000)
 
 

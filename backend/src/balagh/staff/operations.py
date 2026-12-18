@@ -223,6 +223,7 @@ async def ai_usage(request: Request, service: Staff) -> DictRow:
             usage=usage,
             used=used,
             api=dict(
+                analytics=settings.analytics_available,
                 speech=bool(
                     settings.groq_asr_enabled
                     and settings.groq_api_key

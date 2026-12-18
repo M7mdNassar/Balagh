@@ -134,6 +134,7 @@ SUPPORTED_SCHEMA_REVISIONS = {
     "0019",
     "0020",
     "0021",
+    "0022",
 }
 
 
@@ -247,7 +248,7 @@ async def readiness(request: Request) -> Health:
         or settings.citizen_rag_enabled
         or settings.durable_processing_enabled
     ):
-        minimum = max(SUPPORTED_SCHEMA_REVISIONS)
+        minimum = "0022" if settings.groq_analytics_enabled else "0021"
     revisions = {revision for revision in SUPPORTED_SCHEMA_REVISIONS if revision >= minimum}
     if len(rows) != 1 or rows[0][0] not in revisions:
         raise HTTPException(503, "Service unavailable")

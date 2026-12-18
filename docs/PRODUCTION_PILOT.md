@@ -6,6 +6,23 @@ from approval for remote inspection, GitHub publication, database changes, Rende
 deployment, webhook cutover, or hosted AI. Use synthetic reports for the first
 live rehearsal.
 
+## Optional analytics suggestions · 0022
+
+Deploy matching API and Worker code with GROQ_ANALYTICS_ENABLED off before
+using the new municipal pause control. Both versions must understand the
+analytics control. The new API accepts 0021 while suggestions are off.
+After approval, verify the sole head is 0021 and from backend run
+`uv run --no-sync alembic -c ../supabase/alembic.ini -x deployer=YOUR_OPERATOR_ID upgrade 0022`.
+Verify 0022, its audit entry and readiness. Rollback refuses to discard
+analytics receipts or active pause settings.
+
+Only after hosted processing approval, set GROQ_ANALYTICS_ENABLED=true on
+the API with GROQ_API_KEY and check readiness. Try a synthetic compound
+question and confirm the proposed metrics and form filters. Only the explicit
+suggestion action sends question text to Groq (openai/gpt-oss-20b).
+Questions are audited. The API uses the shared municipal budget and a
+ten-second deadline. Staff can still run presets when suggestions are paused.
+
 ## Connected acceptance on 0021
 
 On 17 December 2026 the pilot was at revision 0021 and Render served
