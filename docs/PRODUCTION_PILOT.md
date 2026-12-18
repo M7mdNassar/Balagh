@@ -48,11 +48,16 @@ index operation is required. Keep automatic closure off.
 
 The staff answer must label unofficial guidance. A successful provider receipt
 alone cannot confirm that evidence was accepted or a reply was delivered.
+Follow the answer's source links to the authorized passages. Verify the
+public answer cites public material only. Use the AI controls' seven-day
+outcomes to distinguish abstention from generation and delivery failures.
 
 Submit one clearly marked synthetic report via the bot. Edit and confirm
 a short Arabic voice message, attach a synthetic image, select a safe test
 location and submit once. Check the reference, private tracking link, image
-caption and advisory analysis. Use existing authorized staff accounts for
+caption and advisory analysis. Compare the summary and suggested priority
+with the submitted description and linked photo. Verify the human decision
+controls and check that generating suggestions did not apply them. Use existing authorized staff accounts for
 review, acceptance, assignment, an information request and reply, evidence,
 resolution and human verification. Verify public summary, feedback, reopening
 decision, report history, scoped analytics and the resulting notifications.

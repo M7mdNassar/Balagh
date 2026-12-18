@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import Guidance from './Guidance'
 import { locale, pick } from '../i18n'
 import { api, ApiError, write, message, type Identity } from './api'
 
@@ -242,9 +243,17 @@ export default function Library({ identity }: { identity: Identity }) {
               </strong>
             )}
             {search.data?.answer && (
-              <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
-                {search.data.answer}
-              </p>
+              <section className="answer-panel">
+                <h3>{pick('إرشادات للعمل', 'Work guidance')}</h3>
+                <Guidance text={search.data.answer} />
+                <nav className="evidence-links" aria-label={pick('مراجع الإجابة', 'Answer sources')}>
+                  {hits.map((hit, i) => (
+                    <a key={i} href={'#excerpt-' + i}>
+                      {i + 1} · <bdi>{hit.section || hit.title}</bdi>
+                    </a>
+                  ))}
+                </nav>
+              </section>
             )}
             <h2>
               {search.data?.answer
@@ -254,19 +263,15 @@ export default function Library({ identity }: { identity: Identity }) {
           </div>
         )}
         {hits?.map((hit, position) => (
-          <blockquote key={hit.id + ':' + hit.ordinal + ':' + position}>
+          <blockquote id={'excerpt-' + position} tabIndex={-1} key={hit.id + ':' + hit.ordinal + ':' + position}>
             <strong>
-              <bdi>{hit.title}</bdi> · <bdi>{hit.section || '§' + (hit.ordinal + 1)}</bdi>
+              {position + 1} · <bdi>{hit.title}</bdi> · <bdi>{hit.section || '§' + (hit.ordinal + 1)}</bdi>
             </strong>
-            <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
-              {hit.quote || hit.content}
-            </p>
-            {hit.quote && (
+            <Guidance text={hit.quote || hit.content} />
+            {hit.quote && hit.content && (
               <details>
                 <summary>{pick('عرض المقطع الأصلي', 'View source passage')}</summary>
-                <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
-                  {hit.content}
-                </p>
+                <Guidance text={hit.content} />
               </details>
             )}
           </blockquote>

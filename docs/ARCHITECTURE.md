@@ -208,6 +208,20 @@ completion records retain their own transactions.
 
 ## Pilot readiness changes on 0021
 
+The confirmation transaction transfers draft attachments via DELETE RETURNING
+and records initial history before clearing the draft. The reference is returned
+after commit. A separately durable notice remains available for delivery
+recovery. Voice and photo processing still finish in the API outside database
+locks. After 700 ms a cancellable Telegram typing indicator runs once. It has
+no delivery or persistence responsibility.
+
+The triage response can supply an Arabic summary up to 320 characters in its
+existing agent result. Aggregation persists it in the version's summary field
+alongside any missing-image warning. Older results may have no summary.
+The summary grants no decision authority. React renders generated text as a
+limited set of text elements and derives navigation from authorized evidence.
+Telegram applies explicit UTF-16 entities to cited answers at delivery.
+
 The local E5 query receipt commits alongside the corresponding citizen or
 employee claim. Cached delivery retries skip generation. The Worker checks
 the live staff request token, lease, actor, role, active department and
