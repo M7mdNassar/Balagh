@@ -505,6 +505,8 @@ def test_employee_guidance(release: Release, monkeypatch: pytest.MonkeyPatch) ->
     assert client.get(path).status_code == 403
     assert client.post(f"{path}/{restricted}/retire").status_code == 403
 
+    abstain = False
+
     def answer(request: http.Request) -> http.Response:
         body = json.loads(request.content)
         assert body["model"] == ANSWER_MODEL
@@ -514,6 +516,8 @@ def test_employee_guidance(release: Release, monkeypatch: pytest.MonkeyPatch) ->
             answer="١. تجنب الاقتراب\n٢. ابتعد عن التسرب",
             evidence=[1],
         )
+        if abstain:
+            payload = dict(answer="", evidence=[])
         return http.Response(
             200,
             json={
@@ -543,6 +547,14 @@ def test_employee_guidance(release: Release, monkeypatch: pytest.MonkeyPatch) ->
     assert result["answer"] == "• تجنب الاقتراب\n• ابتعد عن التسرب"
     assert result["hits"][0]["section"] == "السلامة"
     assert client.get(admin + "/ai").status_code == 403
+
+    abstain = True
+    unanswered = ask()
+    asyncio.run(process())
+    excerpts = client.get(unanswered).json()
+    assert excerpts["answer"] is None
+    assert any(hit["guidance"] for hit in excerpts["hits"])
+    abstain = False
 
     async def unavailable(request: http.Request) -> http.Response:
         return http.Response(403)
@@ -678,6 +690,21 @@ def test_policy_context(release: Release) -> None:
 
     assert evidence(keys[0]) == ["INTERNAL", "PUBLIC"]
     assert evidence(keys[1]) == ["PUBLIC"]
+    metrics = client.post(
+        "/api/v1/staff/analytics", json={"start": "2001-01-01", "end": "2001-01-01", "period": None}
+    )
+    assert metrics.json()["results"]["agents"] == []
+    from datetime import date, timedelta
+
+    metrics = client.post(
+        "/api/v1/staff/analytics",
+        json={
+            "start": str(date.today() - timedelta(days=2)),
+            "end": str(date.today() + timedelta(days=1)),
+        },
+    )
+    runs = metrics.json()["results"]["agents"]
+    assert len(runs) == 3 and all(r["succeeded"] == 3 and not r["failed"] for r in runs)
     with psycopg.connect(owner) as conn:
         conn.execute("UPDATE reports SET current_department_id=NULL WHERE id=%s", (keys[0],))
     assert client.post(f"{path}/{public}/retire").status_code == 204

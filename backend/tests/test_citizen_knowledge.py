@@ -438,6 +438,21 @@ def test_citations_use_full_quote_to_distinguish_sections() -> None:
     ) == (unavailable(), [])
 
 
+def test_overlap_preserves_distinct_citation_sources() -> None:
+    from balagh.knowledge.service import source_passages
+
+    text = "راجع طلبك باستخدام الرقم المرجعي"
+    spans = source_passages(
+        [
+            {"document_id": "a", "content": text},
+            {"document_id": "a", "content": text},
+            {"document_id": "b", "content": text},
+            {"document_id": "b", "content": text, "source_id": "other"},
+        ]
+    )
+    assert [s.source for s in spans] == [1, 3, 4]
+
+
 def test_selection_is_bound_to_the_offered_passages() -> None:
     from balagh.knowledge.service import select_answer, source_passages
 

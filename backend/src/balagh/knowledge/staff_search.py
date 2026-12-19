@@ -177,10 +177,19 @@ async def search_one(
                     authorized=lambda conn: authorized_search(conn, token, approved),
                 ):
                     answer, cited = await generate(groq, question, job["locale"], approved)
+                # An abstention cannot justify a generated answer. Still offer
+                # directly matching passages for staff to inspect themselves.
+                phrase = question.strip(" ؟?.!").casefold()
                 matches = (
                     cited
                     if answer
-                    else [reference(r) for r in relevant if not r["operator_guidance"]]
+                    else [
+                        reference(r)
+                        for r in relevant
+                        if not r["operator_guidance"]
+                        or r["lexical_score"] > 0
+                        or (len(phrase) >= 4 and phrase in r["content"].casefold())
+                    ]
                 )
             except (AdapterError, ValidationError) as exc:
                 if job["attempts"] < 3 and (isinstance(exc, ValidationError) or exc.transient):

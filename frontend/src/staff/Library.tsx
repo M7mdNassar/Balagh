@@ -31,6 +31,8 @@ export default function Library({ identity }: { identity: Identity }) {
   const [imported, setImported] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
   const [notice, notify] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const [submitted, setSubmitted] = useState('')
   const [request, show] = useState<string>()
   const [offset, page] = useState(0)
   const search = useQuery({
@@ -47,6 +49,7 @@ export default function Library({ identity }: { identity: Identity }) {
     gcTime: 0,
     staleTime: 0,
   })
+  const waiting = !!request && !search.error && (!search.data || search.data.state === 'PENDING')
   const expired = search.error instanceof ApiError && search.error.status === 404
   const hits = !search.error && search.data?.state === 'READY' ? search.data.hits : undefined
   const [error, fail] = useState('')
@@ -149,11 +152,27 @@ export default function Library({ identity }: { identity: Identity }) {
             'Ask about work procedures and check the answer against the guides available to you. Answers are for guidance only.',
           )}
         </p>
+        <div className="assistant-examples">
+          {[
+            pick('ما الذي يجب توثيقه عند المعاينة الميدانية؟', 'What should I document during a site inspection?'),
+            pick('كيف أتابع بلاغاً محالاً إلى قسمي؟', 'How do I follow up on a report referred to my department?'),
+            pick('ماذا أراجع قبل إغلاق البلاغ؟', 'What should I check before closing a report?'),
+          ].map((example) => (
+            <button type="button" key={example} disabled={busy || waiting} onClick={() => {
+              if (input.current) {
+                input.current.value = example
+                input.current.focus()
+              }
+            }}>{example}</button>
+          ))}
+        </div>
         <form
           className="assistant-form"
           onSubmit={(e) => {
             e.preventDefault()
-            const question = new FormData(e.currentTarget).get('question')
+            const question = input.current?.value.trim()
+            if (!question || waiting || busy) return
+            setSubmitted(question)
             show(undefined)
             void perform(async () =>
               show(
@@ -173,6 +192,7 @@ export default function Library({ identity }: { identity: Identity }) {
               dir="auto"
               required
               name="question"
+              ref={input}
               minLength={2}
               maxLength={400}
               aria-describedby="question-privacy"
@@ -182,7 +202,7 @@ export default function Library({ identity }: { identity: Identity }) {
               )}
             />
           </label>
-          <button className="staff-primary" disabled={busy}>
+          <button className="staff-primary" disabled={busy || waiting}>
             {pick('اسأل المساعد', 'Ask assistant')}
           </button>
         </form>
@@ -204,11 +224,12 @@ export default function Library({ identity }: { identity: Identity }) {
           </p>
         </details>
         {error && <p role="alert">{error}</p>}
-        {!search.error && search.data?.state === 'PENDING' && (
+        {request && !search.error && <p className="asked-question"><strong>{pick('السؤال المرسل', 'Submitted question')}</strong> · <bdi>{submitted}</bdi></p>}
+        {waiting && (
           <p role="status">
-            {search.data.delayed
+            {search.data?.delayed
               ? pick('قد يتأخر الرد. يبقى السؤال متاحاً لعشر دقائق من وقت إرساله.', 'Processing is delayed. Questions expire ten minutes after submission.')
-              : pick('جارٍ إعداد الإجابة…', 'Preparing your answer…')}{' '}
+              : pick('جارٍ البحث في الأدلة المصرّح بها وإعداد الإجابة…', 'Searching permitted guides and preparing an answer…')}{' '}
             <button onClick={() => void search.refetch()}>{pick('تحديث', 'Refresh')}</button>
           </p>
         )}
@@ -241,6 +262,12 @@ export default function Library({ identity }: { identity: Identity }) {
                   'Unofficial guidance · Check with your supervisor before acting',
                 )}
               </strong>
+            )}
+            {!search.data?.answer && !search.data?.unavailable && (
+              <p>{pick(
+                'لم يتم التحقق من إجابة آلية. راجع المقاطع بنفسك قبل أي إجراء.',
+                'No generated answer was verified. Check the excerpts before acting.',
+              )}</p>
             )}
             {search.data?.answer && (
               <section className="answer-panel">

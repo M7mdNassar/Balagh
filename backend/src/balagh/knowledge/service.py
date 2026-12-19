@@ -119,8 +119,13 @@ class Selection(BaseModel):
 def source_passages(rows: list[DictRow]) -> list[Evidence]:
     """Number literal spans of the already authorized chunks for this request only."""
     spans = []
+    seen: set[tuple[object, ...]] = set()
     for source, row in enumerate(rows, 1):
+        section = ""
         for block in row["content"].split("\n\n"):
+            heading = block.partition("\n")[0]
+            if " › " in heading:
+                section = heading
             text = " ".join(block.split())
             while len(text) >= 10:
                 end = len(text)
@@ -128,7 +133,19 @@ def source_passages(rows: list[DictRow]) -> list[Evidence]:
                     end = text.rfind(" ", 175, 351)
                     if end < 0:
                         end = 350
-                spans.append(Evidence(source=source, quote=text[:end]))
+                # Overlapping chunks can repeat full paragraphs. Keep the first
+                # occurrence within a document and never merge distinct sources.
+                key = (
+                    row.get("document_id", source),
+                    row.get("source_id"),
+                    row.get("verification"),
+                    row.get("source_url"),
+                    section,
+                    text[:end],
+                )
+                if key not in seen:
+                    seen.add(key)
+                    spans.append(Evidence(source=source, quote=text[:end]))
                 text = text[end:].lstrip()
     return spans
 

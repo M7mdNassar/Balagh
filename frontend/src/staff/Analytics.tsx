@@ -37,7 +37,10 @@ const labels: Record<string, [string, string]> = {
   department_overdue: ['البلاغات المتأخرة حسب القسم المسند إليه', 'Overdue by assigned department'],
   category_growth: ['التصنيفات التي زادت', 'Growing categories'],
   increase: ['الزيادة', 'Increase'],
-  agents: ['معالجة الذكاء الاصطناعي', 'AI processing'],
+  agents: ['تنفيذ خطوات التحليل', 'Analysis steps'],
+  succeeded: ['ناجحة', 'Succeeded'],
+  failed: ['متعثّرة', 'Failed'],
+  unfinished: ['قيد التنفيذ أو الانتظار', 'In progress or retrying'],
   suggestions: ['المقترحات', 'Suggestions'],
   timing: ['الأوقات والأهداف', 'Times and targets'],
   label: ['المجموعة', 'Group'],
@@ -75,7 +78,7 @@ const labels: Record<string, [string, string]> = {
   APPLIED: ['مطبّق', 'Applied'],
   DISMISSED: ['مستبعد', 'Dismissed'],
   triage: ['التصنيف', 'Triage'],
-  location: ['الموقع', 'Location'],
+  location: ['فحص الموقع المحلي', 'Local location check'],
   priority: ['الأولوية', 'Priority'],
 }
 const name = (k: string) => (labels[k] ? pick(...labels[k]) : catalogName(k))
@@ -347,6 +350,9 @@ export default function Analytics({ identity }: { identity: Identity }) {
       {data && !dashboard.error && data.results.daily_flow && (
         <Flow key={JSON.stringify(data.filters)} data={data} />
       )}
+      {data?.results.agents && data.results.suggestions && (
+        <ReviewOutcomes agents={data.results.agents} suggestions={data.results.suggestions} />
+      )}
       {data &&
         !dashboard.error &&
         Object.entries(data.results)
@@ -407,6 +413,45 @@ export default function Analytics({ identity }: { identity: Identity }) {
             </section>
           ))}
     </div>
+  )
+}
+
+function ReviewOutcomes({ agents, suggestions }: { agents: Row[]; suggestions: Row[] }) {
+  const modelSteps = agents.filter((r) => r.label === 'triage' || r.label === 'priority')
+  if (!modelSteps.length && !suggestions.length) return null
+  const count = (key: string) => modelSteps.reduce((total, r) => total + Number(r[key] ?? 0), 0)
+  const decisions = (key: string) => Number(suggestions.find((r) => r.label === key)?.suggestions ?? 0)
+  const applied = decisions('APPLIED')
+  const dismissed = decisions('DISMISSED')
+  const completed = count('succeeded') + count('failed')
+  const percent = (part: number, total: number) => total
+    ? (part / total).toLocaleString(locale(), { style: 'percent', maximumFractionDigits: 1 })
+    : '—'
+  return (
+    <section className="staff-card review-outcomes">
+      <h2>{pick('من التحليل إلى قرار الموظف', 'From analysis to staff decisions')}</h2>
+      <dl className="reply-counts">
+        <div>
+          <dt>{pick('نجاح التصنيف والأولوية', 'Triage and priority success')}</dt>
+          <dd>{percent(count('succeeded'), completed)}</dd>
+          <small>{pick('خطوات ناجحة من المكتملة', 'Successful / finished steps')} · <bdi dir="ltr">{count('succeeded')} / {completed}</bdi></small>
+        </div>
+        <div>
+          <dt>{pick('توصيات طبّقها الموظفون', 'Suggestions applied by staff')}</dt>
+          <dd>{applied.toLocaleString(locale())}</dd>
+          <small>{pick('مستبعدة', 'Dismissed')} · {dismissed.toLocaleString(locale())}</small>
+        </div>
+        <div data-alert={count('failed') > 0}>
+          <dt>{pick('خطوات متعثّرة', 'Failed steps')}</dt>
+          <dd>{count('failed').toLocaleString(locale())}</dd>
+          <small>{name('unfinished')} · {count('unfinished').toLocaleString(locale())}</small>
+        </div>
+      </dl>
+      <p>{pick(
+        'تشمل كل نسخ التحليل للبلاغات الواردة ضمن المرشحات. النجاح يعني اكتمال التنفيذ ولا يقيس الدقة. بعض المقترحات، مثل الموقع، للمراجعة فقط.',
+        'Includes all analysis versions for reports in this filter. Success measures execution, not accuracy. Some suggestions, including location, are advisory only.',
+      )}</p>
+    </section>
   )
 }
 

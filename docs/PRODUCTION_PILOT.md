@@ -6,6 +6,37 @@ from approval for remote inspection, GitHub publication, database changes, Rende
 deployment, webhook cutover, or hosted AI. Use synthetic reports for the first
 live rehearsal.
 
+## Demonstrating AI with synthetic examples
+
+Use an approved demonstration environment. Live submissions create real records
+and hosted calls can consume quota. Verify the Worker heartbeat and enabled
+capabilities in municipality administration. Use synthetic details and photos
+without people or identifiers. Keep demonstration answers alongside the evidence.
+
+1. Ask Telegram `/ask كيف أبلغ عن تسرب مياه؟`. Check the public document
+   and section. Ask about an unsupported individual case and check abstention.
+2. Report a simulated leak by voice, correct one detail before confirmation,
+   attach a matching image, add a test location and confirm submission separately.
+   Track the reference. Compare the photo, caption and corrected description.
+3. As a head or administrator, open the report and jump to analysis. Compare
+   proposed and official values, uncertainty, evidence and missing inputs.
+   A priority flag is conditional. Check the official queue before and after
+   a human decision. Keep decisions within the approved demonstration scope.
+4. For a second synthetic description of the same incident, begin review and
+   compare location and text against semantic similarity. A different incident
+   with similar wording is a useful counterexample. Confirmation closes the
+   secondary report. Stop before confirmation unless authorized.
+5. Ask the Employee Assistant what to document during a site inspection.
+   Check the returned excerpt and its guidance label. Never use internal
+   passages for the citizen demonstration.
+6. In analytics choose the test dates and category. Check the counts against
+   the known examples. If suggestions are enabled, ask whether volume rose
+   and review time improved. Confirm the proposed metrics and filters.
+   Show completed and failed steps, decisions and measured response times.
+   Distinguish model execution, human acceptance and verified correctness.
+   To measure time savings, time equivalent reviews with and without assistance
+   and compare them against the same human-reviewed reference decisions.
+
 ## Optional analytics suggestions · 0022
 
 Deploy matching API and Worker code with GROQ_ANALYTICS_ENABLED off before

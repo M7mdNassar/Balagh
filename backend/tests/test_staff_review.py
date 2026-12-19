@@ -101,6 +101,9 @@ def test_review_decisions_audit_and_reanalysis(
         items = {
             item["suggestion_type"]: item for item in client.get(f"{report_url}/suggestions").json()
         }
+        review_queue = QUEUE + "?view=priority_review"
+        assert client.get(review_queue).status_code == 403
+        assert "suggested_priority" not in client.get(QUEUE).json()[0]
         critical = items["PRIORITY"]
         priority_path = f"/api/v1/staff/suggestions/{critical['id']}"
         location_path = f"/api/v1/staff/suggestions/{items['LOCATION']['id']}"
@@ -111,6 +114,11 @@ def test_review_decisions_audit_and_reanalysis(
         assert client.post(location_path + "/apply", headers=headers, json={}).status_code == 403
         assert client.post(location_path + "/dismiss", headers=headers, json={}).status_code == 200
         headers["X-CSRF-Token"] = login(client, "head")
+        flagged = client.get(review_queue).json()
+        assert len(flagged) == 1 and flagged[0]["suggested_priority"] == "CRITICAL"
+        assert flagged[0]["priority"] is None
+        assert client.get(QUEUE + "?view=critical").json() == []
+        assert "suggested_priority" not in client.get(QUEUE + "/export").json()[0]
         with psycopg.connect(dsn) as connection:
             connection.execute("""
                 ALTER TABLE audit_logs ADD CONSTRAINT test_block_ai
@@ -141,6 +149,7 @@ def test_review_decisions_audit_and_reanalysis(
                 409,
             ]
         assert client.get(QUEUE).json()[0]["priority"] == "CRITICAL"
+        assert client.get(review_queue).json() == []
         idempotency = {**headers, "Idempotency-Key": str(uuid4())}
         path = f"{report_url}/reanalyze"
 

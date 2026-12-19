@@ -165,8 +165,12 @@ QUERIES = {
        FROM selected WHERE open AND employee IS NOT NULL
        GROUP BY current_employee_id,employee ORDER BY reports DESC LIMIT 60""",
     "agents": """SELECT agent_name AS label,count(*) AS runs,
-       round(avg(duration_ms)) AS mean_ms,
-       round(100.0*count(*) FILTER(WHERE a.status='FAILED')/count(*),1) AS failed_pct
+       count(*) FILTER(WHERE a.status='SUCCEEDED') AS succeeded,
+       count(*) FILTER(WHERE a.status='FAILED') AS failed,
+       count(*) FILTER(WHERE a.status IN ('RUNNING','RETRY_PENDING')) AS unfinished,
+       round(avg(duration_ms) FILTER(WHERE a.status IN ('SUCCEEDED','FAILED'))) AS mean_ms,
+       round(100.0*count(*) FILTER(WHERE a.status='FAILED')
+          /nullif(count(*) FILTER(WHERE a.status IN ('SUCCEEDED','FAILED')),0),1) AS failed_pct
        FROM selected c JOIN ai_agent_runs a ON a.report_id=c.id GROUP BY agent_name""",
     "suggestions": """SELECT a.status AS label,count(*) AS suggestions,
        round(100.0*count(*)/sum(count(*)) OVER(),1) AS share_pct

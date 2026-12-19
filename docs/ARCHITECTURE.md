@@ -156,22 +156,39 @@ attempt number, administrator and CSRF, then audits in the same transaction.
 Superseded status events and blocked recipients are ineligible for dashboard
 retry. Delivery remains at least once.
 
+## Staff review and evidence
+
+The queue exposes pending High and Critical increases to heads and administrators
+in their existing report scope. Use only the latest analysis and compare its
+expected priority to the current value. The official critical queue and export
+fields use recorded decisions. Category alone cannot support a hosted priority
+suggestion. The location check is deterministic. Retrieval after analysis
+provides references for staff comparison and cannot retroactively justify a
+model output.
+
+Both assistants omit repeated literal passages within one document, section
+and attribution. Staff may see directly matching authorized guidance when
+the generator abstains. These excerpts remain separate from verified answers.
+Document eligibility and staff scope are checked again at display time.
+
 ## Municipal AI controls and accounting
 
 The API transcribes confirmed-path Telegram voice inputs before the user
 reviews the transcript. Editing or replacing the text keeps the draft in
 `AWAITING_VOICE_CONFIRM` and rotates the button nonce. Confirming that text
 opens the media step. Only the separate final confirmation submits the report.
-The Mac worker performs all other hosted inference
-and local E5 work. Existing domain queues and fenced results own retries.
+The API also offers opt-in analytics tool selection on revision 0022. Only
+the question is sent. Staff confirm metrics and use explicit filters before
+PostgreSQL computes the results. The Mac worker performs all other hosted
+inference and local E5 work. Existing domain queues and fenced results own retries.
 Revision 0020 adds one execution receipt per instrumented attempt, linked by
 subject UUID to a draft, job, analysis, question, search, edition or report.
 A receipt describes model execution. Check the domain record for publication,
 citation validation, delivery or a staff decision. No prompt, transcript,
 provider body, key or contact details enter the ledger.
 
-The restricted API can initiate and finalize speech receipts and the worker
-can do so for other operations. Both count hosted reservations. The FastAPI
+The restricted API owns speech and analytics receipts. The worker owns the
+remaining operations. Both count hosted reservations. The FastAPI
 administrator endpoint restricts aggregates to the acting municipality and
 returns no subject IDs. The monthly counter uses Asia/Hebron boundaries.
 A short transaction serializes hosted reservations and audited policy edits

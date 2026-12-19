@@ -104,6 +104,16 @@ def test_hosted_triage_uses_scoped_evidence_and_existing_call() -> None:
     with pytest.raises(AdapterError):
         asyncio.run(GroqReview(model).triage(snapshot))
 
+    model.structured.return_value = (
+        '{"suggestions":[{"kind":"PRIORITY","value":"CRITICAL","reason":"خطر",'
+        '"evidence":["category"],"uncertainty":"LOW"}]}'
+    )
+    with pytest.raises(AdapterError) as invalid:
+        asyncio.run(GroqReview(model).priority(snapshot))
+    assert not invalid.value.transient
+    model.structured.return_value = model.structured.return_value.replace("category", "description")
+    assert asyncio.run(GroqReview(model).priority(snapshot)).suggestions[0].value == "CRITICAL"
+
 
 def test_analysis_revision_round_trip(postgres: dict[str, str]) -> None:
     run_migration(postgres, "upgrade", "0002")
