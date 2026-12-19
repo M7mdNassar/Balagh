@@ -1,5 +1,17 @@
 # Progress
 
+**19 December 2026 · Duplicate review · Local candidate**
+
+[Issue #31](https://github.com/M7mdNassar/Balagh/issues/31) remains In Progress.
+SRS §8.11. Prioritize corroborated matches and compare authorized excerpts,
+dates, status, category and location in the staff panel. Flag semantic-only,
+distant and possible repeat incidents. Keep human confirmation and dismissal.
+Synthetic E5 checks showed high similarity even for different incidents.
+Disposable PostgreSQL tests cover the Arabic fallback, semantic-only discovery,
+location conflict, evidence privacy and decisions. Local Chrome checked the
+expanded panel at 390, 820 and 1366 pixels in both languages. No production
+changes or measured accuracy claims.
+
 **18 December 2026 · Staff analytics · Local candidate**
 
 [Issue #32](https://github.com/M7mdNassar/Balagh/issues/32) remains In Progress.

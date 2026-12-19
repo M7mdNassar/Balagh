@@ -97,6 +97,13 @@ bounded scan, and staff requests re-rank authorized, earlier reports against
 current data. The default 90-day window, 150 m radius and 55 percent review
 cutoff can be overridden with the municipal duplicate_detection keys days,
 radius_m and threshold_percent. This cutoff applies only to duplicate review.
+Among qualifying pairs, show nearby text matches first, other nearby or
+text matches next, then meaning-only matches and finally distant matches.
+Within each group, sort by the weighted score. The eight-result limit applies
+after grouping. This distinguishes corroboration from raw E5 similarity.
+For weak trigram matches, Arabic word overlap requires two distinct shared
+words of at least three characters. Authorized staff see excerpts on demand.
+Scan snapshots and decision evidence retain signals without the excerpts.
 Available category, time, lexical, geographic and same-model semantic signals
 are weighted independently. Both report locks are taken in UUID order before
 a human decision. No linked citizen details are sent to the other reporter.
