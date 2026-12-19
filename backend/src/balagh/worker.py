@@ -17,7 +17,7 @@ from balagh.processing.database import Database
 from balagh.processing.groq import Groq
 from balagh.processing.jobs import Consumer, Jobs, Queue
 from balagh.processing.maintenance import close_unanswered_reports, expire_drafts, purge_old_drafts
-from balagh.processing.runtime import build_consumer
+from balagh.processing.runtime import build_consumer, provider_client
 
 logger = logging.getLogger("balagh.worker")
 
@@ -38,11 +38,13 @@ async def run(
     while not stopped.is_set():
         processed = False
         try:
-            await jobs.recover()
+            # Maintenance is time-based. A burst of notifications should not
+            # rerun both lease sweeps and draft expiry before every delivery.
             if monotonic() >= next_reconcile:
+                await jobs.recover()
                 await jobs.reconcile_images()
+                await expire_drafts(jobs.database)
                 next_reconcile = monotonic() + 10
-            await expire_drafts(jobs.database)
             queues = (Queue.NOTIFICATION,) if separate_images else (Queue.NOTIFICATION, Queue.IMAGE)
             for queue in queues:
                 if stopped.is_set():
@@ -182,7 +184,7 @@ async def main() -> None:
             await stopped.wait()
             return
         async with (
-            http.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client,
+            provider_client() as client,
             AsyncExitStack() as resources,
         ):
             consumer = (

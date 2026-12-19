@@ -3,12 +3,13 @@ import base64
 import logging
 import re
 import unicodedata
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from time import monotonic
 from uuid import UUID, uuid4
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, AsyncPipeline
 from psycopg import Error as DatabaseError
 from psycopg.rows import DictRow
 from pydantic import ValidationError
@@ -101,34 +102,6 @@ class Intake:
     tracking_ttl: int = 180
     citizen_rag_enabled: bool = False
 
-    async def _claim(
-        self, connection: AsyncConnection[DictRow], update_id: int, token: UUID
-    ) -> bool:
-        result = await connection.execute(
-            """
-            INSERT INTO telegram_updates (update_id,processing_status,claim_token,lease_expires_at)
-            VALUES (%s,'PROCESSING',%s,now() + interval '60 seconds')
-            ON CONFLICT (update_id) DO UPDATE SET processing_status = 'PROCESSING',
-                claim_token = EXCLUDED.claim_token, lease_expires_at = EXCLUDED.lease_expires_at
-            WHERE telegram_updates.processing_status = 'FAILED'
-                OR (telegram_updates.processing_status = 'PROCESSING'
-                    AND (telegram_updates.lease_expires_at IS NULL
-                         OR telegram_updates.lease_expires_at <= now()))
-            """,
-            (update_id, token),
-        )
-        if result.rowcount == 1:
-            return True
-        row = await (
-            await connection.execute(
-                "SELECT processing_status FROM telegram_updates WHERE update_id = %s", (update_id,)
-            )
-        ).fetchone()
-        if row and row["processing_status"] == "PROCESSED":
-            return False
-        # Returning a retryable response preserves delivery if the original request crashes.
-        raise UpdateBusy
-
     async def _complete(
         self, connection: AsyncConnection[DictRow], event: Input, token: UUID
     ) -> None:
@@ -154,9 +127,20 @@ class Intake:
                 (event.update_id, token),
             )
 
-    async def _conversation(
-        self, connection: AsyncConnection[DictRow], event: Input
-    ) -> DictRow | None:
+    async def _claim_conversation(
+        self, connection: AsyncConnection[DictRow], event: Input, token: UUID
+    ) -> tuple[bool, DictRow | None]:
+        # Both account paths depend on the lease. Replays cannot touch last_seen_at.
+        claim = """
+            INSERT INTO telegram_updates (update_id,processing_status,claim_token,lease_expires_at)
+            VALUES (%s,'PROCESSING',%s,now() + interval '60 seconds')
+            ON CONFLICT (update_id) DO UPDATE SET processing_status = 'PROCESSING',
+                claim_token = EXCLUDED.claim_token, lease_expires_at = EXCLUDED.lease_expires_at
+            WHERE telegram_updates.processing_status = 'FAILED'
+                OR (telegram_updates.processing_status = 'PROCESSING'
+                    AND (telegram_updates.lease_expires_at IS NULL
+                         OR telegram_updates.lease_expires_at <= now()))
+            RETURNING update_id"""
         if event.text and event.text.strip() in {
             "/start",
             "/start ask",
@@ -167,6 +151,7 @@ class Intake:
                 INSERT INTO citizen_accounts
                     (municipality_id,telegram_user_id,display_name,language_code)
                 SELECT id,%s,%s,%s FROM municipalities WHERE id = %s AND is_active
+                AND EXISTS (SELECT FROM claimed)
                 ON CONFLICT (telegram_user_id) DO UPDATE SET last_seen_at = now()
                 WHERE citizen_accounts.municipality_id = EXCLUDED.municipality_id
                 RETURNING id,is_blocked"""
@@ -182,21 +167,33 @@ class Intake:
                 FROM municipalities m
                 WHERE c.municipality_id = m.id AND m.is_active
                     AND c.municipality_id = %s AND c.telegram_user_id = %s
+                AND EXISTS (SELECT FROM claimed)
                 RETURNING c.id,c.is_blocked"""
             params = (self.municipality_id, event.sender.id)
         # Bootstrap in the same round trip. Keep the following locking read
         # separate so a concurrent first message sees the committed conversation.
         row = await (
             await connection.execute(
-                f"""WITH account AS ({account_sql}), ensure_conversation AS (
+                f"""WITH claimed AS ({claim}), account AS ({account_sql}), ensure_conversation AS (
                     INSERT INTO telegram_conversations (citizen_id,municipality_id)
                     SELECT id,%s FROM account WHERE NOT is_blocked
                     ON CONFLICT (citizen_id) DO NOTHING
-                ) SELECT id FROM account WHERE NOT is_blocked""",
-                (*params, self.municipality_id),
+                ) SELECT (SELECT id FROM account WHERE NOT is_blocked) AS id FROM claimed""",
+                (event.update_id, token, *params, self.municipality_id),
             )
         ).fetchone()
-        return await self._read_conversation(connection, row["id"]) if row else None
+        if row is None:
+            # Use a fresh snapshot after a conflicting insert has committed.
+            prior = await (
+                await connection.execute(
+                    "SELECT processing_status FROM telegram_updates WHERE update_id=%s",
+                    (event.update_id,),
+                )
+            ).fetchone()
+            if prior and prior["processing_status"] == "PROCESSED":
+                return False, None
+            raise UpdateBusy
+        return True, await self._read_conversation(connection, row["id"]) if row["id"] else None
 
     async def _read_conversation(
         self, connection: AsyncConnection[DictRow], citizen_id: UUID
@@ -237,19 +234,29 @@ class Intake:
         citizen_id: UUID,
         state: str,
         draft_id: UUID | None,
+        *,
+        refresh: DictRow | None = None,
+        rotate_nonce: bool = False,
     ) -> None:
-        await connection.execute(
+        result = await connection.execute(
             """
             WITH changed AS (
                 UPDATE telegram_conversations SET state = %s, active_draft_id = %s,
                     updated_at = clock_timestamp() WHERE citizen_id = %s
-                RETURNING active_draft_id
+                RETURNING active_draft_id,state
             )
-            UPDATE report_drafts SET expires_at = now() + interval '30 minutes'
-            FROM changed WHERE id = changed.active_draft_id
+            UPDATE report_drafts d SET expires_at = now() + interval '30 minutes',
+                client_nonce=CASE WHEN %s THEN gen_random_uuid() ELSE d.client_nonce END
+            FROM changed WHERE d.id = changed.active_draft_id
+            RETURNING d.*,changed.state
             """,
-            (state, draft_id, citizen_id),
+            (state, draft_id, citizen_id, rotate_nonce),
         )
+        if refresh is not None:
+            changed = await result.fetchone()
+            if not changed:
+                raise UpdateBusy
+            refresh.update(changed)
 
     async def _end(
         self,
@@ -307,26 +314,45 @@ class Intake:
         def button(text: str, action: str) -> None:
             buttons.append(Button(text=text, callback_data=f"{action}:{nonce.hex}"))
 
-        match state:
-            case "IDLE":
-                text = choose(
-                    "أهلاً بك في بلاغ. كيف يمكننا مساعدتك؟", "Welcome to Balagh. How can we help?"
+        if state == "IDLE":
+            menu = [[Button(text=choose("تقديم بلاغ", "New report"), callback_data="new")]]
+            text = choose(
+                "أهلاً بك في بلاغ. أبلغ عن مشكلة في الحي وتابعها مع البلدية.",
+                "Welcome to Balagh. Report a local issue and follow its progress.",
+            )
+            if self.citizen_rag_enabled:
+                menu.append([Button(text=tr("اسأل البلدية"), callback_data="ask")])
+                text += choose(
+                    "\nللاستفسار عن خدمة دون تقديم بلاغ، اختر «اسأل البلدية».",
+                    "\nFor service questions, choose Ask the Municipality.",
                 )
-                if not draft.get("locale"):
-                    text = "اختر لغتك · Choose your language"
-                    buttons.extend(self.languages())
-                buttons.append(Button(text=choose("تقديم بلاغ", "New report"), callback_data="new"))
-                if self.tracking_origin:
-                    buttons.append(
-                        Button(text=choose("بلاغاتي", "My reports"), callback_data="track")
-                    )
-                if self.citizen_rag_enabled:
-                    buttons.append(Button(text=tr("اسأل البلدية"), callback_data="ask"))
-                if self.tracking_origin:
-                    buttons.append(
-                        Button(text=choose("فتح الموقع", "Open website"), url=self.tracking_origin)
-                    )
-                buttons.append(Button(text=choose("المساعدة", "Help"), callback_data="help"))
+            if self.tracking_origin:
+                menu.extend(
+                    [
+                        [Button(text=choose("بلاغاتي", "My reports"), callback_data="track")],
+                        [
+                            Button(
+                                text=choose("فتح الموقع", "Open website"), url=self.tracking_origin
+                            )
+                        ],
+                    ]
+                )
+            help_button = Button(text=choose("المساعدة", "Help"), callback_data="help")
+            if not draft.get("locale"):
+                text = "اختر لغتك · Choose your language\n\n" + text
+                menu.insert(0, self.languages())
+                menu.append([help_button])
+            else:
+                menu.append(
+                    [help_button, Button(text="العربية / English", callback_data="language")]
+                )
+            return Prompt(
+                chat_id=recipient,
+                text=f"{notice}\n\n{text}" if notice else text,
+                reply_markup=Keyboard(inline_keyboard=menu),
+            )
+
+        match state:
             case "AWAITING_CATEGORY":
                 text = tr("اختر تصنيف البلاغ.")
                 rows = await (
@@ -348,6 +374,10 @@ class Intake:
                     text = tr("اكتب وصف المشكلة بالعربية.")
                 else:
                     text = tr("أرسل وصفاً نصياً أو تسجيلاً صوتياً بالعربية.")
+                    text += choose(
+                        "\nللتسجيل حتى دقيقة واحدة. راجع النص وعدّله قبل اعتماده.",
+                        "\nVoice notes can be up to one minute. Review and edit the transcript.",
+                    )
                     if draft["voice_file_id"]:
                         button((tr("إعادة المحاولة")), "retry")
             case "AWAITING_VOICE_CONFIRM":
@@ -367,6 +397,10 @@ class Intake:
                     tr("أرسل حتى ثلاث صور (")
                     + f"{draft['media_count']}"
                     + tr("/3)، أو انتقل إلى الموقع.")
+                )
+                text += choose(
+                    "\nصوّر المشكلة فقط وتجنّب إظهار الوجوه ولوحات السيارات.",
+                    "\nShow the issue only. Avoid faces and license plates.",
                 )
                 if draft["media_count"]:
                     button((tr("متابعة بالصور المرفقة")), "done")
@@ -425,10 +459,9 @@ class Intake:
             text = f"{titles[state]}\n{text}"
         if state in {"AWAITING_MEDIA", "AWAITING_LOCATION"}:
             button((tr("رجوع")), "back")
-        if state != "IDLE":
-            if self.citizen_rag_enabled and state != "AWAITING_VOICE_CONFIRM":
-                buttons.append(Button(text=(tr("اسأل البلدية")), callback_data="ask"))
-            button((tr("إلغاء البلاغ")), "cancel")
+        if self.citizen_rag_enabled and state != "AWAITING_VOICE_CONFIRM":
+            buttons.append(Button(text=tr("اسأل البلدية"), callback_data="ask"))
+        button(tr("إلغاء البلاغ"), "cancel")
         prefix = f"{notice}\n\n" if notice else ""
         entities = None
         if state == "AWAITING_VOICE_CONFIRM" and draft["description"]:
@@ -455,9 +488,9 @@ class Intake:
         work: MediaWork | None = None
         citizen_id: UUID
         async with self.database.transaction() as connection:
-            if not await self._claim(connection, event.update_id, token):
+            claimed, draft = await self._claim_conversation(connection, event, token)
+            if not claimed:
                 return None, None
-            draft = await self._conversation(connection, event)
             if draft is None:
                 await self._complete(connection, event, token)
                 return None, None
@@ -666,9 +699,7 @@ class Intake:
                     connection, draft, work, media, result, failure, duration_ms
                 )
             await self._complete(connection, event, token)
-            current = await self._read_conversation(connection, citizen_id)
-            assert current is not None
-            prompt = await self._prompt(connection, event.sender.id, current, notice)
+            prompt = await self._prompt(connection, event.sender.id, draft, notice)
         logger.info(
             "intake_media kind=%s outcome=%s duration_ms=%d",
             work.kind,
@@ -769,7 +800,9 @@ class Intake:
                 ),
             )
             state = "AWAITING_DESCRIPTION" if failure else "AWAITING_VOICE_CONFIRM"
-            await self._set_state(connection, draft["citizen_id"], state, draft["id"])
+            await self._set_state(
+                connection, draft["citizen_id"], state, draft["id"], refresh=draft
+            )
             return (tr("تعذّر تفريغ التسجيل. أعد المحاولة أو أرسل نصاً.")) if failure else ""
         if failure:
             return tr("تعذّر حفظ الصورة. أرسل صورة صالحة بحجم لا يتجاوز ٥ ميغابايت.")
@@ -797,7 +830,8 @@ class Intake:
             "UPDATE report_drafts SET media_count = %s WHERE id = %s", (position, draft["id"])
         )
         state = "AWAITING_LOCATION" if position == 3 else "AWAITING_MEDIA"
-        await self._set_state(connection, draft["citizen_id"], state, draft["id"])
+        # Keep the nonce stable across photos already in flight for this step.
+        await self._set_state(connection, draft["citizen_id"], state, draft["id"], refresh=draft)
         return ""
 
     @staticmethod
@@ -844,17 +878,46 @@ class Intake:
                 reply_markup=Keyboard(inline_keyboard=[self.languages()]),
             ), None
         if text == "/help" or event.callback == "help":
-            help_rows = [[Button(text=choose("تغيير اللغة", "Language"), callback_data="language")]]
-            help_rows.append([Button(text=choose("رجوع", "Back"), callback_data="home")])
+            lines = [
+                choose("كيف تستخدم بلاغ؟", "Using Balagh"),
+                choose(
+                    "/report — ابدأ بلاغاً أو تابع مسودتك.", "/report — Start or resume a report."
+                ),
+                choose(
+                    "اختر التصنيف، صِف المشكلة وحدّد موقعها. الصور اختيارية والإرسال بعد تأكيدك فقط.",
+                    "Choose a category, describe the issue and add a location. "
+                    "Photos are optional. Confirm to submit.",
+                ),
+            ]
+            if self.citizen_rag_enabled:
+                lines.append(
+                    choose(
+                        "/ask — اسأل عن خدمة دون تغيير مسودتك.",
+                        "/ask — Ask about a service without changing your draft.",
+                    )
+                )
+            if self.tracking_origin:
+                lines.append(
+                    choose(
+                        "/track — تابع بلاغاتك برابط خاص.",
+                        "/track — Follow your reports with a private link.",
+                    )
+                )
+            lines.append(
+                choose(
+                    "/cancel — اخرج من السؤال أو اطلب إلغاء المسودة.",
+                    "/cancel — Exit a question or request draft cancellation.",
+                )
+            )
             return Prompt(
                 chat_id=recipient,
-                text=choose(
-                    "أرسل /report لتقديم بلاغ أو استئنافه. استخدم /cancel "
-                    "لإلغاء العملية و /language لتغيير اللغة.",
-                    "Use /report to start or resume a report, /cancel to "
-                    "cancel and /language to switch languages.",
+                text="\n\n".join(lines),
+                reply_markup=Keyboard(
+                    inline_keyboard=[
+                        [Button(text=choose("تغيير اللغة", "Language"), callback_data="language")],
+                        [Button(text=tr("رجوع"), callback_data="home")],
+                    ]
                 ),
-                reply_markup=Keyboard(inline_keyboard=help_rows),
             ), None
         if not self.citizen_rag_enabled and (
             text == "/ask" or text.startswith("/ask ") or event.callback == "ask"
@@ -892,7 +955,8 @@ class Intake:
                                 text=(tr("عرض بلاغاتي")),
                                 url=f"{self.tracking_origin.rstrip('/')}/track#t={token}",
                             )
-                        ]
+                        ],
+                        [Button(text=tr("رجوع"), callback_data="home")],
                     ]
                 ),
             ), None
@@ -938,29 +1002,23 @@ class Intake:
                         )
                     ),
                     reply_markup=Keyboard(
-                        inline_keyboard=[[Button(text=(tr("رجوع")), callback_data="qback")]]
+                        inline_keyboard=[
+                            [
+                                Button(
+                                    text=tr("متابعة البلاغ") if draft["id"] else tr("رجوع"),
+                                    callback_data="qback",
+                                )
+                            ]
+                        ]
                     ),
                 ), None
             added = await enqueue_question(
                 connection, self.municipality_id, draft["citizen_id"], event.update_id, question
             )
-            await self._question_mode(connection, draft, False)
-            available = False
-            if added:
-                available = bool(
-                    await (
-                        await connection.execute(
-                            """SELECT 1 FROM worker_health WHERE municipality_id=%s
-                    AND sampled_at>now()-interval '3 minutes'
-                    AND capabilities->>'citizen'='true'""",
-                            (self.municipality_id,),
-                        )
-                    ).fetchone()
-                )
             notice = (
                 (
                     choose("جارٍ البحث عن الإجابة…", "Searching for your answer…")
-                    if available
+                    if added == "ready"
                     else choose(
                         "حُفظ سؤالك في قائمة الانتظار. قد يتأخر الرد، ولا حاجة لإعادة الإرسال.",
                         "Your question is queued. Replies may take longer. No need to resend.",
@@ -974,7 +1032,17 @@ class Intake:
                 text=notice,
                 reply_markup=Keyboard(
                     inline_keyboard=[
-                        [Button(text=(tr("سؤال آخر")), callback_data="ask")],
+                        *(
+                            []
+                            if draft["id"] or draft["awaiting_report_id"]
+                            else [
+                                [
+                                    Button(
+                                        text=choose("تقديم بلاغ", "New report"), callback_data="new"
+                                    )
+                                ]
+                            ]
+                        ),
                         [
                             Button(
                                 text=(tr("متابعة البلاغ"))
@@ -996,6 +1064,16 @@ class Intake:
             if draft["id"]:
                 await self._set_state(connection, draft["citizen_id"], state, draft["id"])
             return await self._prompt(connection, recipient, draft), None
+        if event.callback == "new" and draft["id"]:
+            return await self._prompt(
+                connection,
+                recipient,
+                draft,
+                choose(
+                    "لديك مسودة محفوظة. تابعها أو ألغها أولاً.",
+                    "You have a draft. Resume or cancel it first.",
+                ),
+            ), None
         if state == "IDLE" and (event.callback == "new" or text == "/report"):
             category_step = await self._begin(connection, draft["citizen_id"])
             return await self._prompt(connection, recipient, category_step), None
@@ -1095,21 +1173,16 @@ class Intake:
                 connection, recipient, draft, (tr("التصنيف لم يعد متاحاً."))
             ), None
         else:
+            # The locked row is still current. Successful writes refresh it with RETURNING.
             notice = await self._apply_input(connection, event, draft, action, raw)
-            current = await self._read_conversation(connection, draft["citizen_id"])
-            assert current is not None
             voice_navigation = state == "AWAITING_VOICE_CONFIRM" and action in {
                 "editvoice",
                 "resume",
             }
             prompt = await self._prompt(
-                connection, recipient, current, notice, editing_voice=action == "editvoice"
+                connection, recipient, draft, notice, editing_voice=action == "editvoice"
             )
-            if (
-                action
-                and event.callback_message
-                and (state != current["state"] or voice_navigation)
-            ):
+            if action and event.callback_message and (state != draft["state"] or voice_navigation):
                 # The new nonce invalidates controls in every earlier copy of this step.
                 prompt.method = "editMessageText"
                 prompt.message_id = event.callback_message
@@ -1296,13 +1369,16 @@ class Intake:
                 (action, draft["id"]),
             )
             next_state = "AWAITING_LOCATION" if action == "editloc" else "AWAITING_DESCRIPTION"
-        # A correction stays in voice review but must invalidate earlier confirmation buttons.
-        if next_state and (next_state != state or state == "AWAITING_VOICE_CONFIRM"):
-            await connection.execute(
-                "UPDATE report_drafts SET client_nonce=gen_random_uuid() WHERE id=%s",
-                (draft["id"],),
+        # Even a same-step edit must replace the single-use controls.
+        if next_state:
+            await self._set_state(
+                connection,
+                draft["citizen_id"],
+                next_state,
+                draft["id"],
+                refresh=draft,
+                rotate_nonce=True,
             )
-            await self._set_state(connection, draft["citizen_id"], next_state, draft["id"])
         return ""
 
     async def _description(
@@ -1422,33 +1498,36 @@ class Intake:
                 "UPDATE reports SET information_requested_at=%s,information_due_at=%s WHERE id=%s",
                 (fields["information_requested_at"], fields["information_due_at"], report_id),
             )
-        await connection.execute(
-            """
-            WITH initial_history AS (
-                INSERT INTO report_status_history
-                    (municipality_id,report_id,new_status,actor_type,citizen_visible)
-                VALUES (%s,%s,%s,'SYSTEM',true)
-            ), moved AS (
-                DELETE FROM draft_attachments WHERE draft_id = %s
-                RETURNING id,municipality_id,storage_path,media_type,mime_type,
-                          file_size,display_order
+        # Send ordered writes together. Synchronize before acknowledging the update.
+        async with connection.pipeline() if AsyncPipeline.is_supported() else nullcontext():
+            await connection.execute(
+                """
+                WITH initial_history AS (
+                    INSERT INTO report_status_history
+                        (municipality_id,report_id,new_status,actor_type,citizen_visible)
+                    VALUES (%s,%s,%s,'SYSTEM',true)
+                ), moved AS (
+                    DELETE FROM draft_attachments WHERE draft_id = %s
+                    RETURNING id,municipality_id,storage_path,media_type,mime_type,
+                              file_size,display_order
+                )
+                INSERT INTO report_attachments
+                    (id,municipality_id,report_id,storage_path,media_type,mime_type,file_size,display_order)
+                SELECT id,municipality_id,%s,storage_path,media_type,mime_type,
+                       file_size,display_order
+                FROM moved
+                """,
+                (self.municipality_id, report_id, status, draft["id"], report_id),
             )
-            INSERT INTO report_attachments
-                (id,municipality_id,report_id,storage_path,media_type,mime_type,file_size,display_order)
-            SELECT id,municipality_id,%s,storage_path,media_type,mime_type,file_size,display_order
-            FROM moved
-            """,
-            (self.municipality_id, report_id, status, draft["id"], report_id),
-        )
-        await self._set_state(connection, draft["citizen_id"], "IDLE", None)
-        await connection.execute("DELETE FROM report_drafts WHERE id = %s", (draft["id"],))
-        await enqueue_notification(
-            connection,
-            self.municipality_id,
-            draft["citizen_id"],
-            "SUBMITTED",
-            report_id,
-            report_id,
-            payload={"needs_location": True} if needs_location else None,
-        )
+            await self._set_state(connection, draft["citizen_id"], "IDLE", None)
+            await connection.execute("DELETE FROM report_drafts WHERE id = %s", (draft["id"],))
+            await enqueue_notification(
+                connection,
+                self.municipality_id,
+                draft["citizen_id"],
+                "SUBMITTED",
+                report_id,
+                report_id,
+                payload={"needs_location": True} if needs_location else None,
+            )
         return report_id

@@ -210,10 +210,13 @@ calendar month, preserve department/category scope and omit employee load.
 
 Menu responses run in FastAPI. The webhook starts callback acknowledgement
 independently and commits each state change before returning the prompt or
-editing a message. The account mutation and conversation initialization
-share one statement. Locking the conversation remains separate, followed
-by a fresh snapshot for an existing draft. Creating a draft returns its
-generated nonce directly with the category step.
+editing a message. The update claim gates account mutation and conversation
+initialization in one statement. Locking the conversation remains separate,
+followed by a fresh snapshot for an existing draft. Step updates return
+the saved draft for rendering. Concurrent photos retain the same step
+token. Confirmation pipelines ordered writes when supported and always
+waits for transaction commit before returning the reference. The API and
+worker can reuse idle provider HTTP connections for up to 30 seconds.
 
 Telegram intake and the Mac worker each own a separate async pool under
 their existing restricted login. All job loops share the worker pool.
@@ -224,11 +227,15 @@ is held for citizen embedding, Groq inference or Telegram answer delivery.
 
 A healthy empty citizen question poll waits 500 ms. A failed poll waits
 three seconds. Claims combine expired final-lease cleanup and selection in
-one statement using disjoint attempt ranges. Initial authorization shares
-the claim transaction. At delivery, a fresh transaction rechecks cited
+one statement using disjoint attempt ranges. The same statement checks the
+recipient and reserves a local embedding receipt only for a new generation. At delivery, a fresh transaction rechecks cited
 sources and recipient eligibility after committing the answer. This keeps
 delivery retry independent from generation. Provider reservations and
 completion records retain their own transactions.
+
+The notification loop runs lease recovery and draft expiry alongside
+image reconciliation on a ten-second cadence, independently of the
+number of deliveries. Expired drafts are still rejected on access.
 
 ## Pilot readiness changes on 0021
 

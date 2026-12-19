@@ -7,7 +7,6 @@ from time import monotonic
 from typing import Literal
 from uuid import uuid4
 
-import httpx2 as http
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -22,7 +21,7 @@ from balagh.citizen import router as citizen_router
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
 from balagh.processing.database import Database
-from balagh.processing.runtime import build_runtime
+from balagh.processing.runtime import build_runtime, provider_client
 from balagh.processing.webhook import TelegramIngress, WebhookTiming
 from balagh.processing.webhook import router as telegram_router
 from balagh.staff.admin import router as staff_admin_router
@@ -69,7 +68,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.intake = None
     app.state.staff = build_staff(settings) if settings.staff_review_enabled else None
     async with (
-        http.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client,
+        provider_client() as client,
         AsyncExitStack() as resources,
     ):
         app.state.http = client

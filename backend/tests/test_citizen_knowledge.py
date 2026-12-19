@@ -491,7 +491,7 @@ def test_cached_answer_rechecks_sources_and_reclaims_final_lease(postgres: dict[
     owner = make_conninfo(**postgres)
     with psycopg.connect(owner) as conn:
         conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
-        for sender in (51, 52):
+        for sender in (51, 52, 53):
             citizen = new_id(
                 conn,
                 """INSERT INTO citizen_accounts(municipality_id,telegram_user_id)
@@ -502,7 +502,7 @@ def test_cached_answer_rechecks_sources_and_reclaims_final_lease(postgres: dict[
                 """INSERT INTO knowledge_questions
                 (municipality_id,citizen_id,update_id,question,answer,cited_document_ids)
                 VALUES (%s,%s,%s,'test','withdrawn content',%s)""",
-                (tenant, citizen, sender, [uuid4()]),
+                (tenant, citizen, sender, [] if sender == 53 else [uuid4()]),
             )
         conn.execute("""UPDATE knowledge_questions SET lease_owner=gen_random_uuid(),
             lease_until=now()-interval '1 second',attempts=3 WHERE update_id=52""")
@@ -513,7 +513,8 @@ def test_cached_answer_rechecks_sources_and_reclaims_final_lease(postgres: dict[
         async with db.pooled(max_size=1):
             knowledge = Knowledge(db, telegram, Mock(), Path("."))
             assert await knowledge.process_one(Mock(), "fixture")
-            assert telegram.deliveries == [(51, unavailable())]
+            assert await knowledge.process_one(Mock(), "fixture")
+            assert sorted(telegram.deliveries) == [(51, unavailable()), (53, unavailable())]
             assert not await knowledge.process_one(Mock(), "fixture")
 
     asyncio.run(check())
@@ -522,6 +523,7 @@ def test_cached_answer_rechecks_sources_and_reclaims_final_lease(postgres: dict[
             WHERE answer IS NULL AND lease_owner IS NULL ORDER BY update_id""").fetchall() == [
             ("ABSTAINED",),
             ("INTERRUPTED",),
+            ("ABSTAINED",),
         ]
         assert conn.execute("""SELECT notification_type, report_id, payload
             FROM notification_jobs WHERE notification_type='QUESTION_FAILED'""").fetchall() == [

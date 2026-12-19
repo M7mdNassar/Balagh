@@ -1,5 +1,21 @@
 # Progress
 
+**19 December 2026 · Telegram navigation and latency · Local candidate**
+
+[Issue #26](https://github.com/M7mdNassar/Balagh/issues/26) and
+[issue #25](https://github.com/M7mdNassar/Balagh/issues/25) remain In Progress.
+SRS §§4.1 and 4.1.1. Bilingual shortcuts explain reporting and service
+questions. Citizens can resume a draft while awaiting a reply. The worker
+rechecks the recipient and public sources before returning a saved answer.
+
+A synthetic PostgreSQL 17 webhook sequence (start, help, ask, question,
+new report, category, description, skip photos, location, confirm) went from
+99 to 72 explicit database execution groups. This counts a pipeline as one
+group and excludes implicit transaction control. It measures application
+calls, not network time. Focused checks covered concurrent photos, editable
+voice, rollback, stale controls, Q&A retries, source withdrawal and notification
+bursts. Live Telegram, Supabase and Groq timings remain unmeasured.
+
 **19 December 2026 · AI evidence and staff review · Local candidate**
 
 [Issue #18](https://github.com/M7mdNassar/Balagh/issues/18) with #30 and #32.

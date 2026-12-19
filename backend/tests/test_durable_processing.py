@@ -55,7 +55,7 @@ class LocalAdapters:
     async def typing(self, recipient: int) -> None:
         pass
 
-    async def send(self, recipient: int, text: str, *, cited: bool = False) -> int:
+    async def send(self, recipient: int, text: str, *, question_reply: bool = False) -> int:
         if self.send_failure:
             raise AdapterError("rate_limited", retry_after=600)
         self.deliveries.append((recipient, text))
@@ -700,7 +700,13 @@ def test_question_preserves_draft(
         open_draft(client)
         before = conn.execute("SELECT id,client_nonce FROM report_drafts").fetchone()
         assert "اكتب سؤالك" in post(client, 4, button="ask")["text"]
-        assert "قائمة الانتظار" in post(client, 5, text="كيف أتابع بلاغي؟")["text"]
+        queued = post(client, 5, text="كيف أتابع بلاغي؟")
+        assert "قائمة الانتظار" in queued["text"]
+        assert [
+            item["callback_data"]
+            for row in queued["reply_markup"]["inline_keyboard"]
+            for item in row
+        ] == ["home"]
         assert post(client, 5, text="كيف أتابع بلاغي؟") == {"ok": True}
         assert "قيد المعالجة" in post(client, 6, text="/ask سؤال آخر")["text"]
         post(client, 7, button="ask")
@@ -734,6 +740,30 @@ def test_language_selection_and_reporting(
         assert "Type your question" in post(client, 6, button="ask")["text"]
         assert "Choose a category" in post(client, 7, button="qback")["text"]
         assert "اختر" in post(client, 8, button="lang:ar")["text"]
+
+
+def test_menu_shortcuts_follow_enabled_services(services: tuple[Runtime, LocalAdapters]) -> None:
+    runtime, _ = services
+    runtime.intake.citizen_rag_enabled = False
+    with TestClient(app) as client:
+        first = post(client, 1, text="/start")
+        assert "ask" not in str(first) and "track" not in str(first)
+        help_text = post(client, 2, button=action(first, "help"))["text"]
+        assert "/ask" not in help_text and "/track" not in help_text
+
+        runtime.intake.citizen_rag_enabled = True
+        runtime.intake.tracking_origin = "https://testserver"
+        menu = post(client, 3, button="lang:en")
+        help_text = post(client, 4, button=action(menu, "help"))["text"]
+        assert "/ask" in help_text and "/track" in help_text
+        tracking = post(client, 5, button=action(menu, "track"))
+        home = post(client, 6, button=action(tracking, "home"))
+        post(client, 7, button=action(home, "ask"))
+        waiting = post(client, 8, text="How do I report a leak?")
+        assert "queued" in waiting["text"]
+        choices = post(client, 9, button=action(waiting, "new"))
+        assert "Choose a category" in choices["text"]
+        assert "Resume" in post(client, 10, button="new")["text"]
 
 
 def test_pool_reuses_clean_session_after_rollback(
