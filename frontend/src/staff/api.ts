@@ -18,6 +18,7 @@ export type QueueReport = {
   category: string
   status: string
   priority: string | null
+  suggested_priority?: 'HIGH' | 'CRITICAL' | null
   received_at: string
   overdue: boolean
   latitude: number | null
@@ -69,7 +70,7 @@ export type Analysis = {
     ordinal: number
     content_hash: string
   }[]
-  agents: { name: string; status: string; attempts: number; error: string | null }[]
+  agents: { name: string; status: string; attempts: number; duration_ms: number | null; error: string | null }[]
 }
 
 export type AnalysisList = { enabled: boolean; availability: string; analyses: Analysis[] }

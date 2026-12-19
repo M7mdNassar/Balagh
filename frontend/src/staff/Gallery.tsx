@@ -170,6 +170,12 @@ export default function Gallery({ report, attachments }: { report: string; attac
               <button onClick={() => dialog.current?.close()}>{pick('إغلاق', 'Close')}</button>
             </div>
             {loaded[item.id] ? <img src={loaded[item.id]} alt={caption(item)} /> : placeholder(item.id)}
+            {item.image_description && (
+              <div className="image-observation" aria-live="polite">
+                <strong>{pick('ملاحظة آلية · قارنها بالصورة', 'AI observation · Compare with the photo')}</strong>
+                <Guidance text={item.image_description} />
+              </div>
+            )}
             {photos.length > 1 && (
               <div className="viewer-bar">
                 <button onClick={() => move(-1)}>{pick('السابق', 'Previous')}</button>

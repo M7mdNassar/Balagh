@@ -17,7 +17,6 @@ import {
   message,
   write,
   type AnalysisList,
-  type Attachment,
   type Identity,
   type QueueReport,
   type Report,
@@ -393,6 +392,12 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
         {data && <Exports path={params.toString()} />}
       </div>
       <p className="staff-muted">{t('راجع البلاغات الواردة وتابع حالتها.')}</p>
+      {params.get('view') === 'priority_review' && (
+        <p className="scope-note">{pick(
+          'بلاغات مفتوحة اقترح التحليل رفع أولويتها إلى مرتفعة أو حرجة. يبقى القرار للمسؤول.',
+          'Open reports flagged for a possible increase to High or Critical. A supervisor must decide.',
+        )}</p>
+      )}
       {params.get('start') && (
         <p className="scope-note">
           <bdi>
@@ -450,6 +455,9 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
         <label>
           {pick('عرض', 'View')}
           <select name="view" defaultValue={params.get('view') || 'all'}>
+            {identity.staff.role !== 'EMPLOYEE' && (
+              <option value="priority_review">{pick('أولوية مقترحة للمراجعة', 'Review priority flags')}</option>
+            )}
             {Object.entries({ ...views(), open: pick('مفتوحة', 'Open') }).map(([key, value]) => (
               <option key={key} value={key}>
                 {value}
@@ -512,6 +520,11 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
                   </td>
                   <td>
                     {label(entry.priority)}{' '}
+                    {entry.suggested_priority && (
+                      <Link className="review-flag" to={`/staff/reports/${entry.id}${location.search}#analysis-review`}>
+                        {pick('اقتراح للمراجعة', 'Review suggestion')} · {label(entry.suggested_priority)}
+                      </Link>
+                    )}
                     {entry.priority === 'CRITICAL' && identity.staff.role !== 'EMPLOYEE' && (
                       <span className="staff-warning">{t('تصعيد')}</span>
                     )}
@@ -533,17 +546,34 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
   )
 }
 
+function proposalValue(item: Suggestion) {
+  return item.suggestion_type === 'CATEGORY_CHECK' ? catalogName(item.value_label) : label(item.value_label)
+}
+
+function comparison(report: Report, item: Suggestion) {
+  if (item.suggestion_type === 'PRIORITY')
+    return report.priority ? label(report.priority) : pick('لم تُحدّد', 'Unset')
+  if (item.suggestion_type === 'CATEGORY_CHECK') return catalogName(report.category)
+  if (item.suggestion_type === 'DEPARTMENT') return report.assignment?.department || pick('غير مسند', 'Unassigned')
+  return null
+}
+
 function Review({
   reportId,
   identity,
-  attachments,
+  report,
   onDecision,
 }: {
   reportId: string
   identity: Identity
-  attachments: Attachment[]
+  report: Report
   onDecision: () => void
 }) {
+  const { attachments } = report
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash === '#analysis-review') document.getElementById('analysis-review')?.focus()
+  }, [hash, reportId])
   const [revision, setRevision] = useState(0)
   const [version, setVersion] = useState<number>()
   const [reason, setReason] = useState('')
@@ -612,6 +642,8 @@ function Review({
     try {
       await api(`${base}/reanalyze`, write(identity, {}, { 'Idempotency-Key': key }))
       requestKey.current = null
+      setReason('')
+      onDecision()
       setVersion(undefined)
       setRevision((current) => current + 1)
       setFeedback(t('تمت جدولة إعادة التحليل.'))
@@ -644,8 +676,11 @@ function Review({
   const items = findings.error
     ? []
     : findings.data?.filter((item) => item.analysis_version === selected?.analysis_version) ?? []
+  const pending = items.filter((i) => i.status === 'PENDING' && selected === latest)
+  const urgent = pending.find((i) => i.suggestion_type === 'PRIORITY' &&
+    ['CRITICAL', 'HIGH'].includes(i.value) && i.can_apply && report.priority !== 'CRITICAL' && report.priority !== i.value)
   return (
-    <section className="staff-card">
+    <section className="staff-card" id="analysis-review" tabIndex={-1}>
       <div className="staff-heading">
         <h2>{t('التحليل والتوصيات')}</h2>
         <button
@@ -681,7 +716,11 @@ function Review({
           <select
             id="analysis-version"
             value={selected.analysis_version}
-            onChange={(event) => setVersion(Number(event.target.value))}
+            onChange={(event) => {
+              setReason('')
+              setFeedback('')
+              setVersion(Number(event.target.value))
+            }}
           >
             {analysis.data?.analyses.map((item) => (
               <option key={item.analysis_version} value={item.analysis_version}>
@@ -690,12 +729,34 @@ function Review({
             ))}
           </select>
           <p role="status">{label(selected.status === 'PENDING' ? selected.job_status : selected.status)}</p>
+          {selected !== latest && <p className="scope-note">{pick(
+            'نسخة سابقة للقراءة فقط. تعرض المقارنة الوضع الرسمي الحالي.',
+            'Read-only earlier analysis. Comparisons use current official values.',
+          )}</p>}
+          {selected.status === 'PARTIAL' && <p className="guidance-warning">{pick(
+            'اكتمل جزء من التحليل فقط. راجع الخطوات المتعذّرة والأدلة الأصلية.',
+            'Partial analysis. Check failed steps and original evidence.',
+          )}</p>}
+          {urgent && <a className="review-flag" href={'#suggestion-' + urgent.id}>
+            {pick('راجع اقتراح رفع الأولوية', 'Review possible priority escalation')} · {label(urgent.value)}
+          </a>}
           {selected.summary_text && (
             <div className="answer-panel">
               <h3>{pick('ملخص آلي للمراجعة', 'AI summary for review')}</h3>
               <Guidance text={selected.summary_text} />
               <a href="#report-description">{pick('قارن بوصف المواطن', 'Compare with the citizen’s description')}</a>
             </div>
+          )}
+          {pending.length > 0 && (
+            <nav className="review-index" aria-label={pick('المقترحات قيد المراجعة', 'Pending suggestions')}>
+              {pending.map((item) => (
+                <a key={item.id} href={'#suggestion-' + item.id}>
+                  <small>{label(item.suggestion_type)}</small>
+                  <strong>{proposalValue(item)}</strong>
+                  {item.uncertainty === 'HIGH' && <small>{pick('تحقّق إضافي', 'Verify carefully')}</small>}
+                </a>
+              ))}
+            </nav>
           )}
           {selected.sources?.length ? (
             <section>
@@ -736,6 +797,8 @@ function Review({
             {selected.agents.map((agent) => (
               <li key={agent.name} data-state={agent.status}>
                 <strong>{label(agent.name)}</strong> · {label(agent.status)}
+                {agent.name === 'location' && <> · {pick('فحص محلي', 'Local check')}</>}
+                {agent.duration_ms != null && <> · {agent.duration_ms.toLocaleString(locale())} {pick('مللي ثانية', 'ms')}</>}
                 {agent.attempts > 1 && <> {t('· المحاولات:')} {agent.attempts}</>}
               </li>
             ))}
@@ -752,13 +815,24 @@ function Review({
             </p>
           )}
           {items.map((item) => (
-            <article key={item.id} className="staff-suggestion">
+            <article key={item.id} id={'suggestion-' + item.id} tabIndex={-1} className="staff-suggestion">
               <div className="staff-heading">
                 <h3>
-                  {label(item.suggestion_type)}: {label(item.value_label)}
+                  {label(item.suggestion_type)} · {proposalValue(item)}
                 </h3>
                 <span className="status-pill">{label(item.status)}</span>
               </div>
+              {comparison(report, item) !== null && (
+                <p className="review-current">
+                  {pick('الوضع الرسمي الحالي', 'Current official value')} · <bdi>{comparison(report, item)}</bdi>
+                </p>
+              )}
+              {item.suggestion_type === 'DEPARTMENT' && item.status === 'PENDING' && selected === latest && (
+                <p>{pick(
+                  'راجع التصنيف أولاً. يتم الإسناد من إجراءات البلاغ.',
+                  'Check the category first. Assign through the report workflow.',
+                )}</p>
+              )}
               <span className="uncertainty" data-level={item.uncertainty}>
                 {t('عدم اليقين:')} {label(item.uncertainty)}
               </span>
@@ -788,6 +862,15 @@ function Review({
                     : <a key={index} href={target}>{label(ref)}</a>
                 })}
               </div>
+              {item.provider === 'groq' && (
+                <details>
+                  <summary>{pick('كيف أُعدّ هذا الاقتراح؟', 'How was this suggestion prepared?')}</summary>
+                  <p><bdi>{item.model}</bdi> · {pick(
+                    'اعتمد التحليل على وصف البلاغ والتصنيف وأوصاف الصور المتاحة. مراجع البلدية للمقارنة بعد التحليل.',
+                    'Analysis used the report description, category and available photo descriptions. Municipal passages are retrieved separately for review.',
+                  )}</p>
+                </details>
+              )}
               {item.decided_by && (
                 <p>
                   {item.decided_by} · {item.decided_at && date(item.decided_at)}
@@ -1355,6 +1438,7 @@ function Detail({
           >
             {t('نسخ الرقم المرجعي')}
           </button>
+          <a href="#analysis-review">{pick('الانتقال إلى التحليل', 'Jump to analysis')}</a>
           <PrintSummary id={reportId} />
           {copyStatus && <span role="status">{copyStatus}</span>}
         </div>
@@ -1496,7 +1580,7 @@ function Detail({
           </form>
         )}
       </section>
-      <Review reportId={reportId} identity={identity} attachments={data.attachments} onDecision={changed} />
+      <Review reportId={reportId} identity={identity} report={data} onDecision={changed} />
     </div>
   )
 }

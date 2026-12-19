@@ -790,3 +790,44 @@
 .match-quote p { margin-block: .4rem }
 .match-card ul { padding-inline-start: 1.1rem; list-style: disc }
 .match-card :is(select, textarea) { max-width: 100%; min-width: 0 }
+
+.staff-shell .review-flag {
+  display: block;
+  width: fit-content;
+  margin-block: .4rem;
+  padding: .4rem .7rem;
+  border-radius: .65rem;
+  background: #fff2df;
+  color: #7c3e05;
+  font-weight: 650;
+  white-space: normal;
+}
+.review-index {
+  display: grid;
+  gap: .75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  margin-block: 1rem;
+}
+.review-index a {
+  display: grid;
+  align-content: start;
+  gap: .3rem;
+  padding: .9rem;
+  border: 1px solid #c5e1da;
+  background: #f0faf7;
+  border-radius: .9rem;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.review-index strong { font-size: 1.15rem; text-decoration: underline }
+.review-index small:last-child { color: #814204 }
+.review-current { color: #365957; margin-block: .4rem }
+.staff-suggestion:target, #analysis-review:target {
+  scroll-margin-block: 1rem;
+  outline: 2px solid var(--teal);
+}
+.metrics .review-outcomes { grid-column: 1/-1; background: #eff8f6 }
+.review-outcomes dd { margin: .25rem 0 }
+.assistant-examples { display: flex; flex-wrap: wrap; gap: .55rem; margin-block: 1rem }
+.staff-shell .assistant-examples button { text-align: start; white-space: normal; font-size: .92rem }
+.asked-question { overflow-wrap: anywhere }

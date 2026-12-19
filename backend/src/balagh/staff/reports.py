@@ -80,7 +80,9 @@ async def report_queue(
     offset: int = Query(0, ge=0, le=10000),
     q: str = Query("", max_length=80),
     state: str = Query("", max_length=32),
-    view: Literal["all", "open", "overdue", "critical", "verification", "unassigned"] = "all",
+    view: Literal[
+        "all", "open", "overdue", "critical", "verification", "unassigned", "priority_review"
+    ] = "all",
     order: Literal["new", "old"] = "new",
     start: date | None = None,
     end: date | None = None,
@@ -91,7 +93,10 @@ async def report_queue(
         actor = await service.actor(request, connection)
         if start and end and start > end:
             raise HTTPException(422, "Invalid date range")
+        if view == "priority_review" and actor.role == "EMPLOYEE":
+            raise HTTPException(403)
         condition = {
+            "priority_review": "suggested_priority IS NOT NULL",
             "all": "true",
             "open": "status NOT IN ('CLOSED','REJECTED')",
             "overdue": "overdue",
@@ -102,9 +107,25 @@ async def report_queue(
         direction = "DESC" if order == "new" else "ASC"
         exporting = request.scope["route"].name == "queue_export"
         fields = "reference,status,category,priority,received_at,overdue" if exporting else "*"
+        # Only the latest analysis may raise a review flag. Avoid a separate
+        # per-report request and never replace the official priority in exports.
+        suggestion = ""
+        if actor.role != "EMPLOYEE" and (not exporting or view == "priority_review"):
+            suggestion = """, CASE WHEN r.status NOT IN ('CLOSED','REJECTED') THEN
+                (SELECT s.value FROM ai_suggestions s
+                 WHERE s.report_id=r.id AND s.municipality_id=r.municipality_id
+                 AND s.analysis_id=(SELECT a.id FROM ai_analyses a
+                     WHERE a.report_id=r.id AND a.municipality_id=r.municipality_id
+                     ORDER BY a.analysis_version DESC LIMIT 1)
+                 AND s.suggestion_type='PRIORITY' AND s.status='PENDING'
+                 AND s.expected_value IS NOT DISTINCT FROM r.priority
+                 AND s.value IS DISTINCT FROM r.priority
+                 AND s.value IN ('HIGH','CRITICAL')
+                 AND r.priority IS DISTINCT FROM 'CRITICAL')
+                END AS suggested_priority"""
         rows = await (
             await connection.execute(
-                f"""SELECT {fields} FROM (SELECT {REPORT_COLUMNS} FROM reports r
+                f"""SELECT {fields} FROM (SELECT {REPORT_COLUMNS}{suggestion} FROM reports r
                 JOIN issue_categories cat ON cat.id=r.category_id
                 WHERE {scope(actor)}) queue WHERE {condition}
                   AND (%s::date IS NULL OR received_at >=

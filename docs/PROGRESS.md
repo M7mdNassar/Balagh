@@ -1,5 +1,21 @@
 # Progress
 
+**19 December 2026 · AI evidence and staff review · Local candidate**
+
+[Issue #18](https://github.com/M7mdNassar/Balagh/issues/18) with #30 and #32.
+SRS §§4.7–4.8 and 8.2–8.12. The queue separates proposed escalations from
+official priority. Staff can compare current values, inspect enlarged photos
+with captions and see incomplete work. Assistants deduplicate overlapping
+passages and show permitted staff excerpts on abstention. Analytics separates
+finished triage and priority runs from unfinished steps and recorded decisions.
+
+Ten distinct targeted tests passed with synthetic inputs, disposable PostgreSQL
+and simulated hosted providers. Chrome exercised the priority queue, report,
+photo viewer, assistant and analytics with mock responses, including Arabic and
+English layouts at 390, 820 and 1366 pixels. A separate real local E5 check
+ranked the synthetic public water guide first and isolated the internal guide.
+No live provider, deployment, settings, data or schema changes.
+
 **19 December 2026 · Duplicate review · Local candidate**
 
 [Issue #31](https://github.com/M7mdNassar/Balagh/issues/31) remains In Progress.
