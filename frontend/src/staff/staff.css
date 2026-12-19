@@ -761,3 +761,32 @@
 .metrics .examples button { border-radius: 2rem; font-size: .92rem; color: #075d55 }
 .metrics .metric-actions button { max-width: 100%; white-space: normal }
 .metrics .metric-actions input { min-width: 0; width: 100% }
+
+.match-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.match-heading h2 { margin: 0; font-size: 1.1rem }
+.match-card {
+  margin-block: .85rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.match-card summary strong, .match-card summary small { display: block; margin-block-start: .4rem }
+.match-card summary small { font-weight: 500; color: #405f5c }
+.match-card:is([data-basis="DISTANT"], [data-basis="MEANING_ONLY"]) summary strong,
+.match-caution { color: #89440b }
+.match-quote {
+  margin-block: .75rem;
+  padding: .75rem;
+  background: #f1f9f6;
+  border-inline-start: .2rem solid #258375;
+  border-radius: .5rem;
+}
+.match-quote + .match-quote { background: #f3f6fa; border-color: #507498 }
+.match-quote p { margin-block: .4rem }
+.match-card ul { padding-inline-start: 1.1rem; list-style: disc }
+.match-card :is(select, textarea) { max-width: 100%; min-width: 0 }

@@ -191,6 +191,47 @@ def test_duplicates(release: Release) -> None:
         assert conn.execute("SELECT count(*) FROM notification_jobs").fetchone() == (1,)
 
 
+def test_duplicate_evidence(release: Release) -> None:
+    from balagh.duplicates import embed, scan
+
+    client, db, _, owner = release
+    first, second, target = reports(release)
+    path = f"/api/v1/staff/reports/{target}/duplicates"
+    with psycopg.connect(owner) as conn:
+        conn.execute(
+            """UPDATE reports SET description='أنبوب مكسور',latitude=NULL,longitude=NULL
+               WHERE id=%s""",
+            (first,),
+        )
+        conn.execute(
+            "UPDATE reports SET description='مُشكلة تسرّب المياه اليوم' WHERE id=%s", (second,)
+        )
+    basic = client.get(path).json()["candidates"]
+    assert [r["id"] for r in basic] == [second]
+    assert basic[0]["basis"] == "NEAR_TEXT" and basic[0]["semantic"] is None
+    # Identical fixture vectors simulate a very high semantic false positive.
+    for _ in range(3):
+        assert asyncio.run(embed(db, Model()))
+    candidates = client.get(path).json()["candidates"]
+    assert [r["basis"] for r in candidates] == ["NEAR_TEXT", "MEANING_ONLY"]
+    assert candidates[0]["id"] == second and candidates[1]["excerpt"] == "أنبوب مكسور"
+    assert candidates[1]["semantic"] == 1
+    while asyncio.run(scan(db)):
+        pass
+    with psycopg.connect(owner) as conn:
+        snapshot = conn.execute(
+            "SELECT candidates FROM report_embeddings WHERE report_id=%s", (target,)
+        ).fetchone()
+        assert snapshot and snapshot[0][1]["semantic_used"]
+        assert "excerpt" not in snapshot[0][1] and "place" not in snapshot[0][1]
+        conn.execute(
+            "UPDATE reports SET latitude=33,longitude=35,"
+            "description='مشكلة تسرب المياه' WHERE id=%s",
+            (first,),
+        )
+    assert client.get(path).json()["candidates"][1]["basis"] == "DISTANT"
+
+
 def test_metrics(release: Release) -> None:
     from datetime import date, timedelta
 

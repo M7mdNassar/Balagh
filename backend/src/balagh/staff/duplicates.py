@@ -46,7 +46,12 @@ async def suggestions(target: UUID, request: Request, service: Staff) -> DictRow
             )
         ).fetchall()
         choices = await rank(conn, report, actor) if report["status"] == "UNDER_REVIEW" else []
-        return dict(version=report["version"], links=links, candidates=choices)
+        return dict(
+            version=report["version"],
+            reviewable=report["status"] == "UNDER_REVIEW",
+            links=links,
+            candidates=choices,
+        )
 
 
 @router.post("/{target}/duplicates", status_code=204)

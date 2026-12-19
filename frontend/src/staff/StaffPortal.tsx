@@ -1121,18 +1121,38 @@ function Workflow({
 }
 
 type Pair = { id: string; reference: string }
+const matchReasons = {
+  NEAR_TEXT: ['موقع قريب ونص متشابه', 'Nearby with similar wording'],
+  NEAR: ['موقع قريب · تحقّق من نوع المشكلة', 'Nearby · check the issue'],
+  TEXT: ['تشابه نصّي · المسافة غير معروفة', 'Similar wording · distance unknown'],
+  MEANING_ONLY: ['اقتراح بالمعنى فقط · تحقّق من الموقع', 'AI meaning match only · verify location'],
+  DISTANT: ['خارج نطاق القرب · قد تكون حادثة أخرى', 'Outside search radius · possibly a different incident'],
+} as const
+
 type Matches = {
+  reviewable: boolean
   version: number
   candidates: (Pair & {
     version: number
     metres: number | null
+    basis: keyof typeof matchReasons
+    excerpt: string
+    place: string | null
+    received_at: string
+    category: number
+    status: string
     semantic: number | null
     score: number
     lexical: number
   })[]
   links: (Pair & { relationship_type: string; confirmed_at: string; full_name: string })[]
 }
-function Duplicates({ base, identity, changed }: { base: string; identity: Identity; changed: () => void }) {
+function Duplicates({ base, identity, changed, report }: {
+  base: string
+  identity: Identity
+  changed: () => void
+  report: Report
+}) {
   const path = base + '/duplicates'
   const { data, error, retry } = useResource<Matches>(path)
   const [problem, fail] = useState('')
@@ -1144,10 +1164,22 @@ function Duplicates({ base, identity, changed }: { base: string; identity: Ident
         {error} <button onClick={retry}>{pick('إعادة المحاولة', 'Retry')}</button>
       </p>
     )
-  if (!data || (!data.links.length && !data.candidates.length)) return null
+  if (!data) return <p role="status">{pick('جارٍ البحث عن بلاغات مشابهة…', 'Checking similar reports…')}</p>
   return (
     <section className="staff-card">
-      <h2>{pick('بلاغات مرتبطة ومتشابهة', 'Links and possible duplicates')}</h2>
+      <div className="match-heading">
+        <h2>{pick('بلاغات مرتبطة ومتشابهة', 'Links and possible duplicates')}</h2>
+        <button type="button" onClick={retry} disabled={busy}>{pick('تحديث', 'Refresh')}</button>
+      </div>
+      {!data.candidates.length && (
+        <p role="status">{data.reviewable
+          ? pick('لا توجد تطابقات جديدة ضمن صلاحياتك.', 'No new matches in your scope.')
+          : pick('تظهر المقترحات عندما يكون البلاغ قيد المراجعة.', 'Suggestions appear while this report is under review.')}</p>
+      )}
+      {data.candidates.length > 0 && <p>{pick(
+        'تُعرض أولاً البلاغات القريبة ذات النص المتشابه. درجة التشابه لا تثبت التكرار.',
+        'Nearby reports with similar wording appear first. A similarity score cannot establish a duplicate.',
+      )}</p>}
       {problem && <p role="alert">{problem}</p>}
       {data.links.map((link) => (
         <p key={link.id}>
@@ -1159,20 +1191,39 @@ function Duplicates({ base, identity, changed }: { base: string; identity: Ident
         </p>
       ))}
       {data.candidates.map((c) => (
-        <details key={c.id}>
+        <details key={c.id} className="match-card" data-basis={c.basis}>
           <summary>
-            <bdi>{c.reference}</bdi> · {Math.round(c.score * 100)}%
+            <bdi>{c.reference}</bdi> · {label(c.status)}
+            <strong>{pick(matchReasons[c.basis][0], matchReasons[c.basis][1])}</strong>
+            <small>{c.semantic === null
+              ? pick('مقارنة دون ذكاء اصطناعي', 'Basic comparison without AI')
+              : pick('مقارنة مدعومة بالذكاء الاصطناعي', 'AI-assisted comparison')}</small>
           </summary>
-          <Link to={'/staff/reports/' + c.id}>{pick('مراجعة البلاغ السابق', 'Review earlier report')}</Link>
-          <p>
-            {c.metres === null
-              ? pick('ثقة مكانية منخفضة', 'Low location confidence')
-              : Math.round(c.metres) + pick(' متر', ' m')}{' '}
-            ·{pick('تشابه النص', 'Text similarity')} {Math.round(c.lexical * 100)}% ·{' '}
-            {c.semantic === null
-              ? pick('مقارنة المعنى غير متاحة', 'Meaning comparison unavailable')
-              : pick('تشابه المعنى', 'Similarity in meaning') + ' ' + Math.round(c.semantic * 100) + '%'}
-          </p>
+          <div className="match-quote">
+            <strong>{pick('البلاغ الحالي', 'Current report')}</strong> · {date(report.received_at)}
+            <p dir="auto">{report.description.slice(0, 240)}{report.description.length > 240 && '…'}</p>
+            <bdi>{report.location_text || report.area}</bdi>
+          </div>
+          <div className="match-quote">
+            <strong>{pick('البلاغ السابق', 'Earlier report')}</strong> · {date(c.received_at)}
+            <p dir="auto">{c.excerpt}{c.excerpt.length >= 240 && '…'}</p>
+            <bdi>{c.place}</bdi>
+          </div>
+          <Link to={'/staff/reports/' + c.id}>{pick('مراجعة البلاغ السابق كاملاً', 'Review full earlier report')}</Link>
+          <ul>
+            <li>{c.category ? pick('نفس التصنيف', 'Same category') :
+              pick('تصنيف مختلف يتبع للقسم نفسه', 'Different category in a shared department')}</li>
+            <li>{c.metres === null
+              ? pick('تأكّد من المكان، لا تتوفر إحداثيات للبلاغين معاً.', 'Check the location. GPS comparison unavailable.')
+              : pick('المسافة التقريبية', 'Approximate distance') + ' ' + Math.round(c.metres) + pick(' متر', ' m')}</li>
+            <li>{pick('تشابه النص والمكان المكتوب', 'Text and written location similarity')} {Math.round(c.lexical * 100)}%</li>
+            {c.semantic !== null && <li>{pick('تشابه المعنى', 'Semantic similarity')} {Math.round(c.semantic * 100)}%</li>}
+            <li>{pick('درجة الترتيب', 'Ranking score')} <bdi>{Math.round(c.score * 100)}/100</bdi></li>
+          </ul>
+          {['RESOLVED', 'CLOSED'].includes(c.status) && <p className="match-caution">{pick(
+            'قد تكون المشكلة قد عادت بعد الحل. تحقّق من التواريخ قبل الإغلاق.',
+            'This may be a recurrence. Check the dates before closing.',
+          )}</p>}
           <form
             onSubmit={async (e) => {
               e.preventDefault()
@@ -1286,7 +1337,7 @@ function Detail({
           <details className="staff-card" onToggle={(e) => setShowMatches(e.currentTarget.open)}>
             <summary>{pick('مراجعة البلاغات المتشابهة', 'Review similar reports')}</summary>
             {showMatches && (
-              <Duplicates base={'/staff/reports/' + reportId} identity={identity} changed={changed} />
+              <Duplicates report={data} base={'/staff/reports/' + reportId} identity={identity} changed={changed} />
             )}
           </details>
         )}
