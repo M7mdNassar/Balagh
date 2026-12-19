@@ -647,7 +647,7 @@
 .staff-shell .section-switch button[aria-pressed=true] {background:var(--teal);color:white}
 .overview-metrics a {background:#f1f9f6;border-radius:.75rem;padding:1rem}
 .staff-main .status-pill, .tracking-list .status-pill {font-weight:600;width:fit-content;max-width:100%}
-.loading-line {display:block;background:var(--mint);border-radius:.65rem;padding:.8rem;color:var(--teal)}
+
 .media-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.75rem;margin-block:1rem}
 .attachment {display:grid;min-width:0;align-content:start;gap:.55rem}
 .attachment audio {max-width:100%}
@@ -666,7 +666,7 @@
   .staff-nav a {display:grid;align-items:center;min-height:44px}
 }
 @media(prefers-reduced-motion:no-preference){
-  .viewer[open],.loading-line {animation:arrive 150ms ease-out}
+  .viewer[open] {animation:arrive 150ms ease-out}
   .thumbnail img {transition:transform 160ms ease-out}
   .thumbnail:is(:hover,:focus-visible) img {transform:scale(1.035)}
 }

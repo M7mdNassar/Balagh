@@ -1,3 +1,4 @@
+import { Progress } from '../Progress'
 import { csvCell } from './csv'
 import { useState } from 'react'
 import { Link } from 'react-router'
@@ -116,10 +117,13 @@ export default function Analytics({ identity }: { identity: Identity }) {
   })
   const options = useQuery({
     queryKey: ['staff', 'metrics-filters'],
-    queryFn: () => api<{ departments: Option[]; categories: Option[]; suggestions: boolean }>('/staff/analytics/filters'),
+    queryFn: ({ signal }) => api<{ departments: Option[]; categories: Option[]; suggestions: boolean }>('/staff/analytics/filters', { signal }),
   })
   const dashboard = useQuery({
     queryKey: ['staff', 'metrics', filters],
+    // A submitted question produces an audit event. Never resubmit on tab focus.
+    refetchOnWindowFocus: !filters.question,
+    refetchOnReconnect: !filters.question,
     queryFn: ({ signal }) => api<Output>('/staff/analytics', { ...write(identity, filters), signal }),
     retry: false,
   })
@@ -240,7 +244,7 @@ export default function Analytics({ identity }: { identity: Identity }) {
               <datalist id="tools">
                 {questions.map((q) => <option value={q} key={q} />)}
               </datalist>
-              <button className="staff-primary" disabled={dashboard.isFetching || !question.trim()}>
+              <button className="staff-primary" disabled={dashboard.isFetching || proposal.isPending || !question.trim()}>
                 {pick('عرض الإجابة', 'Show answer')}
               </button>
             </div>
@@ -250,7 +254,7 @@ export default function Analytics({ identity }: { identity: Identity }) {
             )}</small>
             {options.data?.suggestions && <>
               <div className="metric-actions">
-                <button type="button" disabled={!question.trim() || proposal.isPending || dashboard.isFetching}
+                <button type="button" aria-busy={proposal.isPending} disabled={!question.trim() || proposal.isPending || dashboard.isFetching}
                   onClick={() => proposal.mutate(question.trim())}>
                   {proposal.isPending ? pick('جارٍ الاقتراح…', 'Suggesting…') :
                     pick('اقتراح مؤشرات بالذكاء الاصطناعي', 'Suggest metrics with AI')}
@@ -279,9 +283,15 @@ export default function Analytics({ identity }: { identity: Identity }) {
             </>}
           </section>
         </form>
-        {dashboard.isFetching && <p role="status">{pick('جارٍ الحساب…', 'Calculating…')}</p>}
+        {dashboard.isFetching && <Progress>{pick('جارٍ الحساب…', 'Calculating…')}</Progress>}
         {(dashboard.error || options.error) && (
-          <p role="alert">{message(dashboard.error || options.error)}</p>
+          <p role="alert">
+            {message(dashboard.error || options.error)}{' '}
+            <button disabled={dashboard.isFetching || options.isFetching} onClick={() => {
+              if (dashboard.error) void dashboard.refetch()
+              if (options.error) void options.refetch()
+            }}>{pick('إعادة المحاولة', 'Retry')}</button>
+          </p>
         )}
         {data?.refused && (
           <p role="status">

@@ -1,6 +1,7 @@
 import { pick, useLanguage, LanguageSwitch } from './i18n'
 import { useQuery, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { lazy, Suspense } from 'react'
+import { NetworkActivity, PageBoundary, Progress } from './Progress'
+import { lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, Route, Routes } from 'react-router'
 import '@fontsource/ibm-plex-sans-arabic/arabic-400.css'
@@ -60,8 +61,8 @@ function Landing() {
   useLanguage()
   const { data, error, refetch, isFetching } = useQuery<{ questions: boolean; tracking: boolean }>({
     queryKey: ['services'],
-    queryFn: async () => {
-      const r = await fetch('/api/v1/services')
+    queryFn: async ({ signal }) => {
+      const r = await fetch('/api/v1/services', { signal })
       if (!r.ok) throw Error()
       return r.json()
     },
@@ -99,6 +100,7 @@ function Landing() {
               </Link>
             )}
           </div>
+          {isFetching && !data && <Progress>{pick('جارٍ تحميل خدمات البلدية…', 'Loading municipal services…')}</Progress>}
           {error && (
             <p role="alert">
               {pick('تعذّر تحميل روابط الخدمات الأخرى.', 'Could not load the other service links.')} {' '}
@@ -150,13 +152,14 @@ function Landing() {
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={client}>
     <BrowserRouter>
-      <Suspense fallback={<p role="status">{pick('جارٍ تحميل الصفحة…', 'Loading…')}</p>}>
+      <NetworkActivity />
+      <PageBoundary>
         <Routes>
           <Route path="/staff/*" element={<StaffPortal />} />
           <Route path="/track/*" element={<CitizenPortal />} />
           <Route path="*" element={<Landing />} />
         </Routes>
-      </Suspense>
+      </PageBoundary>
     </BrowserRouter>
   </QueryClientProvider>,
 )

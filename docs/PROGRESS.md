@@ -1,5 +1,30 @@
 # Progress
 
+**19 December 2026 · Connected web workflows · Local candidate**
+
+Prepared PR for [#28](https://github.com/M7mdNassar/Balagh/issues/28),
+with #27, #29, #30 and #32 In Progress on
+[Project 2](https://github.com/users/M7mdNassar/projects/2). SRS FR-40–44,
+FR-51–54, FR-58, NFR-16–17. Add bilingual waiting, recovery and completion
+feedback. Load optional staff sections on demand, protect pending decisions
+and refresh dependent views without interrupting slow AI reads.
+
+- The StaffPortal chunk fell from 111.51 to 52.27 kB before compression.
+  The shared entry changed from 311.95 to 313.72 kB. Synthetic Chrome
+  double taps produced one note write instead of two. One 4.9-second analysis
+  refresh completed in two total reads including initial load, down from three.
+- Eleven targeted backend cases passed on disposable PostgreSQL 17. Five
+  frontend checks, TypeScript, ESLint and the Vite build passed. Delayed
+  synthetic browser scenarios covered Arabic and English at 390, 820 and
+  1366 pixels with one session read during staff navigation.
+- The built SPA served by FastAPI exercised staff login, a synthetic
+  Telegram submission, fixture analysis, human priority approval, workflow
+  transition, analytics, administration, library and sign-out. PostgreSQL
+  retained exactly one decision and the expected priority and status.
+- No live provider calls, production settings, database changes or deployment.
+  These are local functional results. Live quality and SRS percentile targets
+  have not been measured on this release.
+
 **19 December 2026 · Telegram navigation and latency · Local candidate**
 
 [Issue #26](https://github.com/M7mdNassar/Balagh/issues/26) and

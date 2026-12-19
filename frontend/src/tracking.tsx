@@ -1,3 +1,4 @@
+import { Progress } from './Progress'
 import { t, pick, useLanguage, locale, LanguageSwitch, catalogName } from './i18n'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -73,6 +74,7 @@ function Report({ reportId }: { reportId: string }) {
 
   function submit(event: FormEvent<HTMLFormElement>, action: 'feedback' | 'reopen') {
     event.preventDefault()
+    if (update.isPending) return
     const form = new FormData(event.currentTarget)
     update.mutate({
       action,
@@ -86,10 +88,11 @@ function Report({ reportId }: { reportId: string }) {
   return (
     <>
       <Link to="/track">{t('العودة إلى بلاغاتي')}</Link>
-      {query.isPending && <p role="status">{t('جارٍ تحميل حالة البلاغ…')}</p>}
+      {query.isPending && <Progress>{t('جارٍ تحميل حالة البلاغ…')}</Progress>}
       {query.error && (
         <p role="alert" className="staff-error">
-          {message(query.error)}
+          {message(query.error)}{' '}
+          <button disabled={query.isFetching} onClick={() => void query.refetch()}>{t('إعادة المحاولة')}</button>
         </p>
       )}
       {!query.error && query.data && (
@@ -145,6 +148,12 @@ function Report({ reportId }: { reportId: string }) {
               {t('طلب إعادة الفتح ·')} {status(query.data.reopen_status)}
             </p>
           )}
+          {update.isPending && <Progress>{update.variables.action === 'feedback'
+            ? pick('جارٍ إرسال تقييمك…', 'Sending your feedback…')
+            : pick('جارٍ إرسال طلب إعادة الفتح…', 'Sending your reopening request…')}</Progress>}
+          {update.isSuccess && <p className="scope-note" role="status">{update.variables.action === 'feedback'
+            ? pick('شكراً لك. تم حفظ تقييمك.', 'Thank you. Your feedback has been saved.')
+            : pick('تم إرسال طلبك إلى البلدية للمراجعة.', 'Your request was sent to the municipality for review.')}</p>}
           {update.error && (
             <p role="alert" className="staff-error">
               {message(update.error)}
@@ -290,7 +299,7 @@ export default function CitizenPortal() {
           {t('بلاغ')}
         </Link>
         {(query.isSuccess || report) && !exchanging && !needsLink && (
-          <button onClick={() => logout.mutate()} disabled={logout.isPending}>
+          <button onClick={() => logout.mutate()} disabled={logout.isPending} aria-busy={logout.isPending}>
             {t('تسجيل الخروج')}
           </button>
         )}
@@ -303,13 +312,13 @@ export default function CitizenPortal() {
           </p>
         )}
         {exchanging ? (
-          <p role="status">{t('جارٍ التحقق من الرابط…')}</p>
+          <Progress>{t('جارٍ التحقق من الرابط…')}</Progress>
         ) : report && !expired ? (
           <Report key={report} reportId={report} />
         ) : (
           <section className="staff-card tracking-card">
             <h1>{t('بلاغاتي')}</h1>
-            {!needsLink && query.isPending && <p role="status">{t('جارٍ تحميل البلاغات…')}</p>}
+            {!needsLink && query.isPending && <Progress>{t('جارٍ تحميل البلاغات…')}</Progress>}
             {needsLink && (
               <>
                 <p>

@@ -206,6 +206,19 @@ hour without spending an attempt. The receipt records the refusal.
 Management reports use the previous seven complete local days or previous
 calendar month, preserve department/category scope and omit employee load.
 
+## Web loading and report changes
+
+The staff shell loads analytics, administration and the library on demand.
+A page boundary keeps navigation available if a section fails to load.
+Local status text describes pending work. The decorative activity bar follows
+query and mutation activity and does not estimate completion time.
+
+Each report write refreshes its own section. The shared refresh policy
+invalidates related data such as permissions after a status change and the
+workflow version after a human applies a suggestion. The API still checks
+every decision. Analysis polling lets slow reads finish, pauses in hidden
+tabs and stops after three minutes. A manual status check remains available.
+
 ## Telegram and citizen question latency
 
 Menu responses run in FastAPI. The webhook starts callback acknowledgement

@@ -3,13 +3,12 @@ import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useLocation, useMatch } from 'react-router'
 import { ReportMap } from '../ReportMap'
+import { affectedByReportChange, type ReportChange } from './reportRefresh'
 import { csvCell } from './csv'
-import Analytics from './Analytics'
-import Library from './Library'
-import Admin from './Admin'
+import { PageBoundary, Progress } from '../Progress'
 import Gallery from './Gallery'
 import Guidance from './Guidance'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   api,
@@ -22,6 +21,10 @@ import {
   type Report,
   type Suggestion,
 } from './api'
+
+const Analytics = lazy(() => import('./Analytics'))
+const Library = lazy(() => import('./Library'))
+const Admin = lazy(() => import('./Admin'))
 
 const labels = (): Record<string, string> => ({
   ADMIN: t('مسؤول البلدية'),
@@ -72,23 +75,17 @@ const date = (value: string) =>
     timeStyle: 'short',
   }).format(new Date(value))
 
-export function useResource<T>(path: string | null, revision = 0) {
-  const client = useQueryClient()
-  const previous = useRef(revision)
+function useResource<T>(path: string | null) {
   const query = useQuery({
     queryKey: ['staff', path],
     queryFn: ({ signal }) => api<T>(path!, { signal }),
     enabled: path !== null,
     staleTime: path?.startsWith('/staff/reports?') || path?.endsWith('/overview') ? 30000 : 15000,
   })
-  useEffect(() => {
-    if (previous.current !== revision && path) {
-      void client.invalidateQueries({ queryKey: ['staff', path], exact: true })
-      previous.current = revision
-    }
-  }, [client, path, revision])
   return {
-    data: query.data,
+    fetching: query.isFetching,
+    refetch: query.refetch,
+    data: query.error ? undefined : query.data,
     error: query.error ? message(query.error) : undefined,
     failure: query.error,
     retry: () => {
@@ -183,7 +180,7 @@ function Login({ onLogin }: { onLogin: (identity: Identity) => void }) {
             {error}
           </p>
         )}
-        <button className="staff-primary" disabled={busy}>
+        <button className="staff-primary" disabled={busy} aria-busy={busy}>
           {busy ? t('جارٍ الدخول…') : t('تسجيل الدخول')}
         </button>
       </form>
@@ -218,9 +215,9 @@ function Overview() {
           {error} · {t('إعادة المحاولة')}
         </button>
       ) : !data ? (
-        <p className="loading-line" role="status">
+        <Progress>
           {pick('تحميل نظرة عامة…', 'Loading overview…')}
-        </p>
+        </Progress>
       ) : (
         <>
           <div className="overview-metrics">
@@ -300,7 +297,7 @@ function Exports({ path }: { path: string }) {
   }
   return (
     <>
-      <button disabled={busy} onClick={download}>
+      <button disabled={busy} aria-busy={busy} onClick={download}>
         {pick('تنزيل النتائج المصفاة', 'Download filtered results')} · CSV
       </button>
       {error && <p role="alert">{error}</p>}
@@ -309,6 +306,7 @@ function Exports({ path }: { path: string }) {
 }
 
 function PrintSummary({ id }: { id: string }) {
+  const [printing, setPrinting] = useState(false)
   const [summary, setSummary] = useState<Report>()
   const [error, fail] = useState('')
   useEffect(() => {
@@ -331,12 +329,17 @@ function PrintSummary({ id }: { id: string }) {
   return (
     <>
       <button
+        disabled={printing}
+        aria-busy={printing}
         onClick={async () => {
+          setPrinting(true)
           fail('')
           try {
             setSummary(await api<Report>('/staff/reports/' + id))
           } catch (e) {
             fail(message(e))
+          } finally {
+            setPrinting(false)
           }
         }}
       >
@@ -478,7 +481,7 @@ function Queue({ identity, onExpired }: { identity: Identity; onExpired: () => v
         </div>
       </form>
       {error && <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />}
-      {!error && !data && <p role="status">{t('جارٍ تحميل البلاغات…')}</p>}
+      {!error && !data && <Progress>{t('جارٍ تحميل البلاغات…')}</Progress>}
       {data?.length === 0 && <p>{t('لا توجد بلاغات في هذه الصفحة.')}</p>}
       {!error && !!data?.length && (
         <ReportMap key={'map:' + location.search} reports={data} search={location.search} />
@@ -567,22 +570,22 @@ function Review({
   reportId: string
   identity: Identity
   report: Report
-  onDecision: () => void
+  onDecision: (action: 'apply' | 'dismiss' | 'reanalyze') => void
 }) {
   const { attachments } = report
   const { hash } = useLocation()
   useEffect(() => {
     if (hash === '#analysis-review') document.getElementById('analysis-review')?.focus()
   }, [hash, reportId])
-  const [revision, setRevision] = useState(0)
   const [version, setVersion] = useState<number>()
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const actionPending = useRef(false)
   const [feedback, setFeedback] = useState('')
   const requestKey = useRef<string | null>(null)
   const base = `/staff/reports/${reportId}`
-  const analysis = useResource<AnalysisList>(`${base}/analysis`, revision)
+  const analysis = useResource<AnalysisList>(`${base}/analysis`)
   // A failed refresh can leave an earlier authorized result in the query cache.
   const analyses = analysis.error ? undefined : analysis.data?.analyses
   const latest = analyses?.[0]
@@ -599,10 +602,8 @@ function Review({
       void cache.invalidateQueries({ queryKey: ['staff', base], exact: true })
     }
   }, [attachments, base, cache, latest])
-  const [decisionRevision, refreshDecisions] = useState(0)
   const findings = useResource<Suggestion[]>(
     selected && selected.status !== 'PENDING' ? `${base}/suggestions?version=${selected.analysis_version}` : null,
-    decisionRevision,
   )
   const availability = analysis.data?.availability
   const notices: Record<string, string> = {
@@ -621,19 +622,28 @@ function Review({
     availability === 'available' &&
     latest &&
     ['PENDING', 'RUNNING', 'RETRY_PENDING'].includes(latest.job_status)
+  const [pausedVersion, pause] = useState<number>()
+  const refresh = analysis.refetch
+  const versionToPoll = poll ? latest.analysis_version : undefined
   useEffect(() => {
-    if (!poll || analysis.error) return
+    if (versionToPoll === undefined) return
+    // A slow response must finish, even when another tick falls due.
     const timer = setInterval(() => {
-      if (!document.hidden) setRevision((current) => current + 1)
+      if (!document.hidden) void refresh({ cancelRefetch: false })
     }, 4000)
-    const timeout = setTimeout(() => clearInterval(timer), 180000)
+    const timeout = setTimeout(() => {
+      clearInterval(timer)
+      pause(versionToPoll)
+    }, 180000)
     return () => {
       clearInterval(timer)
       clearTimeout(timeout)
     }
-  }, [poll, analysis.error, latest?.analysis_version])
+  }, [refresh, versionToPoll])
 
   async function reanalyze() {
+    if (actionPending.current) return
+    actionPending.current = true
     const key = requestKey.current ?? crypto.randomUUID()
     requestKey.current = key
     setBusy(true)
@@ -643,32 +653,35 @@ function Review({
       await api(`${base}/reanalyze`, write(identity, {}, { 'Idempotency-Key': key }))
       requestKey.current = null
       setReason('')
-      onDecision()
+      onDecision('reanalyze')
       setVersion(undefined)
-      setRevision((current) => current + 1)
       setFeedback(t('تمت جدولة إعادة التحليل.'))
     } catch (failure) {
       if (failure instanceof ApiError && failure.status < 500) requestKey.current = null
       setError(message(failure))
-      setRevision((current) => current + 1)
     } finally {
+      await refresh()
+      actionPending.current = false
       setBusy(false)
     }
   }
 
   async function decide(id: string, action: 'apply' | 'dismiss') {
+    if (actionPending.current || selected !== latest || findings.fetching) return
+    actionPending.current = true
     setBusy(true)
     setError('')
     setFeedback('')
     try {
       await api(`/staff/suggestions/${id}/${action}`, write(identity, { reason: reason || null }))
       setReason('')
-      onDecision()
+      onDecision(action)
       setFeedback(action === 'apply' ? t('تم تطبيق التوصية.') : t('تم استبعاد التوصية.'))
     } catch (failure) {
       setError(message(failure))
     } finally {
-      refreshDecisions((current) => current + 1)
+      await findings.refetch()
+      actionPending.current = false
       setBusy(false)
     }
   }
@@ -691,7 +704,8 @@ function Review({
           {t('إعادة التحليل')}{' '}
         </button>
       </div>
-      {feedback && <p role="status">{feedback}</p>}
+      {busy && <Progress>{pick('جارٍ حفظ الطلب وتحديث التحليل…', 'Saving and refreshing the analysis…')}</Progress>}
+      {!busy && feedback && <p role="status">{feedback}</p>}
       {(error || analysis.error || findings.error) && (
         <p role="alert" className="staff-error">
           {error || analysis.error || findings.error}{' '}
@@ -704,17 +718,18 @@ function Review({
       )}
       {availability && notices[availability] && <p role="status">{notices[availability]}</p>}
       {!analysis.error && (poll || (availability && notices[availability])) && (
-        <button type="button" onClick={analysis.retry}>
+        <button type="button" disabled={analysis.fetching || busy} onClick={analysis.retry}>
           {pick('تحديث الحالة', 'Refresh status')}
         </button>
       )}
-      {!analysis.error && !analysis.data && <p role="status">{t('جارٍ تحميل التحليل…')}</p>}
+      {!analysis.error && !analysis.data && <Progress>{t('جارٍ تحميل التحليل…')}</Progress>}
 
       {selected && (
         <>
           <label htmlFor="analysis-version">{t('نسخة التحليل')}</label>
           <select
             id="analysis-version"
+            disabled={busy}
             value={selected.analysis_version}
             onChange={(event) => {
               setReason('')
@@ -728,7 +743,19 @@ function Review({
               </option>
             ))}
           </select>
-          <p role="status">{label(selected.status === 'PENDING' ? selected.job_status : selected.status)}</p>
+          {selected === latest && poll && pausedVersion !== versionToPoll ? (
+            <Progress>
+              {label(selected.job_status)} · {pick('تُحدَّث النتائج تلقائياً', 'Results refresh automatically')}
+            </Progress>
+          ) : (
+            <p role="status">
+              {label(selected.status === 'PENDING' ? selected.job_status : selected.status)}
+              {selected === latest && poll && pausedVersion === versionToPoll && pick(
+                ' · توقف التحديث التلقائي. اختر تحديث الحالة للتحقق من النتيجة.',
+                ' · Automatic updates paused. Choose Refresh status to check again.',
+              )}
+            </p>
+          )}
           {selected !== latest && <p className="scope-note">{pick(
             'نسخة سابقة للقراءة فقط. تعرض المقارنة الوضع الرسمي الحالي.',
             'Read-only earlier analysis. Comparisons use current official values.',
@@ -793,6 +820,12 @@ function Review({
               </p>
             )
           )}
+          {selected.agents.length > 0 && (
+            <p className="staff-muted">
+              {pick('خطوات التحليل الناجحة', 'Successful analysis steps')} ·{' '}
+              <bdi dir="ltr">{selected.agents.filter((agent) => agent.status === 'SUCCEEDED').length} / {selected.agents.length}</bdi>
+            </p>
+          )}
           <ul className="staff-agents" aria-label={pick('خطوات التحليل', 'Analysis steps')}>
             {selected.agents.map((agent) => (
               <li key={agent.name} data-state={agent.status}>
@@ -803,7 +836,7 @@ function Review({
               </li>
             ))}
           </ul>
-          {items.some((item) => item.can_apply || item.can_dismiss) && (
+          {selected === latest && items.some((item) => item.can_apply || item.can_dismiss) && (
             <label className="staff-reason">
               {t('سبب القرار (اختياري)')}{' '}
               <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={800} />
@@ -878,18 +911,18 @@ function Review({
                 </p>
               )}
               <div className="staff-actions">
-                {item.can_apply && (
+                {selected === latest && item.can_apply && (
                   <button
                     type="button"
                     className="staff-primary"
-                    disabled={busy}
+                    disabled={busy || findings.fetching}
                     onClick={() => decide(item.id, 'apply')}
                   >
                     {t('تطبيق')} {label(item.suggestion_type)}
                   </button>
                 )}
-                {item.can_dismiss && (
-                  <button type="button" disabled={busy} onClick={() => decide(item.id, 'dismiss')}>
+                {selected === latest && item.can_dismiss && (
+                  <button type="button" disabled={busy || findings.fetching} onClick={() => decide(item.id, 'dismiss')}>
                     {t('استبعاد')} {label(item.suggestion_type)}
                   </button>
                 )}
@@ -897,7 +930,7 @@ function Review({
             </article>
           ))}
           {selected.status !== 'PENDING' && !findings.error && !findings.data && (
-            <p role="status">{pick('جارٍ تحميل التوصيات…', 'Loading recommendations…')}</p>
+            <Progress>{pick('جارٍ تحميل التوصيات…', 'Loading recommendations…')}</Progress>
           )}
           {!findings.error && findings.data && selected.status !== 'FAILED' && !items.length && (
             <p>{t('لا توجد توصيات لهذه النسخة.')}</p>
@@ -945,7 +978,7 @@ function Workflow({
   onExpired: () => void
 }) {
   const base = `/staff/reports/${reportId}`
-  const { data, error, failure, retry } = useResource<WorkflowOptions>(`${base}/workflow`)
+  const { data, error, failure, retry, fetching } = useResource<WorkflowOptions>(`${base}/workflow`)
   const [action, setAction] = useState<WorkflowAction | ''>('')
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -1056,7 +1089,8 @@ function Workflow({
     <section className="staff-card">
       <h2>{t('إجراءات البلاغ')}</h2>
       {error && <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />}
-      {!error && !data && <p role="status">{t('جارٍ تحميل الإجراءات…')}</p>}
+      {!error && !data && <Progress>{t('جارٍ تحميل الإجراءات…')}</Progress>}
+      {saving && <Progress>{pick('جارٍ الحفظ…', 'Saving…')}</Progress>}
       {notice && <p role="status">{notice}</p>}
       {saveError && (
         <p role="alert" className="staff-error">
@@ -1115,7 +1149,7 @@ function Workflow({
               {t('ملخص الحل الذي سيظهر للمواطن')} <textarea name="public_summary" required maxLength={600} />
             </label>
           )}
-          <button className="staff-primary" disabled={saving || !selected}>
+          <button className="staff-primary" disabled={saving || fetching || !selected}>
             {t('حفظ الإجراء')}
           </button>
         </form>
@@ -1140,7 +1174,7 @@ function Workflow({
             {t('سبب إعادة الإسناد')}
             <textarea name="reason" maxLength={600} />
           </label>
-          <button disabled={saving}>{t('حفظ الإسناد')}</button>
+          <button disabled={saving || fetching}>{t('حفظ الإسناد')}</button>
         </form>
       ) : null}
       {!error && data?.can_add_evidence && (
@@ -1162,7 +1196,7 @@ function Workflow({
             {t('صورة التوثيق')}
             <input name="file" type="file" accept="image/jpeg,image/png,image/webp" required />
           </label>
-          <button disabled={saving}>{t('إرفاق الصورة')}</button>
+          <button disabled={saving || fetching}>{t('إرفاق الصورة')}</button>
         </form>
       )}
       {!error && data?.pending_reopen && (
@@ -1190,7 +1224,7 @@ function Workflow({
             {t('سبب القرار الداخلي')}
             <textarea name="reason" required maxLength={600} />
           </label>
-          <button disabled={saving}>{t('حفظ القرار')}</button>
+          <button disabled={saving || fetching}>{t('حفظ القرار')}</button>
         </form>
       )}
       {!error &&
@@ -1237,22 +1271,22 @@ function Duplicates({ base, identity, changed, report }: {
   report: Report
 }) {
   const path = base + '/duplicates'
-  const { data, error, retry } = useResource<Matches>(path)
+  const { data, error, retry, fetching } = useResource<Matches>(path)
   const [problem, fail] = useState('')
   const [busy, lock] = useState(false)
-  const client = useQueryClient()
   if (error)
     return (
       <p role="alert">
         {error} <button onClick={retry}>{pick('إعادة المحاولة', 'Retry')}</button>
       </p>
     )
-  if (!data) return <p role="status">{pick('جارٍ البحث عن بلاغات مشابهة…', 'Checking similar reports…')}</p>
+  if (!data) return <Progress>{pick('جارٍ البحث عن بلاغات مشابهة…', 'Checking similar reports…')}</Progress>
   return (
     <section className="staff-card">
+      {busy && <Progress>{pick('جارٍ حفظ القرار…', 'Saving decision…')}</Progress>}
       <div className="match-heading">
         <h2>{pick('بلاغات مرتبطة ومتشابهة', 'Links and possible duplicates')}</h2>
-        <button type="button" onClick={retry} disabled={busy}>{pick('تحديث', 'Refresh')}</button>
+        <button type="button" onClick={retry} disabled={busy || fetching}>{pick('تحديث', 'Refresh')}</button>
       </div>
       {!data.candidates.length && (
         <p role="status">{data.reviewable
@@ -1326,15 +1360,11 @@ function Duplicates({ base, identity, changed, report }: {
                   }),
                 )
                 changed()
-                void client.invalidateQueries({ queryKey: ['staff', base + '/workflow'] })
-                void client.invalidateQueries({
-                  queryKey: ['staff', '/staff/reports/' + c.id + '/duplicates'],
-                })
               } catch (e) {
                 fail(message(e))
+                retry()
               } finally {
                 lock(false)
-                retry()
               }
             }}
           >
@@ -1355,7 +1385,7 @@ function Duplicates({ base, identity, changed, report }: {
               {pick('سبب القرار', 'Reason')}
               <textarea name="reason" maxLength={600} required />
             </label>
-            <button disabled={busy}>{pick('تسجيل القرار', 'Record decision')}</button>
+            <button disabled={busy || fetching}>{pick('تسجيل القرار', 'Record decision')}</button>
           </form>
         </details>
       ))}
@@ -1377,18 +1407,14 @@ function Detail({
   const { data, error, failure, retry } = useResource<Report>(`/staff/reports/${reportId}`)
   const offset = useQueueOffset()
   const queryClient = useQueryClient()
-  function changed() {
-    retry()
+  function changed(action: ReportChange) {
     void queryClient.invalidateQueries({
-      predicate: ({ queryKey }) =>
-        queryKey[0] === 'staff' &&
-        typeof queryKey[1] === 'string' &&
-        (queryKey[1].startsWith('/staff/reports?') ||
-          queryKey[1].endsWith('/overview') ||
-          queryKey[1].endsWith('/duplicates')),
+      predicate: ({ queryKey }) => affectedByReportChange(queryKey, reportId, action),
     })
   }
   const [note, setNote] = useState('')
+  const [savingNote, setSavingNote] = useState(false)
+  const notePending = useRef(false)
   const back = <Link to={queueLink(offset)}>{t('العودة إلى قائمة البلاغات')}</Link>
   if (error || !data)
     return (
@@ -1398,7 +1424,7 @@ function Detail({
         {error ? (
           <ReadError error={error} failure={failure} retry={retry} onExpired={onExpired} />
         ) : (
-          <p role="status">{t('جارٍ تحميل البلاغ…')}</p>
+          <Progress>{t('جارٍ تحميل البلاغ…')}</Progress>
         )}
       </section>
     )
@@ -1414,13 +1440,13 @@ function Detail({
     <div className="report-workspace">
       <aside>
         {data.workflow_enabled && (
-          <Workflow reportId={reportId} identity={identity} onExpired={onExpired} onChange={changed} />
+          <Workflow reportId={reportId} identity={identity} onExpired={onExpired} onChange={() => changed('workflow')} />
         )}
         {data.workflow_enabled && identity.staff.role !== 'EMPLOYEE' && (
           <details className="staff-card" onToggle={(e) => setShowMatches(e.currentTarget.open)}>
             <summary>{pick('مراجعة البلاغات المتشابهة', 'Review similar reports')}</summary>
             {showMatches && (
-              <Duplicates report={data} base={'/staff/reports/' + reportId} identity={identity} changed={changed} />
+              <Duplicates report={data} base={'/staff/reports/' + reportId} identity={identity} changed={() => changed('duplicate')} />
             )}
           </details>
         )}
@@ -1557,7 +1583,11 @@ function Detail({
             className="staff-reason"
             onSubmit={async (e) => {
               e.preventDefault()
+              if (notePending.current) return
+              notePending.current = true
               const form = e.currentTarget
+              setSavingNote(true)
+              setNote('')
               try {
                 await api(
                   '/staff/reports/' + reportId + '/notes',
@@ -1565,17 +1595,22 @@ function Detail({
                 )
                 form.reset()
                 setNote(t('تم الحفظ.'))
-                changed()
+                retry()
               } catch (err) {
                 setNote(message(err))
+              } finally {
+                notePending.current = false
+                setSavingNote(false)
               }
             }}
           >
             <label>
               {pick('ملاحظة داخلية للموظفين فقط', 'Internal staff note')}
-              <textarea required name="note" maxLength={1500} />
+              <textarea disabled={savingNote} required name="note" maxLength={1500} />
             </label>
-            <button>{pick('إضافة ملاحظة', 'Add note')}</button>
+            <button disabled={savingNote} aria-busy={savingNote}>
+              {savingNote ? pick('جارٍ حفظ الملاحظة…', 'Saving note…') : pick('إضافة ملاحظة', 'Add note')}
+            </button>
             <p role="status">{note}</p>
           </form>
         )}
@@ -1605,6 +1640,7 @@ export default function StaffPortal() {
   const [error, setError] = useState('')
   const client = useQueryClient()
   const reportId = useMatch('/staff/reports/:reportId')?.params.reportId
+  const { pathname } = useLocation()
   const analytics = useMatch('/staff/analytics')
   const library = useMatch('/staff/library')
   const overview = useMatch('/staff/overview')
@@ -1633,8 +1669,10 @@ export default function StaffPortal() {
     }
   }, [client, expire])
 
+  const [signingOut, setSigningOut] = useState(false)
   async function logout() {
-    if (!identity) return
+    if (!identity || signingOut) return
+    setSigningOut(true)
     setError('')
     try {
       await api('/auth/logout', write(identity))
@@ -1643,6 +1681,8 @@ export default function StaffPortal() {
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) expire()
       else setError(message(failure))
+    } finally {
+      setSigningOut(false)
     }
   }
 
@@ -1658,7 +1698,7 @@ export default function StaffPortal() {
             <span>
               {identity.staff.full_name} · {label(identity.staff.role)}
             </span>
-            <button type="button" onClick={logout}>
+            <button type="button" disabled={signingOut} aria-busy={signingOut} onClick={logout}>
               {t('تسجيل الخروج')}
             </button>
           </div>
@@ -1700,9 +1740,9 @@ export default function StaffPortal() {
             </p>
           )}
           {session.isPending && (
-            <p role="status" className="loading-line">
+            <Progress>
               {t('جارٍ التحقق من الجلسة…')}
-            </p>
+            </Progress>
           )}
           {session.isError && (
             <section className="staff-card">
@@ -1720,25 +1760,28 @@ export default function StaffPortal() {
               }}
             />
           )}
-          {identity &&
-            (analytics && identity.library_enabled && identity.staff.role !== 'EMPLOYEE' ? (
-              <Analytics identity={identity} />
-            ) : library && identity.library_enabled ? (
-              <Library identity={identity} />
-            ) : overview ? (
-              <Overview />
-            ) : reportId ? (
-              <Detail key={reportId} reportId={reportId} identity={identity} onExpired={expire} />
-            ) : admin && identity.administration_enabled ? (
-              <Admin identity={identity} onExpired={expire} />
-            ) : queue ? (
-              <Queue identity={identity} onExpired={expire} />
-            ) : (
-              <section className="staff-card">
-                <h1>{pick('الصفحة غير متاحة', 'Page unavailable')}</h1>
-                <Link to="/staff">{t('العودة إلى قائمة البلاغات')}</Link>
-              </section>
-            ))}
+          {identity && (
+            <PageBoundary key={pathname}>
+              {analytics && identity.library_enabled && identity.staff.role !== 'EMPLOYEE' ? (
+                <Analytics identity={identity} />
+              ) : library && identity.library_enabled ? (
+                <Library identity={identity} />
+              ) : overview ? (
+                <Overview />
+              ) : reportId ? (
+                <Detail key={reportId} reportId={reportId} identity={identity} onExpired={expire} />
+              ) : admin && identity.administration_enabled ? (
+                <Admin identity={identity} onExpired={expire} />
+              ) : queue ? (
+                <Queue identity={identity} onExpired={expire} />
+              ) : (
+                <section className="staff-card">
+                  <h1>{pick('الصفحة غير متاحة', 'Page unavailable')}</h1>
+                  <Link to="/staff">{t('العودة إلى قائمة البلاغات')}</Link>
+                </section>
+              )}
+            </PageBoundary>
+          )}
         </main>
       </div>
     </div>
