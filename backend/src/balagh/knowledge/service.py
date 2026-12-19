@@ -18,13 +18,15 @@ from psycopg import Error as DatabaseError
 from psycopg.rows import DictRow
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from balagh.knowledge.search import MARKS, cited_section, retrieve, sources_active_in_transaction
+from balagh.knowledge.model import MODEL
+from balagh.knowledge.publication import REGISTRY_KEY
+from balagh.knowledge.search import ACTIVE_SOURCES, MARKS, cited_section, retrieve
 from balagh.processing.adapters import AdapterError, Telegram
 from balagh.processing.database import Database, DatabaseTimings, database_timings
 from balagh.processing.groq import ANSWER_MODEL, Groq
 from balagh.processing.jobs import enqueue_notification
 from balagh.processing.locale import choose, language
-from balagh.processing.usage import execution, record_execution, reserve_query
+from balagh.processing.usage import execution, record_execution
 
 logger = logging.getLogger(__name__)
 NO_ANSWER = "لم أجد إجابة موثوقة في مصادر البلدية المتاحة. تواصل مع البلدية للاستفسار."
@@ -202,13 +204,26 @@ def numbers(text: str) -> set[str]:
 
 async def enqueue(
     conn: AsyncConnection[DictRow], tenant: UUID, citizen: UUID, update_id: int, question: str
-) -> bool:
-    result = await conn.execute(
-        """INSERT INTO knowledge_questions (municipality_id,citizen_id,update_id,question)
-           VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-        (tenant, citizen, update_id, question),
-    )
-    return result.rowcount == 1
+) -> str | None:
+    """Exit question mode and acknowledge queue availability in one round trip."""
+    row = await (
+        await conn.execute(
+            """WITH cleared AS (
+              UPDATE telegram_conversations SET question_until=NULL
+              WHERE municipality_id=%s AND citizen_id=%s AND question_until IS NOT NULL
+           ), queued AS (
+              INSERT INTO knowledge_questions (municipality_id,citizen_id,update_id,question)
+              VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING 1
+           )
+           SELECT EXISTS(SELECT FROM worker_health WHERE municipality_id=%s
+                AND sampled_at>now()-interval '3 minutes'
+                AND capabilities->>'citizen'='true') AS ready FROM queued""",
+            (tenant, citizen, tenant, citizen, update_id, question, tenant),
+        )
+    ).fetchone()
+    if not row:
+        return None
+    return "ready" if row["ready"] else "delayed"
 
 
 @contextmanager
@@ -291,11 +306,8 @@ class Knowledge:
                     cached_answer=job["answer"] is not None,
                     outcome="INTERRUPTED",
                 )
-                recipient = await self._recipient(conn, job, token)
-                if recipient and job["answer"] is None:
-                    job["query_receipt"] = await reserve_query(
-                        conn, job["municipality_id"], job["id"], "citizen_query"
-                    )
+                language.set(job["locale"] or "ar")
+                recipient = job["telegram_user_id"]
             fields["claim_ms"] = int((monotonic() - started) * 1000)
             await self._process(job, token, recipient, encoder, version, fields)
             return True
@@ -335,13 +347,31 @@ class Knowledge:
                     FROM knowledge_questions WHERE finished_at IS NULL AND attempts<3
                     AND due_at<=now() AND (lease_until IS NULL OR lease_until<=now())
                     ORDER BY due_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
+                ), claimed AS (
+                    UPDATE knowledge_questions AS q SET attempts=attempts+1,lease_owner=%s,
+                        lease_until=now()+%s * interval '1 second' FROM next WHERE q.id=next.id
+                    RETURNING q.*,
+                      (1000*extract(epoch FROM clock_timestamp()-next.eligible_at))::bigint
+                        AS due_wait_ms
+                ), eligible AS (
+                    SELECT q.id,c.telegram_user_id,to_jsonb(tc)->>'locale' AS locale
+                    FROM claimed q JOIN citizen_accounts c
+                      ON (q.municipality_id,q.citizen_id)=(c.municipality_id,c.id)
+                    JOIN municipalities m ON m.id=q.municipality_id
+                    LEFT JOIN telegram_conversations tc ON tc.citizen_id=c.id
+                      AND tc.municipality_id=c.municipality_id
+                    WHERE NOT c.is_blocked AND m.is_active AND q.lease_until>clock_timestamp()
+                ), receipt AS (
+                    INSERT INTO ai_executions
+                        (municipality_id,subject_id,operation,provider,model,outcome)
+                    SELECT q.municipality_id,q.id,'citizen_query','local',%s,'RUNNING'
+                    FROM claimed q JOIN eligible USING(id) WHERE q.answer IS NULL
+                    RETURNING id,subject_id
                 )
-                UPDATE knowledge_questions AS q SET attempts=attempts+1,lease_owner=%s,
-                    lease_until=now()+%s * interval '1 second' FROM next WHERE q.id=next.id
-                RETURNING q.*,
-                  (1000*extract(epoch FROM clock_timestamp()-next.eligible_at))::bigint
-                    AS due_wait_ms""",
-                (token, LEASE),
+                SELECT q.*,e.telegram_user_id,e.locale,r.id AS query_receipt
+                FROM claimed q LEFT JOIN eligible e USING(id)
+                LEFT JOIN receipt r ON r.subject_id=q.id""",
+                (token, LEASE, MODEL),
             )
         ).fetchone()
 
@@ -375,16 +405,13 @@ class Knowledge:
                     # Keep the cached answer committed across delivery failures.
                     # Recheck authorization in a fresh transaction immediately before send.
                     async with self.db.transaction() as conn:
-                        if sources and not await sources_active_in_transaction(
-                            conn, job["municipality_id"], sources
-                        ):
+                        recipient, active = await self._delivery(conn, job, token, sources or [])
+                        # Never deliver cached prose without a current public source.
+                        if not sources or not active:
                             answer = unavailable()
-                        recipient = await self._recipient(conn, job, token)
                     if recipient:
                         with measure(fields, "telegram_ms"):
-                            await self.telegram.send(
-                                recipient, answer, cited=bool(sources) and answer != unavailable()
-                            )
+                            await self.telegram.send(recipient, answer, question_reply=True)
                         outcome = "ABSTAINED" if answer == unavailable() else "ANSWERED"
         except (AdapterError, TimeoutError, ValidationError, ValueError) as error:
             outcome = "GENERATION_FAILED" if generating else "DELIVERY_FAILED"
@@ -417,22 +444,32 @@ class Knowledge:
         fields["outcome"] = ("RETRY" if retry else outcome) if result.rowcount else "LEASE_LOST"
 
     @staticmethod
-    async def _recipient(conn: AsyncConnection[DictRow], job: DictRow, token: UUID) -> int | None:
+    async def _delivery(
+        conn: AsyncConnection[DictRow], job: DictRow, token: UUID, sources: list[UUID]
+    ) -> tuple[int | None, bool]:
+        # One fresh snapshot validates both the recipient and every cited document.
+        check = f"(SELECT count(*) FROM ({ACTIVE_SOURCES}) valid)" if sources else "0"
         row = await (
             await conn.execute(
-                """SELECT c.telegram_user_id,(SELECT to_jsonb(tc)->>'locale'
-                  FROM telegram_conversations tc WHERE tc.citizen_id=c.id
-                  AND tc.municipality_id=c.municipality_id) AS locale FROM knowledge_questions q
-               JOIN citizen_accounts c
-               ON (q.municipality_id,q.citizen_id)=(c.municipality_id,c.id)
-               JOIN municipalities m ON m.id=q.municipality_id
-               WHERE q.id=%s AND q.lease_owner=%s AND q.lease_until>clock_timestamp()
-                 AND NOT c.is_blocked AND m.is_active""",
-                (job["id"], token),
+                f"""SELECT c.telegram_user_id, {check} AS active
+                FROM knowledge_questions q JOIN citizen_accounts c
+                  ON (q.municipality_id,q.citizen_id)=(c.municipality_id,c.id)
+                JOIN municipalities m ON m.id=q.municipality_id
+                WHERE q.id=%(job)s AND q.municipality_id=%(tenant)s
+                  AND q.lease_owner=%(token)s AND q.lease_until>clock_timestamp()
+                  AND NOT c.is_blocked AND m.is_active""",
+                dict(
+                    job=job["id"],
+                    token=token,
+                    tenant=job["municipality_id"],
+                    ids=sources,
+                    registry=REGISTRY_KEY,
+                ),
             )
         ).fetchone()
-        language.set((row or {}).get("locale") or "ar")
-        return int(row["telegram_user_id"]) if row else None
+        if not row:
+            return None, False
+        return int(row["telegram_user_id"]), row["active"] == len(set(sources))
 
     async def answer(
         self, job: DictRow, encoder: Embedder, version: str, fields: dict[str, object]
@@ -484,6 +521,7 @@ class Knowledge:
                             "text": json.dumps(
                                 {"question": job["question"], "sources": context},
                                 ensure_ascii=False,
+                                separators=(",", ":"),
                             ),
                         }
                     ],

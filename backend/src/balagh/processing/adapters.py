@@ -8,6 +8,8 @@ import httpx2 as http
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from balagh.processing.locale import choose, tr
+
 
 class AdapterError(Exception):
     """A classified failure safe to persist and log."""
@@ -50,7 +52,7 @@ class Vision(Protocol):
 class Telegram(Protocol):
     async def download(self, file_id: str, limit: int) -> bytes: ...
     async def typing(self, recipient: int) -> None: ...
-    async def send(self, recipient: int, text: str, *, cited: bool = False) -> int: ...
+    async def send(self, recipient: int, text: str, *, question_reply: bool = False) -> int: ...
     async def acknowledge_callback(self, callback_id: str) -> None: ...
 
 
@@ -198,10 +200,21 @@ class TelegramAPI:
     async def typing(self, recipient: int) -> None:
         await self._request("sendChatAction", {"chat_id": recipient, "action": "typing"})
 
-    async def send(self, recipient: int, text: str, *, cited: bool = False) -> int:
+    async def send(self, recipient: int, text: str, *, question_reply: bool = False) -> int:
         payload: dict[str, object] = {"chat_id": recipient, "text": text}
-        if cited:
+        if question_reply:
             payload.update(answer_message(text))
+            payload["reply_markup"] = {
+                "inline_keyboard": [
+                    [{"text": tr("سؤال آخر"), "callback_data": "ask"}],
+                    [
+                        {
+                            "text": choose("العودة إلى بلاغ", "Back to Balagh"),
+                            "callback_data": "home",
+                        }
+                    ],
+                ]
+            }
         try:
             result = await self._request("sendMessage", payload)
             return Delivery.model_validate(result).message_id

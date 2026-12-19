@@ -8,6 +8,30 @@ import pytest
 
 from balagh import worker
 from balagh.core.config import Settings
+from balagh.processing.jobs import Queue
+
+
+def test_notification_burst_shares_maintenance(monkeypatch: pytest.MonkeyPatch) -> None:
+    stopped = asyncio.Event()
+    consumer = Mock()
+    consumer.jobs = AsyncMock()
+    consumer.jobs.notification_health.return_value = {}
+
+    async def deliver(queue: Queue) -> bool:
+        assert queue == Queue.NOTIFICATION
+        if consumer.process_one.await_count == 3:
+            stopped.set()
+        return True
+
+    consumer.process_one = AsyncMock(side_effect=deliver)
+    expire = AsyncMock()
+    monkeypatch.setattr(worker, "expire_drafts", expire)
+    monkeypatch.setattr(worker, "purge_old_drafts", AsyncMock())
+    asyncio.run(worker.run(consumer, stopped, separate_images=True))
+    assert consumer.process_one.await_count == 3
+    consumer.jobs.recover.assert_awaited_once()
+    consumer.jobs.reconcile_images.assert_awaited_once()
+    expire.assert_awaited_once()
 
 
 def test_worker_lifecycle() -> None:

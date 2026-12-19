@@ -28,6 +28,16 @@ class Runtime:
     consumer: Consumer
 
 
+def provider_client() -> http.AsyncClient:
+    # Reuse warm Telegram connections while a user types between steps.
+    return http.AsyncClient(
+        timeout=8,
+        follow_redirects=False,
+        trust_env=False,
+        limits=http.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30),
+    )
+
+
 def service_url(url: HttpUrl) -> str:
     local = url.host in {"localhost", "127.0.0.1", "[::1]"}
     if (url.scheme != "https" and not local) or any(

@@ -15,6 +15,13 @@ def test_answer_entities_and_progress_do_not_interpret_html() -> None:
             assert payload == {"chat_id": 42, "action": "typing"}
             return http.Response(200, json={"ok": True, "result": True})
         assert "parse_mode" not in payload
+        assert [row[0]["callback_data"] for row in payload["reply_markup"]["inline_keyboard"]] == [
+            "ask",
+            "home",
+        ]
+        if payload["text"] == "لا توجد إجابة موثوقة":
+            assert "entities" not in payload
+            return http.Response(200, json={"ok": True, "result": {"message_id": 8}})
         assert (
             payload["text"] == "المياه\n• 🚰 أبلغ <b>هنا</b>\n\nالمصادر\n• https://example.org/a__b"
         )
@@ -29,10 +36,11 @@ def test_answer_entities_and_progress_do_not_interpret_html() -> None:
         async with http.AsyncClient(transport=http.MockTransport(respond)) as client:
             telegram = TelegramAPI(client, "fixture")
             await telegram.typing(42)
+            await telegram.send(42, "لا توجد إجابة موثوقة", question_reply=True)
             await telegram.send(
                 42,
                 "## المياه\n- 🚰 **أبلغ** <b>[هنا](javascript:test)</b>\n\nالمصادر\n• https://example.org/a__b",
-                cited=True,
+                question_reply=True,
             )
 
     asyncio.run(run())
