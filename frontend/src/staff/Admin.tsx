@@ -1,3 +1,4 @@
+import { Progress } from '../Progress'
 import AiControls from './AiControls'
 import Operations from './Operations'
 import { t, pick, locale } from '../i18n'
@@ -60,6 +61,7 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
       setNotice(t('تم حفظ التغييرات.'))
       select(undefined)
       await client.invalidateQueries({ queryKey: key })
+      if (type === 'department') void client.invalidateQueries({ queryKey: ['staff', 'metrics-filters'] })
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) onExpired()
       else if (selected && type === 'account' && error instanceof ApiError && error.status === 409)
@@ -79,13 +81,15 @@ export default function Admin({ identity, onExpired }: { identity: Identity; onE
           </button>
         ))}
       </div>
-      {admin.isPending && <p role="status">{t('جارٍ تحميل الأقسام والحسابات…')}</p>}
+      {admin.isPending && <Progress>{t('جارٍ تحميل الأقسام والحسابات…')}</Progress>}
+      {saving && <Progress>{pick('جارٍ حفظ التغييرات…', 'Saving changes…')}</Progress>}
       {admin.error instanceof ApiError && admin.error.status === 401 && (
         <button onClick={onExpired}>{t('تسجيل الدخول مجدداً')}</button>
       )}
       {admin.error && (
         <p role="alert" className="staff-error">
-          {message(admin.error)}
+          {message(admin.error)}{' '}
+          <button disabled={admin.isFetching} onClick={() => void admin.refetch()}>{t('إعادة المحاولة')}</button>
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
@@ -290,14 +294,15 @@ function Controls({
     )
   if (!query.data)
     return (
-      <p role="status" className="loading-line">
+      <Progress>
         {pick('تحميل الإعدادات…', 'Loading settings…')}
-      </p>
+      </Progress>
     )
   const { categories, analysis, worker, events } = query.data
   return (
     <section className="controls">
       {tab === 'categories' && <h2>{pick('إعدادات الخدمات', 'Service settings')}</h2>}
+      {busy && <Progress>{pick('جارٍ حفظ الإعدادات…', 'Saving settings…')}</Progress>}
       <p role="status">{notice}</p>
       <details hidden={tab !== 'departments'}>
         <summary>{pick('تعديل الأقسام', 'Edit departments')}</summary>
@@ -405,7 +410,7 @@ function Controls({
         ))}
       <details hidden={tab !== 'ai' && tab !== 'ops'} open>
         <summary>{pick('حالة المعالجة', 'Processing status')}</summary>
-        <button onClick={() => void query.refetch()}>{pick('تحديث', 'Refresh')}</button>
+        <button disabled={query.isFetching || busy} onClick={() => void query.refetch()}>{pick('تحديث', 'Refresh')}</button>
         <p>
           {worker?.fresh
             ? pick('اتصال حديث', 'Recent check-in')

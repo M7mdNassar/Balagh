@@ -385,3 +385,57 @@ button:not(:disabled) {
   cursor: pointer;
   padding: 0.7rem 0;
 }
+
+/* Keep the page usable while a section refreshes. */
+.network-activity {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 3px;
+  z-index: 1100;
+  pointer-events: none;
+  background: var(--teal);
+}
+.loading-line {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  background: var(--mint);
+  border-radius: .65rem;
+  padding: .7rem .9rem;
+  margin-block: .75rem;
+  color: var(--teal);
+  font-size: .95rem;
+  font-weight: 600;
+}
+.loading-line::before,
+button[aria-busy="true"]::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  width: 1em;
+  height: 1em;
+  border: .15em solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+button[aria-busy="true"]::before { margin-inline-end: .5em }
+button[aria-busy="true"]:disabled { cursor: progress }
+@media (prefers-reduced-motion: no-preference) {
+  .loading-line::before, button[aria-busy="true"]::before {
+    animation: busy-spin .85s linear infinite;
+  }
+  .network-activity {
+    opacity: 0;
+    background: linear-gradient(90deg, var(--teal), #55dbc1, var(--teal)) 0 0 / 200% 100%;
+    animation: activity 1.4s .32s linear infinite;
+  }
+}
+@keyframes busy-spin { to { transform: rotate(1turn) } }
+@keyframes activity {
+  from { opacity: 1; background-position: 200% 0 }
+  to { opacity: 1; background-position: 0 0 }
+}
+@media print { .network-activity, .loading-line { display: none } }

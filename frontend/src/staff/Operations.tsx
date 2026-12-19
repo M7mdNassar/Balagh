@@ -1,3 +1,4 @@
+import { Progress } from '../Progress'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
@@ -95,13 +96,14 @@ export default function Operations({ identity }: { identity: Identity }) {
         <summary>
           {pick('تشخيص المعالجة والإشعارات المتوقفة', 'Processing diagnostics and dead letters')}
         </summary>
-        <button onClick={() => void query.refetch()}>{pick('تحديث', 'Refresh')}</button>
+        {busy && <Progress>{pick('جارٍ تسجيل الإجراء…', 'Recording action…')}</Progress>}
+        <button disabled={busy || query.isFetching} onClick={() => void query.refetch()}>{pick('تحديث', 'Refresh')}</button>
         {query.error ? (
           <p role="alert">{message(query.error)}</p>
         ) : !data ? (
-          <p role="status" className="loading-line">
+          <Progress>
             {pick('تحميل سجل التشغيل…', 'Loading operations…')}
-          </p>
+          </Progress>
         ) : (
           <>
             <h3>{pick('آخر سبعة أيام حسب تاريخ الإنشاء', 'Created in the last seven days')}</h3>
@@ -217,10 +219,13 @@ function Audit() {
           {pick('بداية رمز الإجراء', 'Action prefix')}
           <input name="action" placeholder="NOTIFICATION" dir="ltr" maxLength={80} pattern="[a-zA-Z0-9_]*" />
         </label>
-        <button>{pick('بحث', 'Search')}</button>
+        <button disabled={query.isFetching}>{pick('بحث', 'Search')}</button>
       </form>
+      {query.isFetching && <Progress>{pick('جارٍ تحميل السجل…', 'Loading audit history…')}</Progress>}
       {query.error ? (
-        <p role="alert">{message(query.error)}</p>
+        <p role="alert">{message(query.error)}{' '}
+          <button disabled={query.isFetching} onClick={() => void query.refetch()}>{pick('إعادة المحاولة', 'Retry')}</button>
+        </p>
       ) : (
         query.data?.slice(0, 25).map((r, i) => (
           <p key={i}>

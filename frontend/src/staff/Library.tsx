@@ -1,3 +1,4 @@
+import { Progress } from '../Progress'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Guidance from './Guidance'
@@ -64,6 +65,7 @@ export default function Library({ identity }: { identity: Identity }) {
     setEditing(open)
   }
   const [busy, lock] = useState(false)
+  const submitting = useRef(false)
   const enabled = !!identity.administration_enabled && manage
   const client = useQueryClient()
   const catalog = (start: number) => ({
@@ -78,7 +80,8 @@ export default function Library({ identity }: { identity: Identity }) {
     enabled,
   })
   async function perform(work: () => Promise<void>) {
-    if (busy) return
+    if (submitting.current) return
+    submitting.current = true
     lock(true)
     fail('')
     notify('')
@@ -87,6 +90,7 @@ export default function Library({ identity }: { identity: Identity }) {
     } catch (e) {
       fail(message(e))
     } finally {
+      submitting.current = false
       lock(false)
     }
   }
@@ -95,6 +99,7 @@ export default function Library({ identity }: { identity: Identity }) {
       await api(path + '/' + doc.id + '/' + action, write(identity))
       select(undefined)
       show(undefined)
+      client.removeQueries({ queryKey: ['staff', 'excerpts'] })
       notify(pick('تم تحديث الإصدار.', 'Edition updated.'))
       if (offset) page(0)
       else await docs.refetch()
@@ -202,7 +207,7 @@ export default function Library({ identity }: { identity: Identity }) {
               )}
             />
           </label>
-          <button className="staff-primary" disabled={busy || waiting}>
+          <button className="staff-primary" disabled={busy || waiting} aria-busy={busy && !manage}>
             {pick('اسأل المساعد', 'Ask assistant')}
           </button>
         </form>
@@ -224,16 +229,19 @@ export default function Library({ identity }: { identity: Identity }) {
           </p>
         </details>
         {error && <p role="alert">{error}</p>}
+        {busy && !manage && <Progress>{pick('جارٍ إرسال سؤالك…', 'Sending your question…')}</Progress>}
         {request && !search.error && <p className="asked-question"><strong>{pick('السؤال المرسل', 'Submitted question')}</strong> · <bdi>{submitted}</bdi></p>}
         {waiting && (
-          <p role="status">
-            {search.data?.delayed
+          <div className="assistant-wait">
+            <Progress>{search.data?.delayed
               ? pick('قد يتأخر الرد. يبقى السؤال متاحاً لعشر دقائق من وقت إرساله.', 'Processing is delayed. Questions expire ten minutes after submission.')
-              : pick('جارٍ البحث في الأدلة المصرّح بها وإعداد الإجابة…', 'Searching permitted guides and preparing an answer…')}{' '}
-            <button onClick={() => void search.refetch()}>{pick('تحديث', 'Refresh')}</button>
-          </p>
+              : pick('جارٍ البحث في الأدلة المصرّح بها وإعداد الإجابة…', 'Searching permitted guides and preparing an answer…')}</Progress>
+            <button disabled={search.isFetching} onClick={() => void search.refetch({ cancelRefetch: false })}>
+              {pick('تحديث', 'Refresh')}
+            </button>
+          </div>
         )}
-        {search.data?.state === 'FAILED' && (
+        {!search.error && search.data?.state === 'FAILED' && (
           <p role="alert">{pick('تعذر البحث. حاول مجدداً.', 'Search failed. Please retry.')}</p>
         )}
         {search.error && (
@@ -339,7 +347,7 @@ export default function Library({ identity }: { identity: Identity }) {
                   </button>
                 </div>
               </div>
-              {(busy || docs.isFetching) && <p role="status">{pick('جارٍ التحميل…', 'Loading…')}</p>}
+              {(busy || docs.isFetching) && <Progress>{pick('جارٍ التحميل…', 'Loading…')}</Progress>}
               {docs.data?.length === 0 && (
                 <p className="staff-muted">
                   {pick(
@@ -630,7 +638,7 @@ export default function Library({ identity }: { identity: Identity }) {
                   <button type="button" disabled={busy} onClick={() => editDraft(false)}>
                     {pick('إلغاء', 'Cancel')}
                   </button>
-                  {busy && <span role="status">{pick('يرجى الانتظار…', 'Please wait…')}</span>}
+                  {busy && <Progress>{pick('جارٍ تجهيز المستند…', 'Preparing document…')}</Progress>}
                 </div>
               </form>
             </>

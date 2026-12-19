@@ -1,3 +1,4 @@
+import { Progress } from '../Progress'
 import { useQuery } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { locale, pick } from '../i18n'
@@ -108,12 +109,13 @@ export default function AiControls({ identity }: { identity: Identity }) {
       <button disabled={query.isFetching || saving} onClick={() => void query.refetch()}>
         {pick('تحديث', 'Refresh')}
       </button>
+      {saving && <Progress>{pick('جارٍ حفظ الإعدادات…', 'Saving settings…')}</Progress>}
       {query.error ? (
         <p role="alert">{message(query.error)}</p>
       ) : !data ? (
-        <p role="status" className="loading-line">
+        <Progress>
           {pick('تحميل إعدادات الذكاء الاصطناعي…', 'Loading AI controls…')}
-        </p>
+        </Progress>
       ) : (
         <>
           <p role="status">
