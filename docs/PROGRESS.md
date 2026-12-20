@@ -1,5 +1,13 @@
 # Progress
 
+**20 December 2026 · README and team workflow · Local candidate**
+
+[#52](https://github.com/M7mdNassar/Balagh/issues/52) · In Progress on
+[Project 2](https://github.com/users/M7mdNassar/projects/2). The README
+follows a water leak through the pilot and includes the slide 22 diagram.
+[Contributing](../CONTRIBUTING.md) covers setup, branching and review.
+Previewed the rendered overview locally. No runtime changes.
+
 **20 December 2026 · Questions about service performance · Local candidate**
 
 Prepared change for [#32](https://github.com/M7mdNassar/Balagh/issues/32),

@@ -1,47 +1,43 @@
-# Balagh
+<h1 align="center">Balagh &nbsp;·&nbsp; بلاغ</h1>
 
-Balagh helps one Palestinian municipality receive reports in Arabic through Telegram and review them through a staff web application. The API and PostgreSQL-backed worker run as separate processes. Both can start locally with integrations disabled.
+<p align="center">
+  <strong>Report a municipal problem in Arabic. Follow it from Telegram to resolution.</strong>
+</p>
 
-## Run locally
+<p align="center">
+  <a href="CONTRIBUTING.md#run-locally">Run locally</a> &nbsp;·&nbsp;
+  <a href="docs/ARCHITECTURE.md">Architecture</a> &nbsp;·&nbsp;
+  <a href="CONTRIBUTING.md">Contribute</a> &nbsp;·&nbsp;
+  <a href="LICENSE">MIT License</a>
+</p>
 
-Use Python 3.12 with uv and Node 24 with npm. Run each block from the repository root in a separate terminal.
+Balagh connects residents with municipal teams in Jenin, Palestine. The pilot covers **roads, water, waste and street lighting**. Residents use Telegram and a personal tracking page. Staff work from a shared dashboard in Arabic or English.
 
-```sh
-cd backend
-uv sync --locked
-uv run --locked uvicorn balagh.main:app --host 127.0.0.1 --no-access-log
-```
+## One report, from street to dashboard
 
-```sh
-curl --fail http://127.0.0.1:8000/api/v1/health
-```
+> <span dir="rtl">في تسرّب مي عند مدخل السوق الجنوبي.</span>
+>
+> *There’s a water leak at the south entrance to the market.*
 
-Expect HTTP 200 and `{"status":"ok"}`.
+1. **Report.** A resident sends a voice note, corrects the transcript, adds a photo and a location, then confirms. Balagh saves the report and returns a reference.
+2. **Review.** Staff check the evidence and see whether another report might describe the same leak. A department head assigns the work.
+3. **Follow up.** Staff record the repair and verify the outcome. The resident gets updates in Telegram and can request reopening if the leak returns.
 
-```sh
-cd backend
-WORKER_MODE=1 uv run --locked python -m balagh.worker
-```
+## How it works
 
-```sh
-cd frontend
-npm ci
-npm run dev -- --host 127.0.0.1
-```
+[![Telegram and the React website connect to FastAPI on Render. Supabase stores reports, files and jobs. A separate worker processes jobs and sends replies.](docs/balagh-architecture.svg)](docs/balagh-architecture.svg)
 
-Open the loopback address printed by Vite. Use Ctrl-C to stop either server or the worker. These commands run without credentials or a database.
+FastAPI saves the confirmed report and its background jobs in one PostgreSQL transaction. A separate Python worker picks up those jobs and retries interrupted work. The report stays on file even if an AI provider is unavailable.
 
-## Local configuration
+| Where AI helps | What people see |
+| --- | --- |
+| **Intake** | An editable Arabic transcript and image observations for review. |
+| **Staff review** | Suggested categories, priorities and possible duplicates. Staff decide what to apply. |
+| **Municipal questions** | Answers with citations from approved sources. Internal guidance stays within staff permissions. |
+| **Service analytics** | Suggested metrics for a question. Staff confirm the selection and PostgreSQL calculates the figures. |
 
-The root `.env.example` inventories configuration by owner. To configure a backend setting, copy it to an ignored root `.env` and fill only the required entries privately. From `backend/`, the API and worker read that file. Process environment overrides file settings. Blank values use application defaults. The scaffold validates `WORKER_MODE`, the optional `APP_BASE_URL` and the positive token TTL (default 180 seconds). Integration keys are reserved until their features exist.
+## Explore the project
 
-For the web app the only permitted public setting is `VITE_API_BASE_URL`. Supply it through the frontend process environment or an ignored `frontend/.env.local`. Vite's environment directory is `frontend/`. Keep the database connection, service-role key, Telegram credentials, session secret and provider keys in the backend environment. Never paste secrets in issues or commit local environment files.
+[API & worker](backend/README.md) · [Web app](frontend/README.md) · [Database](supabase/README.md) · [Design decisions](docs/DECISIONS.md) · [Pilot runbook](docs/PRODUCTION_PILOT.md)
 
-## Contributor references
-
-- [Backend tests and checks](backend/README.md) and [frontend checks](frontend/README.md)
-- [Supabase and Alembic](supabase/README.md)
-- [Production pilot runbook](docs/PRODUCTION_PILOT.md)
-- [Agent operating guide](AGENTS.md) and [development workflow](docs/DEVELOPMENT_WORKFLOW.md)
-- [Pilot context and private SRS reference](docs/PROJECT_CONTEXT.md), [architecture](docs/ARCHITECTURE.md) and [decisions](docs/DECISIONS.md)
-- [Ten-day roadmap](docs/IMPLEMENTATION_ROADMAP.md) and [current progress](docs/PROGRESS.md)
+See [project progress](docs/PROGRESS.md) for what has been verified locally and in the pilot. AI capabilities depend on configuration.
