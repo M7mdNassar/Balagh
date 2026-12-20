@@ -14,7 +14,9 @@ ALIASES = {
 
 
 def words(text: str) -> list[str]:
-    text = re.sub(r"[ـً-ْ]", "", text.casefold()).translate(str.maketrans("أإآى", "اااي"))
+    text = re.sub(r"[ـً-ْ]", "", text.casefold()).translate(
+        str.maketrans("أإآى٠١٢٣٤٥٦٧٨٩", "اااي0123456789")
+    )
     return [w.removeprefix("ال") for w in text.strip(" ؟?.!").split()]
 
 
@@ -86,6 +88,8 @@ def interpret(
         if "last" in periods:
             end = start - timedelta(days=1)
             start = end.replace(day=1)
+    # Consume the whole service name before matching the Roads alias "الشوارع".
+    tokens = tokens.replace(" انارة شوارع ", " انارة ")
     matched = set()
     for key, slug, title in catalog:
         for alias in [title, slug.replace("-", " "), *ALIASES.get(slug, "").split()]:
@@ -100,7 +104,21 @@ def interpret(
             if key == category:
                 for alias in [title, slug.replace("-", " "), *ALIASES.get(slug, "").split()]:
                     tokens = tokens.replace(" " + " ".join(words(alias)) + " ", " ")
+    # Recognise whole time questions without letting "wait" alone imply a review.
+    for phrase in (
+        "أوقات المراجعة",
+        "review times",
+        "كم استغرقنا لبدء مراجعة البلاغات",
+        "كم يستغرق بدء مراجعة البلاغات",
+        "how long did reports wait for review",
+        "how long did it take to review reports",
+    ):
+        tokens = tokens.replace(" " + " ".join(words(phrase)) + " ", " review ")
     terms = set(tokens.split())
+    growth = set(words("زادت زاد ازدادت ارتفعت increased grew"))
+    if terms & {"reports", "بلاغات"} and terms & growth:
+        if terms <= (FILLER - {"average", "mean", "متوسط"}) | growth | {"هل"}:
+            return Plan("date_range_comparison", start, end, category)
     remaining = terms - FILLER
     intents = set()
     for tool, vocabulary in INTENTS.items():
@@ -110,7 +128,13 @@ def interpret(
             remaining -= found
     if remaining:
         return None
-    if intents == {"department_workload", "overdue_reports"}:
+    if intents == {"timing", "date_range_comparison"}:
+        if not terms.intersection(
+            words("review reviewing reviewed مراجعة للمراجعة")
+        ) or terms.intersection(words("resolution resolve حل للحل معالجة")):
+            return None
+        tool = "response_comparison"
+    elif intents == {"department_workload", "overdue_reports"}:
         tool = "department_overdue"
     elif len(intents) == 1:
         tool = intents.pop()
@@ -123,8 +147,6 @@ def interpret(
         "timing",
     }:
         return None
-    if tool == "category_distribution" and terms.intersection(
-        words("increased grew زادت زاد ازدادت ارتفعت")
-    ):
+    if tool == "category_distribution" and terms.intersection(growth):
         tool = "category_growth"
     return Plan(tool, start, end, category)

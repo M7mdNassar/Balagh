@@ -179,7 +179,13 @@ reviews the transcript. Editing or replacing the text keeps the draft in
 opens the media step. Only the separate final confirmation submits the report.
 The API also offers opt-in analytics tool selection on revision 0022. Only
 the question is sent. Staff confirm metrics and use explicit filters before
-PostgreSQL computes the results. The Mac worker performs all other hosted
+PostgreSQL computes the results. Direct questions use the local parser and
+may specify a period and a single category. AI suggestions select up to
+three measures and never override the staff member's filters. Answer cards
+show the effective scope and link to the underlying figures. Review and
+resolution times each count only reports with the corresponding event.
+
+The Mac worker performs all other hosted
 inference and local E5 work. Existing domain queues and fenced results own retries.
 Revision 0020 adds one execution receipt per instrumented attempt, linked by
 subject UUID to a draft, job, analysis, question, search, edition or report.
