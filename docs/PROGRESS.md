@@ -1,5 +1,33 @@
 # Progress
 
+**20 December 2026 · Questions about service performance · Local candidate**
+
+Prepared change for [#32](https://github.com/M7mdNassar/Balagh/issues/32),
+In Progress on [Project 2](https://github.com/users/M7mdNassar/projects/2).
+SRS §8.12. Separate direct questions from optional AI metric selection.
+Clarify Arabic and English timing questions, Arabic dates and street lighting.
+Show the calculation scope, sample sizes, comparison bars and a filtered
+link to overdue reports. Keep staff confirmation and database calculations.
+
+Five focused tests passed with disposable PostgreSQL 17 and simulated AI.
+Ruff, targeted mypy, TypeScript, focused ESLint and Vite build passed.
+Local browser checks with simulated responses passed in Arabic and English
+at 390, 820 and 1366 px. No deployment or live provider verification.
+
+**20 December 2026 · Staff decisions after AI review · Local candidate**
+
+Prepared change for [#28](https://github.com/M7mdNassar/Balagh/issues/28),
+In Progress on [Project 2](https://github.com/users/M7mdNassar/projects/2).
+SRS FR-42 and §8.4.3. Clarify location checks, category routing and dismissal.
+Keep decision reasons per suggestion and support audited manual priority
+changes for authorized heads and administrators independently of AI.
+
+Two focused PostgreSQL 17 integration tests, four frontend refresh checks,
+Ruff, backend module types, TypeScript, focused ESLint and Vite build passed.
+Chrome with a synthetic API exercised dismissal, independent notes, workflow
+links, manual priority and employee restrictions. Layout checks covered
+Arabic and English at 390, 820 and 1366 pixels. No migration or live rollout.
+
 **19 December 2026 · Connected web workflows · Local candidate**
 
 Prepared PR for [#28](https://github.com/M7mdNassar/Balagh/issues/28),

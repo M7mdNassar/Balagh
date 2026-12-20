@@ -156,7 +156,12 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
             ).status_code
             == 403
         )
-        version = move("review", 1, admin)
+        # Restricted API login, no analysis needed to set an official priority.
+        manual = {"version": 1, "priority": "HIGH", "reason": "Busy road"}
+        priority = client.post(path + "/priority", headers=admin, json=manual)
+        assert priority.status_code == 200
+        assert client.get(path).json()["priority"] == "HIGH"
+        version = move("review", priority.json()["version"], admin)
         version = move("ask_information", version, admin, reason="اذكر أقرب مدرسة.")
         post(client, 9, sender=99, text="/start")
         assert "لا يوجد" in post(client, 10, sender=99, text=f"/info {reference}")["text"]
@@ -342,6 +347,9 @@ def test_report_workflow_uses_runtime_roles_and_durable_notifications(
             ).status_code
             == 409
         )
+        assert not client.get(path + "/workflow").json()["can_set_priority"]
+        manual.update(version=version, priority="MEDIUM")
+        assert client.post(path + "/priority", headers=admin, json=manual).status_code == 409
         assert [e["id"] for e in client.get(path + "/workflow").json()["replacements"]] == [
             str(other[0])
         ]

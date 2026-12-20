@@ -20,6 +20,7 @@ type Value = number | string | null
 type Row = Record<string, Value>
 type Output = { filters: Filter; results: Record<string, Row[]>; refused: boolean }
 type Option = { id: string; name: string }
+type Options = { departments: Option[]; categories: Option[]; suggestions: boolean }
 const labels: Record<string, [string, string]> = {
   response_comparison: ['مقارنة سرعة المراجعة', 'Review speed comparison'],
   previous_review_h: ['متوسط الساعات السابق', 'Previous mean hours'],
@@ -107,6 +108,19 @@ function exportFile(data: Output) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
+function Scope({ filters, options, head }: { filters: Filter; options?: Options; head: boolean }) {
+  const department = options?.departments.find((x) => x.id === filters.department) ??
+    (head && !filters.department ? options?.departments[0] : undefined)
+  const category = options?.categories.find((x) => x.id === filters.category)
+  return <p className="metric-scope">
+    <bdi dir="ltr">{filters.start} – {filters.end}</bdi>
+    <bdi>{department?.name ?? (head || filters.department
+      ? pick('القسم المحدد', 'Selected department') : pick('كل الأقسام', 'All departments'))}</bdi>
+    <bdi>{category ? catalogName(category.name) : filters.category
+      ? pick('التصنيف المحدد', 'Selected category') : pick('كل التصنيفات', 'All categories')}</bdi>
+  </p>
+}
+
 export default function Analytics({ identity }: { identity: Identity }) {
   const [filters, apply] = useState<Filter>({
     start: asDate(29),
@@ -114,10 +128,14 @@ export default function Analytics({ identity }: { identity: Identity }) {
     department: null,
     category: null,
     question: '',
+    period: null,
   })
+  const [draft, setDraft] = useState(filters)
+  const [aiMode, setAI] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
   const options = useQuery({
     queryKey: ['staff', 'metrics-filters'],
-    queryFn: ({ signal }) => api<{ departments: Option[]; categories: Option[]; suggestions: boolean }>('/staff/analytics/filters', { signal }),
+    queryFn: ({ signal }) => api<Options>('/staff/analytics/filters', { signal }),
   })
   const dashboard = useQuery({
     queryKey: ['staff', 'metrics', filters],
@@ -132,12 +150,20 @@ export default function Analytics({ identity }: { identity: Identity }) {
     mutationFn: (question: string) =>
       api<{ tools: string[] }>('/staff/analytics/suggest', write(identity, { question })),
     retry: false,
+    onSuccess: (result) => setSelected(result.tools),
   })
+  const usingAI = aiMode && !!options.data?.suggestions
+  const busy = dashboard.isFetching || proposal.isPending || !question.trim()
   function changeQuestion(value: string) {
     setQuestion(value)
+    setSelected([])
     proposal.reset()
   }
-  const data = dashboard.error ? undefined : dashboard.data
+  const editing = question.trim() !== filters.question || (Boolean(filters.question) && (
+    Boolean(filters.selected?.length) !== usingAI ||
+    (usingAI && selected.join() !== filters.selected?.join()) ||
+    (['start', 'end', 'category', 'department'] as const).some((key) => draft[key] !== filters[key])))
+  const data = dashboard.error || editing || dashboard.isFetching && filters.question ? undefined : dashboard.data
   const questions = [
     pick('قارن أوقات المراجعة', 'Compare review times'),
     pick('ما التصنيفات التي زادت؟', 'Which categories grew?'),
@@ -148,7 +174,12 @@ export default function Analytics({ identity }: { identity: Identity }) {
     pick('أين تتركز البلاغات', 'Hotspots'),
     pick('البلاغات حسب التصنيف', 'Reports by category'),
     pick('متوسط التقييم', 'Average rating'),
+    pick('كم استغرقنا لبدء مراجعة البلاغات؟', 'How long did reports wait for review?'),
   ]
+  const examples = usingAI ? [
+    pick('هل زادت البلاغات وهل تحسن وقت المراجعة؟', 'Did reports increase and did review get faster?'),
+    pick('قارن عبء الأقسام والتأخر والتقييمات', 'Compare department workload, delays and ratings'),
+  ] : [questions[9], questions[1], questions[5], questions[8]]
   return (
     <div className="metrics">
       <section className="staff-card">
@@ -156,37 +187,34 @@ export default function Analytics({ identity }: { identity: Identity }) {
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            const fields = new FormData(e.currentTarget)
-            const value = (key: string) => String(fields.get(key) ?? '')
             const action = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
+            if (!action || dashboard.isFetching || proposal.isPending) return
+            if (action === 'confirmed' && (!usingAI || !proposal.data || !selected.length)) return
+            if (action === 'answer' && (usingAI || !question.trim())) return
             const period = action === 'week' || action === 'month' ? action : null
-            const example = action?.startsWith('example:') ? action.slice(8) : ''
-            const text = period || action === 'overview' ? '' : example || question.trim()
-            const next = {
+            const text = period || action === 'overview' ? '' : question.trim()
+            const next: Filter = {
+              ...draft,
               period,
-              start: value('start'),
-              end: value('end'),
-              department: value('department') || null,
-              category: value('category') || null,
               question: text,
-              selected: action === 'confirmed' ? proposal.data?.tools : undefined,
+              selected: action === 'confirmed' ? selected : undefined,
             }
-            changeQuestion(text)
+            if (!text) changeQuestion('')
             if (JSON.stringify(next) === JSON.stringify(filters)) void dashboard.refetch()
             else apply(next)
           }}
         >
           <label>
             {pick('من', 'From')}
-            <input type="date" required name="start" defaultValue={filters.start} />
+            <input type="date" required name="start" value={draft.start} onChange={(e) => setDraft({ ...draft, start: e.target.value })} />
           </label>
           <label>
             {pick('إلى', 'To')}
-            <input type="date" required name="end" defaultValue={filters.end} />
+            <input type="date" required name="end" value={draft.end} min={draft.start} onChange={(e) => setDraft({ ...draft, end: e.target.value })} />
           </label>
           <label>
             {pick('القسم', 'Department')}
-            <select name="department">
+            <select name="department" value={draft.department ?? ''} onChange={(e) => setDraft({ ...draft, department: e.target.value || null })}>
               {identity.staff.role === 'ADMIN' && <option value="">{pick('الكل', 'All')}</option>}
               {options.data?.departments.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -197,7 +225,7 @@ export default function Analytics({ identity }: { identity: Identity }) {
           </label>
           <label>
             {pick('التصنيف', 'Category')}
-            <select name="category">
+            <select name="category" value={draft.category ?? ''} onChange={(e) => setDraft({ ...draft, category: e.target.value || null })}>
               <option value="">{pick('الكل', 'All')}</option>
               {options.data?.categories.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -207,13 +235,13 @@ export default function Analytics({ identity }: { identity: Identity }) {
             </select>
           </label>
           <div className="metric-actions">
-            <button value="overview" disabled={dashboard.isFetching}>
+            <button value="overview" disabled={dashboard.isFetching || proposal.isPending}>
               {pick('عرض كل المؤشرات', 'Show all metrics')}
             </button>
-            <button disabled={dashboard.isFetching} value="week">
+            <button disabled={dashboard.isFetching || proposal.isPending} value="week">
               {pick('آخر ٧ أيام مكتملة', 'Last 7 complete days')}
             </button>
-            <button disabled={dashboard.isFetching} value="month">
+            <button disabled={dashboard.isFetching || proposal.isPending} value="month">
               {pick('الشهر السابق', 'Previous month')}
             </button>
           </div>
@@ -221,66 +249,98 @@ export default function Analytics({ identity }: { identity: Identity }) {
             'التقريران الأسبوعي والشهري يستخدمان القسم والتصنيف فقط ويستبعدان أسماء الموظفين.',
             'Weekly and monthly reports use only department and category filters and omit staff names.',
           )}</small>
-          <section className="metric-ask">
-            <h2>{pick('اسأل عن أداء الخدمة', 'Ask about service performance')}</h2>
+          <section className="metric-ask" aria-labelledby="ask-heading">
+            <div className="ask-header">
+              <h2 id="ask-heading">{pick('اسأل عن أداء الخدمة', 'Ask about service performance')}</h2>
+              {options.data?.suggestions && (
+                <div className="ask-mode" role="group" aria-label={pick('طريقة السؤال', 'Question mode')}>
+                  {[false, true].map((mode) => (
+                    <button type="button" key={String(mode)} aria-pressed={usingAI === mode}
+                      disabled={proposal.isPending || dashboard.isFetching}
+                      onClick={() => { setAI(mode); changeQuestion(question) }}>
+                      {mode ? pick('مساعد المؤشرات بالذكاء الاصطناعي', 'AI metric assistant') : pick('إجابة مباشرة', 'Direct answer')}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <p>{usingAI
+              ? pick('اطرح سؤالاً مركّباً. يقترح المساعد حتى ثلاثة مؤشرات، ثم تختار ما تريد حسابه.',
+                'Ask a multi-part question. Review up to three suggested metrics and choose which to calculate.')
+              : pick('اختر مثالاً أو اكتب سؤالاً عن مؤشر واحد. تُحسب الإجابة من سجلات البلدية مباشرة.',
+                'Choose an example or ask about one metric. The answer comes directly from municipal records.')}</p>
             <div className="metric-actions examples">
-              {[questions[0], questions[1], questions[5], questions[6]].map((q) => (
-                <button key={q} value={'example:' + q} disabled={dashboard.isFetching}>{q}</button>
+              {examples.map((q) => (
+                <button key={q} type="button" disabled={proposal.isPending || dashboard.isFetching}
+                  onClick={() => { changeQuestion(q); document.getElementById('metric-question')?.focus() }}>{q}</button>
               ))}
             </div>
-            <div className="metric-actions">
+            <div className="metric-actions ask-entry">
               <label className="metrics-question">
-                {pick('سؤال عن مؤشر واحد', 'Ask about one metric')}
-                <input dir="auto" name="question" list="tools" maxLength={160}
+                {pick('سؤالك', 'Your question')}
+                <input id="metric-question" dir="auto" name="question" list={usingAI ? undefined : 'tools'}
+                  autoComplete="off" maxLength={160} disabled={proposal.isPending}
                   value={question} onChange={(e) => changeQuestion(e.target.value)}
-                  placeholder={pick('مثلاً، كم عدد بلاغات الطرق هذا الشهر؟', 'How many road reports this month?')}
+                  placeholder={examples[0]}
+                  aria-describedby="question-privacy"
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                       e.preventDefault()
-                      e.currentTarget.form?.querySelector<HTMLButtonElement>('.staff-primary')?.click()
+                      if (!usingAI) e.currentTarget.form?.querySelector<HTMLButtonElement>('[value="answer"]')?.click()
                     }
                   }} />
               </label>
               <datalist id="tools">
                 {questions.map((q) => <option value={q} key={q} />)}
               </datalist>
-              <button className="staff-primary" disabled={dashboard.isFetching || proposal.isPending || !question.trim()}>
-                {pick('عرض الإجابة', 'Show answer')}
-              </button>
-            </div>
-            <small>{pick(
-              'المدة المذكورة في السؤال تحل محل التاريخين. تُسجّل الأسئلة للتدقيق، فلا تكتب معلومات شخصية.',
-              'Named periods override the dates. Questions are audited. Omit personal information.',
-            )}</small>
-            {options.data?.suggestions && <>
-              <div className="metric-actions">
-                <button type="button" aria-busy={proposal.isPending} disabled={!question.trim() || proposal.isPending || dashboard.isFetching}
+              {usingAI ? (
+                <button className="staff-primary" type="button" aria-busy={proposal.isPending}
+                  disabled={busy || Boolean(proposal.data)}
                   onClick={() => proposal.mutate(question.trim())}>
-                  {proposal.isPending ? pick('جارٍ الاقتراح…', 'Suggesting…') :
-                    pick('اقتراح مؤشرات بالذكاء الاصطناعي', 'Suggest metrics with AI')}
+                  {proposal.isPending ? pick('جارٍ اختيار المؤشرات…', 'Finding metrics…') :
+                    pick('اقتراح المؤشرات', 'Suggest metrics')}
                 </button>
-                <small>{pick(
-                  'للأسئلة المركّبة، يرسل هذا الزر نص السؤال فقط إلى Groq.',
-                  'For compound questions, this button sends only your question to Groq.',
-                )}</small>
+              ) : (
+                <button className="staff-primary" value="answer" disabled={busy}>
+                  {pick('عرض الإجابة', 'Show answer')}
+                </button>
+              )}
+            </div>
+            <small id="question-privacy">
+              {usingAI
+                ? pick('عند طلب الاقتراح يُرسل نص السؤال فقط إلى Groq. حدّد المدة والقسم والتصنيف في المرشحات أعلاه.',
+                  'Suggest metrics sends only your question to Groq. Set dates, department and category in the filters above.')
+                : pick('الفترة المذكورة في السؤال تحل محل التاريخين. لا يُرسل السؤال إلى نموذج خارجي.',
+                  'A named period overrides the dates. This mode uses no external model.')}
+              {' '}{pick('تُسجَّل الأسئلة للتدقيق. تجنّب المعلومات الشخصية.', 'Questions are logged for audit. Omit personal data.')}
+            </small>
+            {usingAI && proposal.isError && <p role="alert" className="staff-error">{pick(
+              'تعذّر اقتراح المؤشرات. أعد المحاولة أو اختر الإجابة المباشرة.',
+              'Suggestions unavailable. Retry or switch to Direct answer.',
+            )}</p>}
+            {usingAI && proposal.data && (proposal.data.tools.length ? (
+              <div className="metric-plan">
+                <fieldset>
+                  <legend>{pick('اختر المؤشرات التي تريد حسابها', 'Choose the metrics to calculate')}</legend>
+                  {proposal.data.tools.map((tool) => (
+                    <label key={tool}>
+                      <input type="checkbox" checked={selected.includes(tool)}
+                        onChange={(event) => setSelected(event.target.checked
+                          ? proposal.data.tools.filter((key) => key === tool || selected.includes(key))
+                          : selected.filter((key) => key !== tool))} />
+                      {name(tool)}
+                    </label>
+                  ))}
+                </fieldset>
+                <strong>{pick('نطاق الحساب الفعلي', 'Scope for this calculation')}</strong>
+                <Scope filters={draft} options={options.data} head={identity.staff.role === 'HEAD'} />
+                <small>{pick('تُستخدم هذه المرشحات حتى لو ذكرت نطاقاً مختلفاً في سؤالك.',
+                  'These filters apply even if your question mentions a different scope.')}</small>
+                <button value="confirmed" className="staff-primary" disabled={busy || !selected.length}>
+                  {pick('تأكيد وحساب', 'Confirm and calculate')} ({selected.length})
+                </button>
               </div>
-              {proposal.isError && <p role="alert">{pick(
-                'تعذّر الاقتراح. اختر سؤالاً جاهزاً أو اعرض كل المؤشرات.',
-                'Suggestions unavailable. Try a preset or show all metrics.',
-              )}</p>}
-              {proposal.data && <div role="status">
-                {proposal.data.tools.length ? <>
-                  <strong>{proposal.data.tools.map(name).join(' · ')}</strong>
-                  <p>{pick(
-                    'راجع التواريخ والقسم والتصنيف أعلاه. ستُستخدم هذه الحقول فقط حتى لو ذكرت غيرها في السؤال.',
-                    'Check the dates, department and category above. Only these fields set the scope, even if the question differs.',
-                  )}</p>
-                  <button value="confirmed" className="staff-primary" disabled={dashboard.isFetching}>
-                    {pick('حساب المؤشرات المقترحة', 'Calculate suggested metrics')}
-                  </button>
-                </> : pick('لا يوجد مؤشر مناسب. اختر مثالاً.', 'No matching metric. Try a preset.')}
-              </div>}
-            </>}
+            ) : <p role="status">{pick('لا يوجد مؤشر مناسب. جرّب سؤالاً آخر.', 'No matching metric. Try another question.')}</p>)}
           </section>
         </form>
         {dashboard.isFetching && <Progress>{pick('جارٍ الحساب…', 'Calculating…')}</Progress>}
@@ -319,26 +379,35 @@ export default function Analytics({ identity }: { identity: Identity }) {
                 <p>{summary('feedback_analysis', data.results.feedback_analysis)}</p>
               </section>
             )}
-            <h2>{data.filters.question || pick('النتائج', 'Results')}</h2>
-            <p>
-              <bdi>
-                {data.filters.start} – {data.filters.end}
-              </bdi>{' '}
-              ·{' '}
-              {options.data?.departments.find((x) => x.id === data.filters.department)?.name ??
-                pick('النطاق المصرح', 'Authorized scope')}{' '}
-              ·{' '}
-              {options.data?.categories.find((x) => x.id === data.filters.category)?.name ??
-                pick('كل التصنيفات', 'All categories')}
-            </p>
+            <h2>{data.filters.selected?.length ? pick('المؤشرات المختارة', 'Selected metrics')
+              : data.filters.question ? <bdi>{data.filters.question}</bdi> : pick('النتائج', 'Results')}</h2>
+            <Scope filters={data.filters} options={options.data} head={identity.staff.role === 'HEAD'} />
+            {data.filters.question && (
+              <div className="metric-answers" role="status">
+                {Object.entries(data.results).map(([tool, rows]) => (
+                  <a href={'#metric-' + tool} key={tool}>
+                    <span>{name(tool)}</span>
+                    <strong>{summary(tool, rows)}</strong>
+                    {rows[0] && <Comparison tool={tool} row={rows[0]} />}
+                    <small>{pick('عرض الأرقام', 'See figures')} ↓</small>
+                  </a>
+                ))}
+              </div>
+            )}
+            {data.filters.question && data.results.overdue_reports?.length > 0 && (
+              <Link to={queue(data.filters, { view: 'overdue' })}>
+                {pick('فتح البلاغات المتأخرة ضمن هذا النطاق', 'Open overdue reports in this scope')}
+              </Link>
+            )}
             {data.filters.selected?.length ? <p>{pick(
               'حُسبت المؤشرات حسب المرشحات المعروضة. لا تثبت الأرقام سبب التغيّر.',
               'Calculated with the displayed filters. These figures cannot establish causes.',
             )}</p> : null}
-            {data.filters.question && <p>
+            {data.filters.question && ['category_distribution', 'date_range_comparison', 'response_comparison', 'category_growth']
+              .some((tool) => tool in data.results) && <p>
               {pick('الفترة السابقة', 'Previous period')} · <bdi dir="ltr">{previousRange(data.filters)}</bdi>
             </p>}
-            <details open={Boolean(data.filters.question)}>
+            <details>
               <summary>{pick('كيف تُحسب النتائج؟', 'How are results calculated?')}</summary>
               <p>
                 {pick(
@@ -368,12 +437,11 @@ export default function Analytics({ identity }: { identity: Identity }) {
         Object.entries(data.results)
           .filter(([tool]) => tool !== 'daily_flow')
           .map(([tool, rows]) => (
-            <section key={tool} className="staff-card">
+            <section key={tool} id={'metric-' + tool} tabIndex={-1} className="staff-card">
               <h2>{name(tool)}</h2>
-              {data.filters.question && rows.length > 0 && <p role="status">{summary(tool, rows)}</p>}
               {tool === 'geographic_aggregation' && <HotspotMap rows={rows} />}
               {rows.length === 0 ? (
-                <p>{tool === 'geographic_aggregation'
+                <p>{data.filters.question ? summary(tool, rows) : tool === 'geographic_aggregation'
                   ? pick('لا توجد خلية تضم ثلاثة بلاغات محددة الموقع على الأقل.', 'No cell has at least three geolocated reports.')
                   : tool === 'category_growth' ? pick('لم يرتفع عدد البلاغات في أي تصنيف.', 'No category increased.')
                   : pick('لا توجد بيانات', 'No data')}</p>
@@ -472,45 +540,91 @@ function previousRange({ start, end }: Filter) {
   return iso(first - (Date.parse(end) - first + day)) + ' – ' + iso(first - day)
 }
 
+function Comparison({ tool, row }: { tool: string; row: Row }) {
+  const speed = tool === 'response_comparison'
+  if (!speed && tool !== 'date_range_comparison') return null
+  const values = speed ? [row.previous_review_h, row.review_mean_h] : [row.previous, row.reports]
+  if (values.some((v) => v == null)) return null
+  const max = Math.max(1, ...values.map(Number))
+  return (
+    <span className="change-bars">
+      {values.map((v, index) => (
+        <span key={index}>
+          {index ? pick('الحالية', 'Current') : pick('السابقة', 'Previous')}
+          <span aria-hidden="true"><span style={{ width: (100 * Number(v)) / max + '%' }} /></span>
+          <bdi>{Number(v).toLocaleString(locale())}{speed && pick(' س', ' h')}</bdi>
+        </span>
+      ))}
+    </span>
+  )
+}
+
 function summary(tool: string, rows: Row[]) {
   const r = rows[0]
   const missing = pick('لا توجد بيانات كافية', 'Insufficient data')
-  if (tool === 'response_comparison') {
-    if (r.review_mean_h == null || r.previous_review_h == null) return missing
-    const delta = Number(r.review_mean_h) - Number(r.previous_review_h)
-    if (!delta) return pick('لم يتغيّر متوسط وقت المراجعة', 'Mean review time was unchanged')
-    const hours = Math.abs(delta).toLocaleString(locale(), { maximumFractionDigits: 1 })
-    return delta < 0
-      ? pick(`أصبحت المراجعة أسرع بمتوسط ${hours} ساعة`, `Review averaged ${hours} hours faster`)
-      : pick(`أصبحت المراجعة أبطأ بمتوسط ${hours} ساعة`, `Review averaged ${hours} hours slower`)
+  const fmt = (value: Value) => Number(value).toLocaleString(locale(), { maximumFractionDigits: 2 })
+  if (tool === 'report_statistics' || tool === 'overdue_reports') {
+    return name(tool === 'overdue_reports' ? 'overdue' : 'reports') + ' · ' +
+      fmt(rows.reduce((n, v) => n + Number(v.reports), 0))
   }
-  if (tool === 'category_growth')
-    return name(String(r.label)) + ' · ' + name('increase') + ' ' + r.increase
-  if (tool === 'timing')
-    return ['review_mean_h', 'resolution_mean_h']
-      .map((key) => name(key) + ' · ' + (r[key] ?? missing))
-      .join(' / ')
+  if (!r) {
+    if (tool === 'geographic_aggregation') return pick(
+      'لا توجد خلية تضم ثلاثة بلاغات محددة الموقع على الأقل.', 'No cell has at least three geolocated reports.')
+    if (tool === 'category_growth') return pick('لم يرتفع عدد البلاغات في أي تصنيف.', 'No category increased.')
+    if (tool === 'department_overdue') return pick('لا توجد بلاغات متأخرة مسندة لأقسام.', 'No overdue reports assigned to departments.')
+    return missing
+  }
+  if (tool === 'response_comparison') {
+    if (r.review_mean_h == null || r.previous_review_h == null) {
+      return pick('لا تكفي المراجعات للمقارنة بين الفترتين.', 'Both periods need completed reviews to compare.')
+    }
+    const delta = Number(r.review_mean_h) - Number(r.previous_review_h)
+    const change = Math.abs(delta).toLocaleString(locale(), { maximumFractionDigits: 1 })
+    const detail = pick(
+      `عدد المراجعات سابقاً ${fmt(r.previous_reviewed)} وحالياً ${fmt(r.reviewed)}`,
+      `Reviews counted · ${fmt(r.previous_reviewed)} previous, ${fmt(r.reviewed)} current`,
+    )
+    return (delta === 0 ? pick('نفس المتوسط', 'Same average') : delta < 0
+      ? pick(`أسرع بمقدار ${change} س`, `${change} h faster`)
+      : pick(`أبطأ بمقدار ${change} س`, `${change} h slower`)) + ' · ' + detail
+  }
+  if (tool === 'category_growth') {
+    const tied = rows.filter((row) => row.increase === r.increase)
+    return pick('أكبر زيادة', 'Largest increase') + ' · +' + fmt(r.increase) + ' · ' +
+      tied.map((row) => name(String(row.label))).join(pick('، ', ', '))
+  }
+  if (tool === 'timing') {
+    const times = [
+      [r.review_mean_h, r.reviewed, pick('أول مراجعة', 'First review')],
+      [r.resolution_mean_h, r.resolved, pick('الحل', 'Resolution')],
+    ] as const
+    return times.map(([hours, count, title]) => title + '  ·  ' + (hours == null
+      ? pick('لا توجد حالات مكتملة', 'No completed cases')
+      : pick(`${fmt(hours)} س في المتوسط (عدد البلاغات ${fmt(count)})`,
+        `${fmt(hours)} h on average (${fmt(count)} ${Number(count) === 1 ? 'report' : 'reports'})`))).join(' / ')
+  }
   if (tool === 'feedback_analysis')
-    return r.ratings ? name('mean_rating') + ' · ' + r.mean_rating + ' / 5' : missing
+    return r.ratings ? fmt(r.mean_rating) + ' / 5 · ' + name('ratings') + ' ' + fmt(r.ratings)
+      : pick('لم تصل تقييمات لهذه البلاغات.', 'No ratings for these reports.')
   if (tool === 'date_range_comparison') {
     const delta = Number(r.reports) - Number(r.previous)
     const amount = Math.abs(delta).toLocaleString(locale())
-    if (!delta) return pick('عدد البلاغات لم يتغيّر', 'Report volume was unchanged')
-    return delta > 0
-      ? pick(`زيادة بمقدار ${amount} مقارنة بالفترة السابقة`, `${amount} more reports than the previous period`)
-      : pick(`انخفاض بمقدار ${amount} مقارنة بالفترة السابقة`, `${amount} fewer reports than the previous period`)
+    const change = !delta ? pick('دون تغيير', 'Unchanged')
+      : delta > 0 ? pick(`زيادة بمقدار ${amount}`, `${amount} more reports`)
+        : pick(`انخفاض بمقدار ${amount}`, `${amount} fewer reports`)
+    return change
   }
-  if (['report_statistics', 'overdue_reports'].includes(tool))
-    return name('reports') + ' · ' + rows.reduce((n, v) => n + Number(v.reports), 0)
-  return (
-    pick('أول نتيجة حسب الترتيب', 'First ranked group') +
-    ' · ' +
-    (r.label ? name(String(r.label)) : pick('غير مسند', 'Unassigned')) +
-    ' · ' +
-    name('reports') +
-    ' ' +
-    r.reports
-  )
+  if (!r.reports) return pick('لا توجد بلاغات في الفترة المختارة.', 'No reports in this period.')
+  const tied = rows.filter((row) => row.reports === r.reports)
+  const top = tied.map((row) => row.label ? name(String(row.label)) : pick('غير مسند', 'Unassigned'))
+  if (tool === 'department_workload' && tied.length === 1) {
+    return top[0] + ' · ' + pick(
+      `الأكثر وروداً (${fmt(r.reports)})، منها ${fmt(r.active)} مفتوحة و${fmt(r.overdue)} متأخرة`,
+      `Most received (${fmt(r.reports)}), ${fmt(r.active)} open and ${fmt(r.overdue)} overdue`,
+    )
+  }
+  return pick('أعلى عدد', 'Highest count') + ' · ' + fmt(r.reports) + ' · ' +
+    (top.length <= 3 ? top.join(pick('، ', ', ')) : pick('عدة مجموعات متساوية', 'Multiple groups tied'))
 }
 
 function queue(filters: Filter, extra: Record<string, string> = {}) {

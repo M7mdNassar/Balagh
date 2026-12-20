@@ -607,13 +607,39 @@ def test_employee_guidance(release: Release, monkeypatch: pytest.MonkeyPatch) ->
         )
 
 
+def test_question_categories_and_dates() -> None:
+    from datetime import date
+
+    from balagh.staff.questions import interpret
+
+    roads, lights = uuid4(), uuid4()
+    catalog = [(roads, "roads", "Roads"), (lights, "street-lighting", "Street Lighting")]
+    today = date(2026, 12, 20)
+    lighting = "كم عدد بلاغات إنارة الشوارع آخر ٧ أيام؟"
+    plan = interpret(lighting, today, today, None, catalog, today)
+    assert plan and plan.tool == "report_statistics" and plan.category == lights
+    assert plan.start == date(2026, 12, 14) and plan.end == today
+    assert interpret(lighting, today, today, roads, catalog, today) is None
+    assert interpret("بلاغات إنارة الشوارع والطرق", today, today, None, catalog, today) is None
+
+
 def test_questions(release: Release) -> None:
     from datetime import date, timedelta
 
     from psycopg.rows import DictRow
 
-    client, _, _, _ = release
+    client, _, _, owner = release
     reports(release)
+    with psycopg.connect(owner) as conn:
+        # Two reviewed reports, one still missing a review event, one repeat review.
+        conn.execute("""
+            INSERT INTO report_status_history
+            (municipality_id, report_id, created_at, new_status, actor_type)
+            SELECT municipality_id, id, received_at + minutes * interval '1 minute',
+                   'UNDER_REVIEW', 'SYSTEM'
+            FROM reports JOIN (VALUES ('BLG-1', 30), ('BLG-1', 90), ('BLG-2', 60))
+              AS sample(ref,minutes) ON reports.reference=sample.ref
+            """)
 
     def ask(question: str) -> DictRow:
         answer = client.post(
@@ -630,12 +656,20 @@ def test_questions(release: Release) -> None:
     for text, tool in [
         ("Which department has the most overdue reports?", "department_overdue"),
         ("ما متوسط وقت المراجعة؟", "timing"),
+        ("How long did reports wait for review?", "timing"),
+        ("Compare review times this month", "response_comparison"),
+        ("قارن أوقات المراجعة الشهر الماضي", "response_comparison"),
+        ("هل زادت بلاغات الطرق هذا الشهر؟", "date_range_comparison"),
         ("Which issue category increased this month?", "category_growth"),
         ("أين تتركز بلاغات الطرق؟", "geographic_aggregation"),
         ("How many road reports did we receive?", "report_statistics"),
     ]:
         assert list(ask(text)["results"]) == [tool]
+    timing = ask("كم استغرقنا لبدء مراجعة البلاغات؟")["results"]["timing"][0]
+    assert timing["reviewed"] == 2 and timing["review_mean_h"] == 0.8
+    assert timing["resolved"] == 0 and timing["resolution_mean_h"] is None
     for text in [
+        "compare resolution times",
         "reports for Sam",
         "reports or ratings and timing",
         "كم عدد بلاغات المياه؟",

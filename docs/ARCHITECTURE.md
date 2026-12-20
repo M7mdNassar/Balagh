@@ -179,7 +179,13 @@ reviews the transcript. Editing or replacing the text keeps the draft in
 opens the media step. Only the separate final confirmation submits the report.
 The API also offers opt-in analytics tool selection on revision 0022. Only
 the question is sent. Staff confirm metrics and use explicit filters before
-PostgreSQL computes the results. The Mac worker performs all other hosted
+PostgreSQL computes the results. Direct questions use the local parser and
+may specify a period and a single category. AI suggestions select up to
+three measures and never override the staff member's filters. Answer cards
+show the effective scope and link to the underlying figures. Review and
+resolution times each count only reports with the corresponding event.
+
+The Mac worker performs all other hosted
 inference and local E5 work. Existing domain queues and fenced results own retries.
 Revision 0020 adds one execution receipt per instrumented attempt, linked by
 subject UUID to a draft, job, analysis, question, search, edition or report.
@@ -218,6 +224,20 @@ invalidates related data such as permissions after a status change and the
 workflow version after a human applies a suggestion. The API still checks
 every decision. Analysis polling lets slow reads finish, pauses in hidden
 tabs and stops after three minutes. A manual status check remains available.
+
+Dismissal records a decision on one suggestion and leaves report fields and
+citizen notifications alone. The location check describes the submitted
+evidence. Staff use the information request action to ask for a corrected
+pin. Acceptance requires an exact or approximate location. The responsible
+department is chosen during acceptance from the current category mapping.
+
+With report workflow enabled, an authorized department head or administrator
+can set the official priority independently of AI on an in-scope report
+unless closed or rejected. POST `/api/v1/staff/reports/{id}/priority` checks
+the report version under lock. A change increments the version and records
+the actor, previous and new levels and required internal reason in the same
+transaction. An older priority suggestion with a different expected value
+cannot overwrite that decision. No new analysis job is required.
 
 ## Telegram and citizen question latency
 

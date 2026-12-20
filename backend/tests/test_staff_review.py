@@ -40,6 +40,7 @@ def test_review_decisions_audit_and_reanalysis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database = setup_staff(postgres, monkeypatch)
+    monkeypatch.setenv("REPORT_WORKFLOW_ENABLED", "true")
     monkeypatch.setenv("REPORT_ANALYSIS_ENABLED", "true")
     monkeypatch.setenv("USE_FIXTURE_ADAPTERS", "true")
     dsn = make_conninfo(**postgres)
@@ -112,7 +113,14 @@ def test_review_decisions_audit_and_reanalysis(
         assert client.post(priority_path + "/apply", headers=headers, json={}).status_code == 403
         assert client.post(priority_path + "/dismiss", headers=headers, json={}).status_code == 403
         assert client.post(location_path + "/apply", headers=headers, json={}).status_code == 403
+        location_before = client.get(report_url).json()
         assert client.post(location_path + "/dismiss", headers=headers, json={}).status_code == 200
+        assert client.get(report_url).json() == location_before
+        manual_path = report_url + "/priority"
+        options = client.get(report_url + "/workflow").json()
+        assert not options["can_set_priority"]
+        change = {"priority": "HIGH", "version": options["version"], "reason": "Road blocked"}
+        assert client.post(manual_path, headers=headers, json=change).status_code == 403
         headers["X-CSRF-Token"] = login(client, "head")
         flagged = client.get(review_queue).json()
         assert len(flagged) == 1 and flagged[0]["suggested_priority"] == "CRITICAL"
@@ -186,3 +194,59 @@ def test_review_decisions_audit_and_reanalysis(
             SELECT previous_value,new_value FROM ai_suggestion_decisions WHERE decision='APPLIED'
             """).fetchall() == [(None, "CRITICAL")]
         assert connection.execute("SELECT count(*) FROM notification_jobs").fetchone() == (0,)
+
+    # The newer assessment can be dismissed without clearing the existing priority.
+    with TestClient(app, base_url=ORIGIN) as client:
+        headers = {"Origin": ORIGIN, "X-CSRF-Token": login(client, "head")}
+        options = client.get(report_url + "/workflow").json()
+        assert options["can_set_priority"] and options["priority"] == "CRITICAL"
+        change["version"] = options["version"]
+        suggestions = client.get(report_url + "/suggestions").json()
+        priority = next(s for s in suggestions if s["suggestion_type"] == "PRIORITY")
+        dismiss = f"/api/v1/staff/suggestions/{priority['id']}/dismiss"
+        assert client.post(dismiss, headers=headers, json={}).status_code == 200
+        assert client.get(report_url).json()["priority"] == "CRITICAL"
+        assert client.post(manual_path, headers={"Origin": ORIGIN}, json=change).status_code == 403
+        for invalid in ({"reason": "  "}, {"priority": "URGENT"}):
+            response = client.post(manual_path, headers=headers, json={**change, **invalid})
+            assert response.status_code == 422
+        result = client.post(manual_path, headers=headers, json=change)
+        assert result.status_code == 200
+        assert result.json()["version"] == options["version"] + 1
+        assert client.post(manual_path, headers=headers, json=change).status_code == 409
+        assert client.get(report_url).json()["priority"] == "HIGH"
+        assert client.get(QUEUE + "?view=critical").json() == []
+        assert client.post(dismiss, headers=headers, json={}).status_code == 409
+        archived = client.get(report_url + "/suggestions").json()
+        prior = next(s for s in archived if s["suggestion_type"] == "PRIORITY")
+        assert prior["previous_value"] == "CRITICAL" and prior["new_value"] is None
+        with psycopg.connect(dsn) as connection:
+            assert connection.execute(
+                "SELECT metadata FROM audit_logs WHERE action='PRIORITY_CHANGED' AND entity_id=%s",
+                (report,),
+            ).fetchall() == [
+                ({"previous_value": "CRITICAL", "new_value": "HIGH", "reason": "Road blocked"},)
+            ]
+            assert connection.execute("SELECT count(*) FROM notification_jobs").fetchone() == (0,)
+        assert (
+            client.post(path, headers={**headers, "Idempotency-Key": str(uuid4())}).status_code
+            == 202
+        )
+        assert asyncio.run(service.process_one())
+        change.update(priority="MEDIUM", version=result.json()["version"])
+        assert client.post(manual_path, headers=headers, json=change).status_code == 200
+        suggestions = client.get(report_url + "/suggestions").json()
+        stale = next(s for s in suggestions if s["suggestion_type"] == "PRIORITY")
+        assert stale["stale"] and not stale["can_apply"]
+        assert client.get(review_queue).json() == []
+        apply_path = f"/api/v1/staff/suggestions/{stale['id']}/apply"
+        assert client.post(apply_path, headers=headers, json={}).status_code == 409
+        assert client.get(report_url).json()["priority"] == "MEDIUM"
+
+        # The synthetic report has no usable position. Only clarification can unblock acceptance.
+        current = client.get(report_url + "/workflow").json()["version"]
+        review = {"action": "review", "version": current}
+        transition = client.post(report_url + "/transitions", headers=headers, json=review)
+        assert transition.status_code == 200
+        actions = client.get(report_url + "/workflow").json()["actions"]
+        assert "accept" not in actions and "ask_information" in actions

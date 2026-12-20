@@ -175,7 +175,8 @@ QUERIES = {
     "suggestions": """SELECT a.status AS label,count(*) AS suggestions,
        round(100.0*count(*)/sum(count(*)) OVER(),1) AS share_pct
        FROM selected c JOIN ai_suggestions a ON a.report_id=c.id GROUP BY a.status""",
-    "timing": """SELECT round(avg(review),1) AS review_mean_h,
+    "timing": """SELECT count(review) AS reviewed, count(resolution) AS resolved,
+       round(avg(review),1) AS review_mean_h,
        round(percentile_cont(0.5) WITHIN GROUP(ORDER BY review)::numeric,1) AS review_median_h,
        round(avg(resolution),1) AS resolution_mean_h,
        round(percentile_cont(0.5) WITHIN GROUP(ORDER BY resolution)::numeric,1) AS
