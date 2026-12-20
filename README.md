@@ -1,43 +1,36 @@
 <h1 align="center">Balagh &nbsp;·&nbsp; بلاغ</h1>
 
 <p align="center">
-  <strong>Report a municipal problem in Arabic. Follow it from Telegram to resolution.</strong>
+  Report a problem on Telegram. Track the fix online. Ask the municipality a question.
 </p>
 
 <p align="center">
-  <a href="CONTRIBUTING.md#run-locally">Run locally</a> &nbsp;·&nbsp;
-  <a href="docs/ARCHITECTURE.md">Architecture</a> &nbsp;·&nbsp;
-  <a href="CONTRIBUTING.md">Contribute</a> &nbsp;·&nbsp;
-  <a href="LICENSE">MIT License</a>
+  <strong><a href="https://balagh-web.onrender.com">balagh-web.onrender.com</a></strong>
 </p>
 
-Balagh connects residents with municipal teams in Jenin, Palestine. The pilot covers **roads, water, waste and street lighting**. Residents use Telegram and a personal tracking page. Staff work from a shared dashboard in Arabic or English.
+Balagh connects residents with municipal teams in **Jenin, Palestine**. It supports Arabic and English and covers roads, water, waste and street lighting.
 
-## One report, from street to dashboard
+## For residents
 
-> <span dir="rtl">في تسرّب مي عند مدخل السوق الجنوبي.</span>
->
-> *There’s a water leak at the south entrance to the market.*
+- **Report a problem.** Send text or an Arabic voice note, review the transcript, add up to three photos and share a map pin or written location.
+- **Follow the repair.** Get a reference number, receive Telegram updates and view your timeline through a private link.
+- **Give feedback.** Rate the service or request reopening if the problem returns.
+- **Ask a question.** Get answers that cite approved public sources without losing your report draft.
 
-1. **Report.** A resident sends a voice note, corrects the transcript, adds a photo and a location, then confirms. Balagh saves the report and returns a reference.
-2. **Review.** Staff check the evidence and see whether another report might describe the same leak. A department head assigns the work.
-3. **Follow up.** Staff record the repair and verify the outcome. The resident gets updates in Telegram and can request reopening if the leak returns.
+## For municipal teams
 
-## How it works
-
-[![Telegram and the React website connect to FastAPI on Render. Supabase stores reports, files and jobs. A separate worker processes jobs and sends replies.](docs/balagh-architecture.svg)](docs/balagh-architecture.svg)
-
-FastAPI saves the confirmed report and its background jobs in one PostgreSQL transaction. A separate Python worker picks up those jobs and retries interrupted work. The report stays on file even if an AI provider is unavailable.
-
-| Where AI helps | What people see |
+| Task | What you can do |
 | --- | --- |
-| **Intake** | An editable Arabic transcript and image observations for review. |
-| **Staff review** | Suggested categories, priorities and possible duplicates. Staff decide what to apply. |
-| **Municipal questions** | Answers with citations from approved sources. Internal guidance stays within staff permissions. |
-| **Service analytics** | Suggested metrics for a question. Staff confirm the selection and PostgreSQL calculates the figures. |
+| Review reports | Filter the queue, check photos and locations, and compare possible duplicates. |
+| Coordinate repairs | Assign work, add internal notes, record repairs and verify the result before closing a report. |
+| Find guidance | Ask the employee assistant for answers that cite documents you have permission to read. |
+| Measure performance | Map hotspots, compare response times, find overdue reports and export results as CSV. |
+| Administration | Manage staff access, departments, report categories and knowledge documents. |
 
-## Explore the project
+## Where AI helps
 
-[API & worker](backend/README.md) · [Web app](frontend/README.md) · [Database](supabase/README.md) · [Design decisions](docs/DECISIONS.md) · [Pilot runbook](docs/PRODUCTION_PILOT.md)
+AI transcribes voice notes, describes photos and suggests report categories, priorities and possible duplicates. It also finds sources for answers and suggests what to measure when staff ask about performance. **Municipal staff make the final decisions.**
 
-See [project progress](docs/PROGRESS.md) for what has been verified locally and in the pilot. AI capabilities depend on configuration.
+[![How Telegram, the website and Balagh services work together](docs/balagh-architecture.svg)](docs/balagh-architecture.svg)
+
+[Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
