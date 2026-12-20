@@ -10,6 +10,8 @@
 
 Balagh connects residents with municipal teams in **Jenin, Palestine**. It supports Arabic and English and covers roads, water, waste and street lighting.
 
+[![How Telegram, the website and Balagh services work together](docs/balagh-architecture.svg)](docs/balagh-architecture.svg)
+
 ## For residents
 
 - **Report a problem.** Send text or an Arabic voice note, review the transcript, add up to three photos and share a map pin or written location.
@@ -30,7 +32,5 @@ Balagh connects residents with municipal teams in **Jenin, Palestine**. It suppo
 ## Where AI helps
 
 AI transcribes voice notes, describes photos and suggests report categories, priorities and possible duplicates. It also finds sources for answers and suggests what to measure when staff ask about performance. **Municipal staff make the final decisions.**
-
-[![How Telegram, the website and Balagh services work together](docs/balagh-architecture.svg)](docs/balagh-architecture.svg)
 
 [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
