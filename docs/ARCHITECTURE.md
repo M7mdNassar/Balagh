@@ -219,6 +219,20 @@ workflow version after a human applies a suggestion. The API still checks
 every decision. Analysis polling lets slow reads finish, pauses in hidden
 tabs and stops after three minutes. A manual status check remains available.
 
+Dismissal records a decision on one suggestion and leaves report fields and
+citizen notifications alone. The location check describes the submitted
+evidence. Staff use the information request action to ask for a corrected
+pin. Acceptance requires an exact or approximate location. The responsible
+department is chosen during acceptance from the current category mapping.
+
+With report workflow enabled, an authorized department head or administrator
+can set the official priority independently of AI on an in-scope report
+unless closed or rejected. POST `/api/v1/staff/reports/{id}/priority` checks
+the report version under lock. A change increments the version and records
+the actor, previous and new levels and required internal reason in the same
+transaction. An older priority suggestion with a different expected value
+cannot overwrite that decision. No new analysis job is required.
+
 ## Telegram and citizen question latency
 
 Menu responses run in FastAPI. The webhook starts callback acknowledgement

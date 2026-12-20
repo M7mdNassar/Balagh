@@ -831,3 +831,34 @@
 .assistant-examples { display: flex; flex-wrap: wrap; gap: .55rem; margin-block: 1rem }
 .staff-shell .assistant-examples button { text-align: start; white-space: normal; font-size: .92rem }
 .asked-question { overflow-wrap: anywhere }
+
+/* Keep the decision, its evidence and the next permitted action together. */
+.staff-shell .staff-suggestion {
+  padding: clamp(.85rem, 2vw, 1.35rem);
+  border-inline-start: .25rem solid #aebebb;
+}
+.staff-suggestion[data-state=PENDING] { border-inline-start-color: var(--teal) }
+.staff-suggestion[data-state=APPLIED] { border-inline-start-color: #378354 }
+.staff-suggestion .staff-heading h3 { margin: 0; line-height: 1.5 }
+.review-next, .priority-editor {
+  padding: .85rem 1rem;
+  border-radius: .75rem;
+  background: #eff8f6;
+  margin-block: .8rem;
+  line-height: 1.65;
+}
+.review-next p { margin: 0 }
+.review-next a { font-weight: 650; text-underline-offset: .2em }
+.review-next a:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px }
+.priority-editor, .priority-editor :is(select,textarea), .decision-note textarea {
+  min-inline-size: 0;
+  inline-size: 100%;
+  max-inline-size: 100%;
+}
+.priority-editor > label:first-child { font-weight: 700 }
+.priority-editor:focus-within, #reported-location:target, #workflow-action:target {
+  outline: 2px solid var(--teal);
+  outline-offset: 3px;
+}
+#reported-location, #manual-priority, #workflow-action { scroll-margin-block: 6rem }
+.staff-suggestion details summary, .analysis-steps summary { cursor: pointer }

@@ -10,6 +10,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 from pydantic import BaseModel, Field, StringConstraints
 
+from balagh.analysis.contracts import Priority
 from balagh.citizen import reopenable
 from balagh.processing.adapters import AdapterError, SupabaseStorage, image_media
 from balagh.processing.jobs import IMAGE_LIMIT
@@ -96,6 +97,12 @@ class TransitionInput(BaseModel):
     replacement_id: UUID | None = None
 
 
+class PriorityInput(BaseModel):
+    version: int = Field(gt=0)
+    priority: Priority
+    reason: Reason
+
+
 class AssignmentInput(BaseModel):
     version: int = Field(gt=0)
     employee_id: UUID
@@ -125,6 +132,8 @@ def can_transition(report: DictRow, action: Action) -> bool:
         return False
     if report["status"] not in SOURCES[action]:
         return False
+    if action == "accept":
+        return report["location_confidence"] in {"APPROXIMATE", "EXACT"}
     if action == "ask_information":
         if report["status"] == "NEEDS_INFORMATION":
             return report["information_due_at"] is None
@@ -190,6 +199,9 @@ async def workflow_options(report_id: UUID, request: Request, service: Staff) ->
             ).fetchone()
         return {
             "version": report["version"],
+            "priority": report["priority"],
+            "can_set_priority": actor.role in {"HEAD", "ADMIN"}
+            and report["status"] not in {"CLOSED", "REJECTED"},
             "citizen_lifecycle": lifecycle,
             "pending_reopen": pending,
             "can_add_evidence": lifecycle and report["status"] == "IN_PROGRESS",
@@ -204,6 +216,39 @@ async def workflow_options(report_id: UUID, request: Request, service: Staff) ->
                 else None
             ),
         }
+
+
+@router.post("/{report_id}/priority")
+async def set_priority(
+    report_id: UUID, body: PriorityInput, request: Request, service: Staff
+) -> dict[str, int]:
+    """A manual assessment is independent of any AI suggestion or analysis run."""
+    require_enabled(request)
+    async with service.database.transaction() as connection:
+        actor = await service.actor(request, connection, write=True)
+        if actor.role not in {"HEAD", "ADMIN"}:
+            raise HTTPException(403, "Priority change denied")
+        report = await authorized_report(connection, actor, report_id, lock=True)
+        if report["version"] != body.version or report["status"] in {"CLOSED", "REJECTED"}:
+            raise HTTPException(409, "Report changed or priority unavailable")
+        if report["priority"] == body.priority:
+            return {"version": body.version}
+        await connection.execute(
+            "UPDATE reports SET priority=%s,version=version+1 WHERE id=%s AND municipality_id=%s",
+            (body.priority, report_id, actor.municipality_id),
+        )
+        await audit_report(
+            connection,
+            report,
+            "PRIORITY_CHANGED",
+            actor.id,
+            {
+                "previous_value": report["priority"],
+                "new_value": body.priority,
+                "reason": body.reason,
+            },
+        )
+        return {"version": body.version + 1}
 
 
 @router.post("/{report_id}/transitions")
@@ -244,8 +289,6 @@ async def transition(
                 )
             )
         if action == "accept":
-            if report["location_confidence"] not in {"APPROXIMATE", "EXACT"}:
-                raise HTTPException(409, "A usable location is required")
             departments = await mapped_departments(connection, actor, report)
             if body.department_id is None or not any(
                 d["id"] == body.department_id for d in departments

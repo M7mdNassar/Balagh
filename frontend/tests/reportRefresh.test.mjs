@@ -27,3 +27,15 @@ test('a duplicate relationship invalidates the match lists and the current workf
   }
   assert.equal(affects('duplicate', report + '/analysis'), false)
 })
+
+test('manual priority refreshes the official value and stale suggestions without polling AI', () => {
+  for (const path of [report, report + '/suggestions?version=2', '/staff/reports?view=critical', 'metrics']) {
+    assert.ok(affects('priority', path))
+  }
+  for (const path of [report + '/analysis', report + '/workflow', '/staff/reports/b/suggestions?version=2']) {
+    assert.equal(affects('priority', path), false)
+  }
+  for (const path of [report, report + '/workflow', report + '/analysis']) {
+    assert.ok(affects('conflict', path))
+  }
+})

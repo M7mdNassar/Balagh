@@ -172,7 +172,7 @@ async def suggestions(
             await connection.execute(
                 """
             SELECT s.id,s.suggestion_type,s.value,s.status,s.reason,s.evidence,s.uncertainty,
-                s.provider,s.model,a.analysis_version,
+                s.provider,s.model,a.analysis_version,s.expected_value,
                 COALESCE(cat.name, dept.name, s.value) AS value_label,
                 d.decision,d.previous_value,d.new_value,d.created_at AS decided_at,
                 d.reason AS decision_reason,staff.full_name AS decided_by
@@ -190,9 +190,21 @@ async def suggestions(
             )
         ).fetchall()
         for row in rows:
+            expected = row.pop("expected_value")
+            kind = row["suggestion_type"]
+            row["stale"] = (
+                (kind == "PRIORITY" and expected != report["priority"])
+                or (kind == "CATEGORY_CHECK" and expected != str(report["category_id"]))
+                or (
+                    kind == "LOCATION"
+                    and row["value"] != (report["location_confidence"] or "UNKNOWN")
+                )
+            )
             row["can_apply"], row["can_dismiss"] = permissions(
                 actor, report, row, current=selected == latest
             )
+            if row["stale"]:
+                row["can_apply"] = False
         return rows
 
 
@@ -270,9 +282,18 @@ async def decide(
         can_apply, can_dismiss = permissions(actor, report, row, current=True)
         if not (can_apply if decision == "APPLIED" else can_dismiss):
             raise HTTPException(403, "Suggestion action denied")
-        previous = new = None
         if decision == "APPLIED":
             previous, new = await apply_value(connection, report, row)
+        else:
+            # Record the value at dismissal, without copying location text or coordinates.
+            department = report["current_department_id"]
+            previous = {
+                "CATEGORY_CHECK": str(report["category_id"]),
+                "DEPARTMENT": str(department) if department else None,
+                "PRIORITY": report["priority"],
+                "LOCATION": report["location_confidence"],
+            }.get(row["suggestion_type"])
+            new = None
         await connection.execute(
             "UPDATE ai_suggestions SET status=%s WHERE id=%s", (decision, suggestion_id)
         )

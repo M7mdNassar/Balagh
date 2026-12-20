@@ -39,6 +39,7 @@ export type Report = Pick<QueueReport, 'reference' | 'status' | 'priority' | 're
   input_method: 'TEXT' | 'VOICE'
   area: string | null
   location_text: string | null
+  location_confidence: string | null
   latitude: number | null
   longitude: number | null
   attachments: Attachment[]
@@ -87,8 +88,12 @@ export type Suggestion = {
   provider: string
   model: string
   status: string
+  stale: boolean
   can_apply: boolean
   can_dismiss: boolean
+  decision: string | null
+  previous_value: string | null
+  new_value: string | null
   decided_by: string | null
   decided_at: string | null
   decision_reason: string | null

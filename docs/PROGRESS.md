@@ -1,5 +1,19 @@
 # Progress
 
+**20 December 2026 · Staff decisions after AI review · Local candidate**
+
+Prepared change for [#28](https://github.com/M7mdNassar/Balagh/issues/28),
+In Progress on [Project 2](https://github.com/users/M7mdNassar/projects/2).
+SRS FR-42 and §8.4.3. Clarify location checks, category routing and dismissal.
+Keep decision reasons per suggestion and support audited manual priority
+changes for authorized heads and administrators independently of AI.
+
+Two focused PostgreSQL 17 integration tests, four frontend refresh checks,
+Ruff, backend module types, TypeScript, focused ESLint and Vite build passed.
+Chrome with a synthetic API exercised dismissal, independent notes, workflow
+links, manual priority and employee restrictions. Layout checks covered
+Arabic and English at 390, 820 and 1366 pixels. No migration or live rollout.
+
 **19 December 2026 · Connected web workflows · Local candidate**
 
 Prepared PR for [#28](https://github.com/M7mdNassar/Balagh/issues/28),

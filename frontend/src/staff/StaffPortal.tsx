@@ -554,6 +554,7 @@ function proposalValue(item: Suggestion) {
 }
 
 function comparison(report: Report, item: Suggestion) {
+  if (item.suggestion_type === 'LOCATION') return report.location_text || report.area || label(report.location_confidence || 'UNKNOWN')
   if (item.suggestion_type === 'PRIORITY')
     return report.priority ? label(report.priority) : pick('لم تُحدّد', 'Unset')
   if (item.suggestion_type === 'CATEGORY_CHECK') return catalogName(report.category)
@@ -561,16 +562,67 @@ function comparison(report: Report, item: Suggestion) {
   return null
 }
 
+function ReviewNext({ item, report, workflow }: {
+  item: Suggestion
+  report: Report
+  workflow?: WorkflowOptions
+}) {
+  if (item.status === 'APPLIED') return null
+  const ask = workflow?.actions.includes('ask_information')
+  const dismissed = item.status === 'DISMISSED'
+  switch (item.suggestion_type) {
+    case 'LOCATION':
+      return <div className="review-next">
+        <p>{dismissed
+          ? pick('استُبعد الفحص فقط. لم يتغيّر موقع المواطن ولم تُرسل له رسالة.', 'Check dismissed. The reported location is unchanged. No message was sent.')
+          : pick('إن كان الموقع صحيحاً فلا يلزم إجراء. الاستبعاد لا يغيّر الموقع ولا يرسل رسالة.', 'If the location is correct, no action is needed. Dismissing keeps it and sends no message.')}</p>
+        {!item.evidence.includes('location') && <a href="#reported-location">{pick('راجع الموقع المسجّل', 'Check the reported location')}</a>}
+        {ask ? <p>
+          {pick('الموقع غير واضح؟ اختر ', 'Unclear or incorrect? Choose ')}
+          <a href="#workflow-action">{t('طلب معلومات من المواطن')}</a>
+          {pick(' واطلب نقطة موقع جديدة ثم احفظ الإجراء.', ' and ask for a new map pin. Save the action to send your request.')}
+        </p> : report.status === 'NEEDS_INFORMATION' && workflow && <p>
+          {pick('البلاغ بانتظار معلومات. راجع آخر طلب في سجل الحالة.', 'Waiting for information. Check the last request in the status history.')}
+        </p>}
+      </div>
+    case 'PRIORITY':
+      return <div className="review-next">
+        {dismissed
+          ? pick('لم يغيّر الاستبعاد الأولوية الرسمية.', 'Dismissal did not change the official priority.')
+          : pick('استبعاد الاقتراح يبقي الأولوية الرسمية كما هي.', 'Dismissing keeps the current official priority.')}
+        {workflow?.can_set_priority && <> <a href="#manual-priority">
+          {pick('تحديد الأولوية يدوياً', 'Set priority manually')}
+        </a></>}
+      </div>
+    case 'DEPARTMENT':
+      return <div className="review-next">
+        {pick('اقتراح القسم لا يسند البلاغ. راجع التصنيف أولاً.', 'Check the category first. This suggestion does not assign the report.')}
+        {workflow?.actions.includes('accept') && <> <a href="#workflow-action">
+          {pick('اختر القسم عند قبول البلاغ', 'Choose the department when accepting the report')}
+        </a></>}
+        {!!workflow?.employees.length && <> <a href="#workflow-employee">{t('الموظف المسؤول')}</a></>}
+      </div>
+    case 'CATEGORY_CHECK':
+      return <p className="review-next">{dismissed
+        ? pick('بقي التصنيف الرسمي كما هو عند الاستبعاد.', 'Dismissing left the official category unchanged.')
+        : pick('التصنيف يحدّد الأقسام المتاحة عند القبول. الاستبعاد لا يغيّره.', 'The category determines which teams can take the report. Dismissing keeps the category.')}</p>
+    default:
+      return null
+  }
+}
+
 function Review({
   reportId,
   identity,
   report,
+  workflow,
   onDecision,
 }: {
   reportId: string
   identity: Identity
   report: Report
-  onDecision: (action: 'apply' | 'dismiss' | 'reanalyze') => void
+  workflow?: WorkflowOptions
+  onDecision: (action: 'apply' | 'dismiss' | 'reanalyze' | 'conflict') => void
 }) {
   const { attachments } = report
   const { hash } = useLocation()
@@ -578,7 +630,7 @@ function Review({
     if (hash === '#analysis-review') document.getElementById('analysis-review')?.focus()
   }, [hash, reportId])
   const [version, setVersion] = useState<number>()
-  const [reason, setReason] = useState('')
+  const [reasons, setReasons] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const actionPending = useRef(false)
@@ -652,7 +704,7 @@ function Review({
     try {
       await api(`${base}/reanalyze`, write(identity, {}, { 'Idempotency-Key': key }))
       requestKey.current = null
-      setReason('')
+      setReasons({})
       onDecision('reanalyze')
       setVersion(undefined)
       setFeedback(t('تمت جدولة إعادة التحليل.'))
@@ -673,12 +725,13 @@ function Review({
     setError('')
     setFeedback('')
     try {
-      await api(`/staff/suggestions/${id}/${action}`, write(identity, { reason: reason || null }))
-      setReason('')
+      await api(`/staff/suggestions/${id}/${action}`, write(identity, { reason: reasons[id]?.trim() || null }))
+      setReasons((values) => ({ ...values, [id]: '' }))
       onDecision(action)
       setFeedback(action === 'apply' ? t('تم تطبيق التوصية.') : t('تم استبعاد التوصية.'))
     } catch (failure) {
       setError(message(failure))
+      if (failure instanceof ApiError && failure.status === 409) onDecision('conflict')
     } finally {
       await findings.refetch()
       actionPending.current = false
@@ -732,7 +785,7 @@ function Review({
             disabled={busy}
             value={selected.analysis_version}
             onChange={(event) => {
-              setReason('')
+              setReasons({})
               setFeedback('')
               setVersion(Number(event.target.value))
             }}
@@ -821,26 +874,22 @@ function Review({
             )
           )}
           {selected.agents.length > 0 && (
-            <p className="staff-muted">
-              {pick('خطوات التحليل الناجحة', 'Successful analysis steps')} ·{' '}
-              <bdi dir="ltr">{selected.agents.filter((agent) => agent.status === 'SUCCEEDED').length} / {selected.agents.length}</bdi>
-            </p>
-          )}
-          <ul className="staff-agents" aria-label={pick('خطوات التحليل', 'Analysis steps')}>
-            {selected.agents.map((agent) => (
-              <li key={agent.name} data-state={agent.status}>
-                <strong>{label(agent.name)}</strong> · {label(agent.status)}
-                {agent.name === 'location' && <> · {pick('فحص محلي', 'Local check')}</>}
-                {agent.duration_ms != null && <> · {agent.duration_ms.toLocaleString(locale())} {pick('مللي ثانية', 'ms')}</>}
-                {agent.attempts > 1 && <> {t('· المحاولات:')} {agent.attempts}</>}
-              </li>
-            ))}
-          </ul>
-          {selected === latest && items.some((item) => item.can_apply || item.can_dismiss) && (
-            <label className="staff-reason">
-              {t('سبب القرار (اختياري)')}{' '}
-              <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={800} />
-            </label>
+            <details className="analysis-steps" open={selected.status === 'PARTIAL' || selected.status === 'FAILED'}>
+              <summary>
+                {pick('خطوات التحليل الناجحة', 'Successful analysis steps')} ·{' '}
+                <bdi dir="ltr">{selected.agents.filter((agent) => agent.status === 'SUCCEEDED').length} / {selected.agents.length}</bdi>
+              </summary>
+              <ul className="staff-agents" aria-label={pick('خطوات التحليل', 'Analysis steps')}>
+                {selected.agents.map((agent) => (
+                  <li key={agent.name} data-state={agent.status}>
+                    <strong>{label(agent.name)}</strong> · {label(agent.status)}
+                    {agent.name === 'location' && <> · {pick('فحص محلي', 'Local check')}</>}
+                    {agent.duration_ms != null && <> · {agent.duration_ms.toLocaleString(locale())} {pick('مللي ثانية', 'ms')}</>}
+                    {agent.attempts > 1 && <> {t('· المحاولات:')} {agent.attempts}</>}
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
           {!!items.length && (
             <p className="scope-note">
@@ -848,28 +897,38 @@ function Review({
             </p>
           )}
           {items.map((item) => (
-            <article key={item.id} id={'suggestion-' + item.id} tabIndex={-1} className="staff-suggestion">
+            <article key={item.id} data-state={item.status} id={'suggestion-' + item.id} tabIndex={-1} className="staff-suggestion">
               <div className="staff-heading">
                 <h3>
-                  {label(item.suggestion_type)} · {proposalValue(item)}
+                  {item.suggestion_type === 'LOCATION' ? pick('فحص الموقع', 'Location check') : label(item.suggestion_type)} · <bdi>{proposalValue(item)}</bdi>
                 </h3>
-                <span className="status-pill">{label(item.status)}</span>
+                <span className="status-pill">{item.status === 'PENDING'
+                  ? selected === latest ? pick('للمراجعة', 'For review') : pick('دون قرار', 'No decision')
+                  : label(item.status)}</span>
               </div>
               {comparison(report, item) !== null && (
                 <p className="review-current">
                   {pick('الوضع الرسمي الحالي', 'Current official value')} · <bdi>{comparison(report, item)}</bdi>
                 </p>
               )}
-              {item.suggestion_type === 'DEPARTMENT' && item.status === 'PENDING' && selected === latest && (
-                <p>{pick(
-                  'راجع التصنيف أولاً. يتم الإسناد من إجراءات البلاغ.',
-                  'Check the category first. Assign through the report workflow.',
+              {item.stale && item.status === 'PENDING' && selected === latest && (
+                <p className="guidance-warning">{pick(
+                  'تختلف بيانات البلاغ الآن عن وقت التحليل. راجع السجل الحالي قبل طلب تحليل جديد.',
+                  'This check no longer matches the report. Review the current details before requesting a new analysis.',
                 )}</p>
               )}
               <span className="uncertainty" data-level={item.uncertainty}>
-                {t('عدم اليقين:')} {label(item.uncertainty)}
+                {item.uncertainty === 'HIGH'
+                  ? pick('عدم يقين مرتفع · راجع الأدلة بعناية', 'High uncertainty · check the evidence carefully')
+                  : <>{t('عدم اليقين:')} {label(item.uncertainty)}</>}
               </span>
-              <Guidance text={item.reason} />
+              {item.suggestion_type === 'LOCATION' ? <p>
+                {item.value === 'EXACT'
+                  ? pick('أرسل المواطن نقطة على الخريطة. تحقّق من مطابقتها للوصف.', 'The resident supplied a pin. Check it against the description.')
+                  : item.value === 'APPROXIMATE'
+                    ? pick('الموقع وصف مكتوب دون نقطة دقيقة.', 'The resident supplied a written location without a pin.')
+                    : pick('لم يحدّد الفحص موقعاً صالحاً للقبول.', 'The check found no usable location for acceptance.')}
+              </p> : <Guidance text={item.reason} />}
               {item.suggestion_type !== 'LOCATION' &&
                 selected.sources?.map((s, i) => (
                   <a
@@ -889,7 +948,8 @@ function Review({
                       {pick('الصورة', 'Photo')} {image.display_order}
                     </a>
                   }
-                  const target = ref === 'description' ? '#report-description' : '#report-facts'
+                  const target = ref === 'description' ? '#report-description'
+                    : ref === 'location' ? '#reported-location' : '#report-facts'
                   return ref.startsWith('image:')
                     ? <span key={index}>{pick('صورة غير متاحة', 'Photo unavailable')}</span>
                     : <a key={index} href={target}>{label(ref)}</a>
@@ -904,11 +964,27 @@ function Review({
                   )}</p>
                 </details>
               )}
+              {item.decision === 'APPLIED' && item.suggestion_type === 'PRIORITY' && (
+                <p>{pick('عند الاعتماد', 'When approved')} · {item.previous_value
+                  ? label(item.previous_value) : pick('لم تُحدّد', 'Unset')} {pick('إلى', 'to')} {label(item.new_value)}</p>
+              )}
+              {item.decision === 'DISMISSED' && item.suggestion_type === 'PRIORITY' && item.previous_value && (
+                <p>{pick('الأولوية عند الاستبعاد', 'Priority at dismissal')} · {label(item.previous_value)}</p>
+              )}
               {item.decided_by && (
-                <p>
+                <p className="staff-muted">
                   {item.decided_by} · {item.decided_at && date(item.decided_at)}
                   {item.decision_reason && ` · ${item.decision_reason}`}
                 </p>
+              )}
+              {selected === latest && <ReviewNext item={item} report={report} workflow={workflow} />}
+              {selected === latest && (item.can_apply || item.can_dismiss) && (
+                <details className="decision-note">
+                  <summary>{t('سبب القرار (اختياري)')}</summary>
+                  <textarea aria-label={t('سبب القرار (اختياري)') + ' · ' + label(item.suggestion_type)}
+                    disabled={busy} dir="auto" value={reasons[item.id] ?? ''} maxLength={800}
+                    onChange={(event) => setReasons({ ...reasons, [item.id]: event.target.value })} />
+                </details>
               )}
               <div className="staff-actions">
                 {selected === latest && item.can_apply && (
@@ -923,7 +999,9 @@ function Review({
                 )}
                 {selected === latest && item.can_dismiss && (
                   <button type="button" disabled={busy || findings.fetching} onClick={() => decide(item.id, 'dismiss')}>
-                    {t('استبعاد')} {label(item.suggestion_type)}
+                    {item.suggestion_type === 'LOCATION'
+                      ? pick('استبعاد فحص الموقع', 'Dismiss location check')
+                      : pick('استبعاد اقتراح', 'Dismiss suggestion for') + ' ' + label(item.suggestion_type)}
                   </button>
                 )}
               </div>
@@ -956,6 +1034,8 @@ const workflowLabels = () => ({
 })
 type WorkflowAction = keyof ReturnType<typeof workflowLabels>
 type WorkflowOptions = {
+  priority: string | null
+  can_set_priority: boolean
   citizen_lifecycle?: boolean
   can_add_evidence?: boolean
   replacements?: { id: string; full_name: string }[] | null
@@ -966,7 +1046,44 @@ type WorkflowOptions = {
   employees: { id: string; full_name: string }[]
 }
 
+function PriorityEditor({ current, disabled, onSave }: {
+  current: string | null
+  disabled: boolean
+  onSave: (event: FormEvent<HTMLFormElement>) => void
+}) {
+  const [priority, setPriority] = useState(current ?? '')
+  const [reason, setReason] = useState('')
+  return (
+    <form className="staff-reason priority-editor" onSubmit={onSave}>
+      <label htmlFor="manual-priority">{t('الأولوية الرسمية')}</label>
+      <select id="manual-priority" name="priority" required value={priority} disabled={disabled}
+        onChange={(e) => setPriority(e.target.value)}>
+        {!current && <option value="">{pick('لم تُحدّد بعد', 'Not set yet')}</option>}
+        {['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map((level) => (
+          <option key={level} value={level}>{label(level)}</option>
+        ))}
+      </select>
+      {priority && priority !== current && <>
+        <label>
+          {pick('سبب التغيير للسجل الداخلي', 'Reason for the internal record')}
+          <textarea name="reason" value={reason} onChange={(e) => setReason(e.target.value)}
+            disabled={disabled} required maxLength={600} dir="auto" />
+        </label>
+        <div className="staff-actions">
+          <button className="staff-primary" disabled={disabled || !reason.trim()}>
+            {pick('حفظ الأولوية', 'Save priority')}
+          </button>
+          <button type="button" disabled={disabled} onClick={() => { setPriority(current ?? ''); setReason('') }}>
+            {pick('إلغاء', 'Cancel')}
+          </button>
+        </div>
+      </>}
+    </form>
+  )
+}
+
 function Workflow({
+  workflow,
   reportId,
   identity,
   onChange,
@@ -974,11 +1091,12 @@ function Workflow({
 }: {
   reportId: string
   identity: Identity
-  onChange: () => void
+  onChange: (change: 'workflow' | 'priority') => void
+  workflow: ReturnType<typeof useResource<WorkflowOptions>>
   onExpired: () => void
 }) {
   const base = `/staff/reports/${reportId}`
-  const { data, error, failure, retry, fetching } = useResource<WorkflowOptions>(`${base}/workflow`)
+  const { data, error, failure, retry, fetching } = workflow
   const [action, setAction] = useState<WorkflowAction | ''>('')
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -997,6 +1115,28 @@ function Workflow({
       {!data.replacements.length && pick('لا يوجد موظف متاح في القسم.', 'No active employee in this department.')}
     </label>
   )
+
+  async function savePriority(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!data?.can_set_priority || saving || fetching) return
+    const form = new FormData(event.currentTarget)
+    setSaving(true)
+    setSaveError('')
+    setNotice('')
+    try {
+      await api(`${base}/priority`, write(identity, {
+        version: data.version, priority: form.get('priority'), reason: form.get('reason'),
+      }))
+      setNotice(pick('تم حفظ الأولوية الرسمية.', 'Official priority saved.'))
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setSaveError(message(failure))
+    } finally {
+      onChange('priority')
+      await workflow.refetch()
+      setSaving(false)
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>, assignment: boolean) {
     event.preventDefault()
@@ -1025,13 +1165,13 @@ function Workflow({
       setAction('')
       setNotice(assignment ? t('تم حفظ الإسناد.') : t('تم حفظ حالة البلاغ.'))
       retry()
-      onChange()
+      onChange('workflow')
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) onExpired()
       else setSaveError(message(failure))
       if (failure instanceof ApiError && failure.status === 409) {
         retry()
-        onChange()
+        onChange('workflow')
       }
     } finally {
       setSaving(false)
@@ -1071,14 +1211,14 @@ function Workflow({
       }
       setNotice(t('تم الحفظ.'))
       retry()
-      onChange()
+      onChange('workflow')
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) onExpired()
       else setSaveError(message(failure))
       if (failure instanceof ApiError && failure.status === 409) {
         setDecision('')
         retry()
-        onChange()
+        onChange('workflow')
       }
     } finally {
       setSaving(false)
@@ -1096,6 +1236,9 @@ function Workflow({
         <p role="alert" className="staff-error">
           {saveError}
         </p>
+      )}
+      {data?.can_set_priority && (
+        <PriorityEditor key={data.version} current={data.priority} disabled={saving || fetching} onSave={savePriority} />
       )}
       {!error && data?.actions.length ? (
         <form
@@ -1405,6 +1548,7 @@ function Detail({
   const [showMatches, setShowMatches] = useState(false)
   const [copyStatus, setCopyStatus] = useState('')
   const { data, error, failure, retry } = useResource<Report>(`/staff/reports/${reportId}`)
+  const workflow = useResource<WorkflowOptions>(data?.workflow_enabled ? `/staff/reports/${reportId}/workflow` : null)
   const offset = useQueueOffset()
   const queryClient = useQueryClient()
   function changed(action: ReportChange) {
@@ -1440,7 +1584,7 @@ function Detail({
     <div className="report-workspace">
       <aside>
         {data.workflow_enabled && (
-          <Workflow reportId={reportId} identity={identity} onExpired={onExpired} onChange={() => changed('workflow')} />
+          <Workflow reportId={reportId} identity={identity} workflow={workflow} onExpired={onExpired} onChange={changed} />
         )}
         {data.workflow_enabled && identity.staff.role !== 'EMPLOYEE' && (
           <details className="staff-card" onToggle={(e) => setShowMatches(e.currentTarget.open)}>
@@ -1507,13 +1651,15 @@ function Detail({
           </div>
           <div>
             <dt>{t('الأولوية الرسمية')}</dt>
-            <dd>{label(data.priority)}</dd>
+            <dd>{data.priority ? label(data.priority) : pick('لم تُحدّد بعد', 'Not set yet')}{' '}
+              {workflow.data?.can_set_priority && <a href="#manual-priority">{pick('تحديد يدوياً', 'Set manually')}</a>}
+            </dd>
           </div>
           <div>
             <dt>{t('التصنيف الرسمي')}</dt>
             <dd>{catalogName(data.category)}</dd>
           </div>
-          <div>
+          <div id="reported-location" tabIndex={-1}>
             <dt>{t('الموقع')}</dt>
             <dd>
               {data.location_text ||
@@ -1615,7 +1761,7 @@ function Detail({
           </form>
         )}
       </section>
-      <Review reportId={reportId} identity={identity} report={data} onDecision={changed} />
+      <Review reportId={reportId} identity={identity} report={data} workflow={workflow.data} onDecision={changed} />
     </div>
   )
 }
