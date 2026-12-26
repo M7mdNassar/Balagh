@@ -75,6 +75,14 @@ async def purge_old_drafts(
     database: Database, storage: Storage, *, stopped: asyncio.Event | None = None
 ) -> None:
     async with database.transaction() as connection:
+        revision = await (
+            await connection.execute("SELECT version_num FROM alembic_version")
+        ).fetchone()
+        if revision and revision["version_num"] >= "0023":
+            await connection.execute("""
+                UPDATE knowledge_questions SET mini_answer=NULL
+                WHERE mini_answer IS NOT NULL AND finished_at<=now()-interval '10 minutes'
+            """)
         objects = await (
             await connection.execute("""
                 SELECT storage_path, id AS attachment_id FROM draft_attachments a

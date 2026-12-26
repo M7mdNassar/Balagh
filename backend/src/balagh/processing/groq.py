@@ -125,7 +125,13 @@ class Groq:
         payload = await self._post(
             "/audio/transcriptions",
             data={"model": ASR_MODEL, "language": "ar", "response_format": "json"},
-            files={"file": ("voice.ogg", audio.content, audio.mime_type)},
+            files={
+                "file": (
+                    "voice.wav" if audio.mime_type == "audio/wav" else "voice.ogg",
+                    audio.content,
+                    audio.mime_type,
+                )
+            },
         )
         try:
             return MediaResult(

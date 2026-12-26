@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim AS web-build
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
-COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
+COPY frontend/index.html frontend/mini.html frontend/tsconfig.json frontend/vite.config.ts ./
 COPY frontend/src ./src
 ENV VITE_API_BASE_URL=/api/v1
 RUN npm run build

@@ -67,7 +67,12 @@ def build_dependencies(
     storage = SupabaseStorage(
         client, service_url(storage_url), storage_key.get_secret_value(), bucket
     )
-    return jobs, TelegramAPI(client, token), storage
+    telegram = TelegramAPI(client, token)
+    if settings.mini_app_enabled:
+        if not settings.citizen_lifecycle_enabled or not settings.app_base_url:
+            raise ValueError("Mini App requires citizen tracking and APP_BASE_URL")
+        telegram.mini_url = service_url(settings.app_base_url).rstrip("/") + "/mini"
+    return jobs, telegram, storage
 
 
 def build_runtime(settings: Settings, client: http.AsyncClient) -> Runtime:
@@ -101,6 +106,7 @@ def build_runtime(settings: Settings, client: http.AsyncClient) -> Runtime:
             municipality,
             report_workflow_enabled=settings.report_workflow_enabled,
             tracking_origin=tracking_origin,
+            mini_app_enabled=settings.mini_app_enabled,
             tracking_ttl=settings.website_auth_token_ttl_seconds,
             citizen_rag_enabled=settings.citizen_rag_enabled,
         ),

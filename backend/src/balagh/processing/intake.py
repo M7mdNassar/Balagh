@@ -2,7 +2,6 @@ import asyncio
 import base64
 import logging
 import re
-import unicodedata
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -16,6 +15,7 @@ from pydantic import ValidationError
 
 from balagh.citizen import issue_token
 from balagh.knowledge.service import enqueue as enqueue_question
+from balagh.location import conflicting_entrances, normalize_arabic, written_area, written_quality
 from balagh.processing.adapters import (
     ASR,
     AdapterError,
@@ -48,25 +48,6 @@ MAX_VOICE_BYTES = 5 * 1024 * 1024
 MAX_VOICE_SECONDS = 60
 MAX_DESCRIPTION = 3000
 MAX_LOCATION = 300
-ARABIC_FOLD = str.maketrans("أإآٱىة", "اااايه")
-ARABIC_DIACRITICS = re.compile(r"[\u0640\u064b-\u065f\u0670]")
-LANDMARK = re.compile(r"(?:^|\s)(?:الحي|حي|قرب|بالقرب من|مقابل|بجانب|near|opposite)\s+(.+)")
-UNCERTAIN_LOCATION = re.compile(
-    r"لا اعرف|لا ادري|ما بعرف|غير معروف|مش متاكد|غير متاكد|لست متاكدا|"
-    r"\b(?:unknown|not sure|don.t know)\b"
-)
-
-
-def normalize_arabic(text: str) -> str:
-    normalized = ARABIC_DIACRITICS.sub("", unicodedata.normalize("NFKC", text))
-    return " ".join(normalized.translate(ARABIC_FOLD).split())
-
-
-def has_written_landmark(cleaned: str) -> bool:
-    if UNCERTAIN_LOCATION.search(cleaned):
-        return False
-    match = LANDMARK.search(cleaned)
-    return bool(match and any(char.isalpha() for char in match[1]))
 
 
 def report_reference(report_id: UUID) -> str:
@@ -101,6 +82,7 @@ class Intake:
     tracking_origin: str | None = None
     tracking_ttl: int = 180
     citizen_rag_enabled: bool = False
+    mini_app_enabled: bool = False
 
     async def _complete(
         self, connection: AsyncConnection[DictRow], event: Input, token: UUID
@@ -408,16 +390,20 @@ class Intake:
                     button((tr("متابعة بدون صور")), "skip")
             case "AWAITING_LOCATION":
                 button((tr("أنا في مكان المشكلة")), "mygps")
-                text = (
-                    (tr("اكتب اسم الحي أو معلم قريب، مثل قرب المدرسة، أو أرسل موقعاً على الخريطة."))
-                    if draft["location_clarified"]
-                    else (
-                        tr(
-                            "أرسل نقطة موقع المشكلة من قائمة المرفقات، أو "
-                            "اكتب اسم الحي ومعلماً قريباً."
-                        )
+                if not draft["location_clarified"]:
+                    text = tr(
+                        "أرسل نقطة موقع المشكلة من قائمة المرفقات، أو اكتب اسم الحي ومعلماً قريباً."
                     )
-                )
+                elif written_quality(draft["location_text"] or "") == "generic":
+                    text = choose(
+                        "أي شارع أو معلم بالتحديد؟ أضف اسمه أو أرسل نقطة المشكلة على الخريطة.",
+                        "Which street or landmark? Add its name or send a pin for the issue.",
+                    )
+                else:
+                    text = choose(
+                        "وين المشكلة؟ أرسل نقطة أو اسم شارع أو معلم، مثل شارع حيفا.",
+                        "Where is the issue? Send a pin or name a street or landmark.",
+                    )
             case "AWAITING_CONFIRM":
                 category = await (
                     await connection.execute(
@@ -429,6 +415,20 @@ class Intake:
                 location = draft["location_text"] or (tr("غير واضح"))
                 if draft["latitude"] is not None:
                     location = f"{draft['latitude']:.6f}, {draft['longitude']:.6f}"
+                elif draft["area"] and conflicting_entrances(draft["description"], draft["area"]):
+                    location += choose(
+                        "\nاتجاه المدخل مختلف بين الوصف والموقع. راجع الاثنين قبل الإرسال.",
+                        "\nThe entrance directions differ. Check the description and location.",
+                    )
+                elif draft["area"]:
+                    location += choose(
+                        " (وصف تقريبي، تأكد من الاسم)", " (approximate, check the name)"
+                    )
+                else:
+                    location += choose(
+                        "\nالموقع غير واضح. عدّله أو أكّد الإرسال ليُحفظ البلاغ بانتظار معلومات.",
+                        "\nLocation unclear. Edit it or confirm to save as Needs information.",
+                    )
                 name = category_label(category["slug"], category["name"])[:80] if category else ""
                 text = (
                     tr("راجع البلاغ\nالتصنيف: ")
@@ -1054,6 +1054,31 @@ class Intake:
                     ]
                 ),
             ), None
+        if (
+            self.mini_app_enabled
+            and self.tracking_origin
+            and text == "/start"
+            and not event.callback
+        ):
+            return Prompt(
+                chat_id=recipient,
+                text=choose(
+                    "أهلاً بك في بلاغ. افتح التطبيق لتقديم بلاغ ومتابعته أو "
+                    "اسأل البلدية. للمحادثة اكتب /report أو /help.",
+                    "Open Balagh to report a problem, track it or ask the "
+                    "municipality. For chat use /report or /help.",
+                ),
+                reply_markup=Keyboard(
+                    inline_keyboard=[
+                        [
+                            Button(
+                                text=choose("فتح بلاغ", "Open Balagh"),
+                                web_app={"url": self.tracking_origin + "/mini"},
+                            )
+                        ]
+                    ]
+                ),
+            ), None
         if event.callback in {"qback", "home"}:
             text = "/start"
         if self.report_workflow_enabled:
@@ -1260,7 +1285,7 @@ class Intake:
             )
             notes = tr("أرسل المواطن نقطة موقع.")
         elif report["location_confidence"] not in {"EXACT", "APPROXIMATE"}:
-            if not has_written_landmark(normalize_arabic(text).casefold()):
+            if written_quality(text) != "named":
                 return reply(tr("الموقع غير واضح. أرسل نقطة الموقع أو اسم الحي ومعلماً قريباً."))
             fields.update(location_text=text, area=text, location_confidence="APPROXIMATE")
         resume = "SUBMITTED"
@@ -1426,15 +1451,10 @@ class Intake:
             return "AWAITING_CONFIRM"
         if not raw.strip() or raw.startswith("/") or len(raw) > MAX_LOCATION:
             return ""
-        cleaned = normalize_arabic(raw).casefold()
         attempted_clarification = draft["location_clarified"]
-        area = raw if has_written_landmark(cleaned) else None
-        combined = raw
-        if attempted_clarification:
-            initial_text = draft["location_text"] or ""
-            if cleaned == normalize_arabic(initial_text).casefold():
-                area = None
-            combined = f"{initial_text}، {raw}" if initial_text else raw
+        initial = (draft["location_text"] or "") if attempted_clarification else ""
+        area = written_area(initial, raw)
+        combined = f"{initial}، {raw}" if initial else raw
         await connection.execute(
             """
             UPDATE report_drafts SET latitude = NULL, longitude = NULL,

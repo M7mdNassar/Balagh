@@ -26,9 +26,6 @@ EN = {
     "متابعة بالصور المرفقة": "Continue with photos",
     "متابعة بدون صور": "Skip photos",
     "أنا في مكان المشكلة": "I am at the location",
-    "اكتب اسم الحي أو معلم قريب، مثل قرب المدرسة، أو أرسل موقعاً على الخريطة.": (
-        "Enter the neighbourhood or nearby landmark, or send a map pin."
-    ),
     "أرسل نقطة موقع المشكلة من قائمة المرفقات، أو اكتب اسم الحي ومعلماً قريباً.": (
         "Share the issue location using the attachment menu or type the "
         "neighbourhood and a nearby landmark."

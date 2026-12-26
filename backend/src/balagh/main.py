@@ -20,6 +20,7 @@ from starlette.staticfiles import StaticFiles
 from balagh.citizen import router as citizen_router
 from balagh.core.config import Settings
 from balagh.core.logging import configure_logging
+from balagh.mini import router as mini_router
 from balagh.processing.database import Database
 from balagh.processing.runtime import build_runtime, provider_client
 from balagh.processing.webhook import TelegramIngress, WebhookTiming
@@ -100,6 +101,7 @@ app = FastAPI(title="Balagh", lifespan=lifespan, docs_url=None, redoc_url=None, 
 
 app.add_middleware(WebhookTiming)
 app.include_router(telegram_router)
+app.include_router(mini_router, prefix="/api/v1")
 app.include_router(citizen_router, prefix="/api/v1")
 app.include_router(staff_auth_router, prefix="/api/v1")
 app.include_router(library_router, prefix="/api/v1")
@@ -113,7 +115,13 @@ app.include_router(staff_review_router, prefix="/api/v1")
 app.include_router(staff_workflow_router, prefix="/api/v1")
 
 
-PRIVATE_PATHS = ("/api/v1/auth/", "/api/v1/staff/", "/api/v1/reports/", "/api/v1/citizen/")
+PRIVATE_PATHS = (
+    "/api/v1/mini/",
+    "/api/v1/auth/",
+    "/api/v1/staff/",
+    "/api/v1/reports/",
+    "/api/v1/citizen/",
+)
 SUPPORTED_SCHEMA_REVISIONS = {
     "0004",
     "0005",
@@ -134,6 +142,7 @@ SUPPORTED_SCHEMA_REVISIONS = {
     "0020",
     "0021",
     "0022",
+    "0023",
 }
 
 
@@ -248,10 +257,40 @@ async def readiness(request: Request) -> Health:
         or settings.durable_processing_enabled
     ):
         minimum = "0022" if settings.groq_analytics_enabled else "0021"
+    if settings.mini_app_enabled:
+        minimum = "0023"
     revisions = {revision for revision in SUPPORTED_SCHEMA_REVISIONS if revision >= minimum}
     if len(rows) != 1 or rows[0][0] not in revisions:
         raise HTTPException(503, "Service unavailable")
     return Health()
+
+
+@app.get("/mini", include_in_schema=False)
+def mini_index(request: Request) -> FileResponse:
+    settings: Settings = request.app.state.settings
+    if (
+        not settings.web_dist_dir
+        or not settings.mini_app_enabled
+        or not settings.durable_processing_enabled
+    ):
+        raise HTTPException(404)
+    return FileResponse(
+        settings.web_dist_dir / "mini.html",
+        headers={
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": (
+                "default-src 'self'; "
+                "script-src 'self' https://telegram.org; "
+                "img-src 'self' blob: data: https://tile.openstreetmap.org; "
+                "media-src blob:; "
+                "style-src 'self' 'unsafe-inline'; "
+                "object-src 'none'; "
+                "base-uri 'none'; "
+                "form-action 'none'"
+            ),
+        },
+    )
 
 
 @app.get("/", include_in_schema=False)
@@ -278,4 +317,7 @@ async def web_asset(request: Request, path: str) -> Response:
     assets: StaticFiles | None = request.app.state.web_assets
     if assets is None:
         raise HTTPException(404)
-    return await assets.get_response(path, request.scope)
+    response = await assets.get_response(path, request.scope)
+    if response.status_code == 200 and re.search(r"-[a-zA-Z0-9_-]{8,}\.", path):
+        response.headers["Cache-Control"] = "public,max-age=31536000,immutable"
+    return response

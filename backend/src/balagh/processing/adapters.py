@@ -165,6 +165,7 @@ def answer_message(text: str) -> dict[str, object]:
 class TelegramAPI:
     def __init__(self, client: http.AsyncClient, token: str) -> None:
         self.client = client
+        self.mini_url: str | None = None
         self.api = f"https://api.telegram.org/bot{token}"
         self.files = f"https://api.telegram.org/file/bot{token}"
 
@@ -213,6 +214,14 @@ class TelegramAPI:
                             "callback_data": "home",
                         }
                     ],
+                ]
+            }
+        if self.mini_url:
+            match = re.search(r"BLG-[A-F0-9]{32}", text) if not question_reply else None
+            url = self.mini_url + (f"?report={match[0][4:]}" if match else "")
+            payload["reply_markup"] = {
+                "inline_keyboard": [
+                    [{"text": choose("فتح بلاغ", "Open Balagh"), "web_app": {"url": url}}]
                 ]
             }
         try:
