@@ -99,6 +99,10 @@ async def exchange(body: Exchange, request: Request, response: Response) -> None
 
 
 async def identity(connection: AsyncConnection[DictRow], request: Request) -> DictRow:
+    if request.headers.get("authorization"):
+        from balagh.mini_auth import owner
+
+        return await owner(connection, request)
     token = request.cookies.get(COOKIE, "")
     if not TOKEN_PATTERN.fullmatch(token):
         raise HTTPException(401, "Citizen sign-in required")

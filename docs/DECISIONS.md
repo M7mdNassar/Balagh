@@ -188,3 +188,25 @@ Keep the durable queue authoritative.
 - Count receipts and recorded resolutions on their own Asia/Hebron dates.
   Resolution flow can include reports received outside the selected period.
   Workload and compliance still refer to the receipt cohort and current scope.
+
+## Telegram Mini App · Local candidate
+
+Owner requested implementation in [#55](https://github.com/M7mdNassar/Balagh/issues/55).
+Local implementation approved. Pilot activation and retention pending owner review.
+
+SRS v3.5 §§4.1, 4.4, 11.1 and 13, FR-1–17 and FR-37–39 place citizen
+onboarding in private Telegram chat and reserve website login for a short-lived
+single-use token. The Mini App is listed as future work. Extend the trusted
+Telegram path for this entry only. Preserve account creation through the
+validated webhook and require a signed, fresh, single-use Mini App launch
+for an existing account. Keep the existing website exchange unchanged.
+Use a five-minute assertion freshness window, 30 seconds of clock tolerance
+and a separate two-hour session. Reopening is required if the session
+or launch receipt is lost.
+
+Keep one authoritative draft across channels. Reuse current chat commands
+for fallback. Store a successful Mini App public answer for ten minutes of
+owner-visible access so citizens can read it in the app even when Telegram
+delivery finishes between polls. Physical cleanup depends on worker availability.
+No permanent answer history is introduced. Disable the feature by default.
+No subscription or new hosting service is part of this change.

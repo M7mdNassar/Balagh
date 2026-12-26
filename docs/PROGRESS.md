@@ -1,5 +1,36 @@
 # Progress
 
+**26 December 2026 · Telegram Mini App · Pilot database migrated**
+
+[#55](https://github.com/M7mdNassar/Balagh/issues/55) · In Progress on
+[Project 2](https://github.com/users/M7mdNassar/projects/2).
+Branch `feature/55-telegram-mini-app`. SRS v3.5 FR-1–17, FR-37–39,
+§11.1 and NFR-1–2, 7–9. See [screens and setup](TELEGRAM_MINI_APP.md).
+
+Prepared PR summary — Add an Arabic-first Telegram Mini App served at
+`/mini` for private bot citizens. Share the existing draft, media, confirmation,
+tracking, information, feedback and question flows. Preserve the existing chat
+fallback. Revision 0023 adds isolated, expiring sessions, draft input buffers
+and temporary, owner-scoped results. Review the identity extension and answer
+retention before activation. Feature flag defaults off.
+
+All 76 backend tests passed in four groups with disposable PostgreSQL 17.
+Ruff lint and formatting, mypy, frontend build, lint and seven frontend tests
+passed. The initial first-party JS was about 87 kB gzip. A local headless
+Chrome run with a simulated launch and real fixture API checked Arabic draft
+resume, submission, English timeline, list, theme and question navigation
+at widths of 320, 390 and 820 px. These checks do not establish production
+latency. Docker Desktop had no running daemon for an image build.
+
+Pushed the application in `f18073f`. Applied the owner-authorized pilot
+upgrade from `0022` to `0023`. A fresh TLS connection confirmed one Alembic
+head, one upgrade audit event, session RLS, policies, grants, new columns,
+the question source constraint and expiry indexes. The previous API returned
+HTTP 200 for health and 503 for readiness after migration. The worker was
+stopped. Next, merge and deploy the matching release with the Mini App
+enabled, verify readiness, start the matching worker, then configure BotFather
+and test the private pilot on physical iOS and Android devices.
+
 **20 December 2026 · README and team workflow · Local candidate**
 
 [#52](https://github.com/M7mdNassar/Balagh/issues/52) · In Progress on

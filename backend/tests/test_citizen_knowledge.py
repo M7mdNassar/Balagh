@@ -187,8 +187,9 @@ def test_citizen_tracking_with_restricted_api(
         assert client.get(path).status_code == 401
 
 
+@pytest.mark.parametrize("mini", [False, True])
 def test_public_knowledge_scope_and_recovery(
-    postgres: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    postgres: dict[str, str], monkeypatch: pytest.MonkeyPatch, mini: bool
 ) -> None:
     logged = Mock()
     monkeypatch.setattr(logging.getLogger("balagh.knowledge.service"), "info", logged)
@@ -199,7 +200,7 @@ def test_public_knowledge_scope_and_recovery(
     owner = make_conninfo(**postgres)
     vector = "[" + ",".join(["1", *(["0"] * 383)]) + "]"
     with psycopg.connect(owner) as conn:
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0022",)
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0023",)
         conn.execute("SET LOCAL search_path=pg_catalog,public,extensions")
         conn.execute("CREATE ROLE worker_login LOGIN IN ROLE balagh_worker")
         conn.execute("CREATE ROLE api_login LOGIN IN ROLE balagh_api")
@@ -292,7 +293,14 @@ def test_public_knowledge_scope_and_recovery(
         assert await sources_active(worker_db, tenant, [rows[0]["document_id"]])
         assert await retrieve(worker_db, tenant, "wrong", vector, "مواعيد البلدية") == []
         async with web_db.transaction() as conn:
-            assert await enqueue(conn, tenant, citizen, 123, "ما هي مواعيد البلدية؟")
+            if mini:
+                await conn.execute(
+                    """INSERT INTO knowledge_questions
+                (municipality_id,citizen_id,mini_key,question) VALUES (%s,%s,%s,%s)""",
+                    (tenant, citizen, uuid4(), "ما هي مواعيد البلدية؟"),
+                )
+            else:
+                assert await enqueue(conn, tenant, citizen, 123, "ما هي مواعيد البلدية؟")
             assert not await enqueue(conn, tenant, citizen, 124, "ما هي مواعيد البلدية؟")
         # Simulate an earlier worker losing its lease. No question data is erased before retry.
         async with Database(owner).transaction() as conn:
@@ -321,6 +329,25 @@ def test_public_knowledge_scope_and_recovery(
             telegram.send_failure = False
             assert await knowledge.process_one(Encoder(), "fixture")
             assert not await knowledge.process_one(Encoder(), "fixture")
+        if mini:
+            async with web_db.transaction() as conn:
+                saved = await (
+                    await conn.execute(
+                        """SELECT mini_answer,cited_document_ids
+                    FROM knowledge_questions WHERE citizen_id=%s""",
+                        (citizen,),
+                    )
+                ).fetchone()
+                assert saved and "Source 0" in saved["mini_answer"]
+            assert await sources_active(web_db, tenant, saved["cited_document_ids"])
+            async with Database(owner).transaction() as conn:
+                await conn.execute("""UPDATE knowledge_questions
+                SET finished_at=now()-interval '11 minutes'""")
+            async with web_db.transaction() as conn:
+                expired = await (
+                    await conn.execute("SELECT mini_answer FROM knowledge_questions")
+                ).fetchone()
+                assert not expired
         assert inference_calls == 1
         assert len(telegram.deliveries) == 1 and "Source 0" in telegram.deliveries[0][1]
 

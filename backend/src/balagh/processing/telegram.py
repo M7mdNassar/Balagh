@@ -94,6 +94,7 @@ def private_input(update: Update) -> Input | None:
 
 
 class Button(BaseModel):
+    web_app: dict[str, str] | None = None
     text: str
     callback_data: str | None = Field(default=None, max_length=64)
     url: str | None = None

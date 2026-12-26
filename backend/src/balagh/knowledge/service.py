@@ -433,6 +433,10 @@ class Knowledge:
                    WHERE id=%s AND lease_owner=%s AND lease_until>now()""",
                 (retry_delay, retry, retry, retry, retry, outcome, job["id"], token),
             )
+            if result.rowcount and job.get("mini_key") and outcome == "ANSWERED":
+                await conn.execute(
+                    "UPDATE knowledge_questions SET mini_answer=%s WHERE id=%s", (answer, job["id"])
+                )
             if (
                 result.rowcount
                 and not retry

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     web_dist_dir: Path | None = None
     worker_mode: bool = False
     worker_log_file: Path | None = None
+    mini_app_enabled: bool = False
     website_auth_token_ttl_seconds: int = Field(default=180, gt=0)
 
     durable_processing_enabled: bool = False

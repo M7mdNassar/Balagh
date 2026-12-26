@@ -307,3 +307,38 @@ deadline. A pending reopen request must be decided explicitly. When the old
 assignee is ineligible the workflow returns eligible `replacements`. An
 approved reopening can include `replacement_id`. The existing report lock,
 version, assignment history, audit and notice transaction cover this change.
+
+## Telegram Mini App
+
+[Issue #55](https://github.com/M7mdNassar/Balagh/issues/55) adds an opt-in
+Vite entry at `/mini` served from the API origin. The Telegram bridge is
+isolated to this entry. The staff site and the single-use `/track` entry
+continue to use their own authentication. See the
+[owner checklist and screenshots](TELEGRAM_MINI_APP.md).
+
+FastAPI verifies the Telegram launch, requires an existing private-chat
+account and opens an isolated session. Only hashes of the launch signature
+and session token are stored. The browser holds its bearer in memory.
+The session response includes active services, language, a resumable draft,
+personal counts and recent reports. The API checks ownership again on
+each read or action, including photo downloads. Static assets with content
+hashes are cacheable. Private responses and the shell have no-store headers.
+
+The Mini App and chat adapters share the Intake application service,
+conversation lock, expiry, media reservation, report confirmation, follow-up
+and notification paths. Draft text saves use a revision-bound buffer.
+Submitting again with the same confirmation nonce returns the citizen's
+existing reference. Private media and speech I/O happen outside the database
+transaction, then the API checks the current draft before accepting the result.
+Browser voice input is normalized to 16 kHz mono PCM WAV. Chat uses Ogg Opus.
+The location rules from the separate evidence-review candidate are shared
+without importing its unrelated staff or hosted analysis changes.
+
+Revision 0023 adds Mini App session hashes and draft edit fields. A unique
+Mini App question key provides a separate idempotency namespace from chat
+update IDs. The existing worker still delivers answers to Telegram. It
+retains a temporary Mini App copy for successful answers and reuses the
+same cited public sources. FastAPI checks current source eligibility again.
+Read access ends after ten minutes. Worker maintenance clears expired text
+on its next pass. The app polls only while waiting for an answer, with a
+bounded number of polls and a manual refresh option.
