@@ -1,6 +1,6 @@
 # Progress
 
-**26 December 2026 · Telegram Mini App · Local candidate**
+**26 December 2026 · Telegram Mini App · Pilot database migrated**
 
 [#55](https://github.com/M7mdNassar/Balagh/issues/55) · In Progress on
 [Project 2](https://github.com/users/M7mdNassar/projects/2).
@@ -20,9 +20,16 @@ passed. The initial first-party JS was about 87 kB gzip. A local headless
 Chrome run with a simulated launch and real fixture API checked Arabic draft
 resume, submission, English timeline, list, theme and question navigation
 at widths of 320, 390 and 820 px. These checks do not establish production
-latency. Docker Desktop had no running daemon for an image build. No push, PR publication, pilot data access or deployment.
-Next, authorize an isolated pilot and verify Telegram permissions, cold start,
-media and notifications on physical iOS and Android devices.
+latency. Docker Desktop had no running daemon for an image build.
+
+Pushed the application in `f18073f`. Applied the owner-authorized pilot
+upgrade from `0022` to `0023`. A fresh TLS connection confirmed one Alembic
+head, one upgrade audit event, session RLS, policies, grants, new columns,
+the question source constraint and expiry indexes. The previous API returned
+HTTP 200 for health and 503 for readiness after migration. The worker was
+stopped. Next, merge and deploy the matching release with the Mini App
+enabled, verify readiness, start the matching worker, then configure BotFather
+and test the private pilot on physical iOS and Android devices.
 
 **20 December 2026 · README and team workflow · Local candidate**
 
