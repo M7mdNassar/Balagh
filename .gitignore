@@ -25,6 +25,7 @@ share/python-wheels/
 .installed.cfg
 *.egg
 MANIFEST
+/.vscode/
 
 # PyInstaller
 #   Usually these files are written by a python script from a template
@@ -241,3 +242,5 @@ supabase/.branches/
 
 # Owner-managed municipal source documents and prompt configuration
 /knowledge_base/
+/presentation/
+BALAGH_LEARNING_GUIDE.md
